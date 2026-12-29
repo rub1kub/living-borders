@@ -1,0 +1,655 @@
+extends RefCounted
+## Authoritative match state. No scene references, graphics, or wall clock.
+const Map = preload("res://basin.gd")
+const Hearth = preload("res://hearth.gd")
+var frontier = preload("res://frontier.gd").new()
+const SETTLE = 0
+const BUILD = 1
+const ATTACK = 2
+const PICK = 3
+const PIN = 4
+const TREATY = 9
+const MOVE = 6
+const FIELD_BONUS = 1
+const MILITIA = 8
+const BEACON = 20
+const OPEN = 210
+const HOLD = 60
+const CUMULATIVE = OPEN + 120
+const FIRST = 15
+const INTERVAL = 35
+const NAMES = [
+	"Липовая Бухта",
+	"Еловый мыс",
+	"Яровое",
+	"Коса",
+	"Лозняки",
+	"Ветролесье",
+	"Северная падь",
+	"Полдень",
+	"Мшистый берег",
+	"Клеверный луг",
+	"Багряный Холм",
+	"Низина",
+	"Полесье",
+	"Буревестник",
+	"Житница",
+	"Тихая Гавань",
+	"Белый лес",
+	"Золотые нивы",
+	"Стрежень",
+	"Лисье поле",
+	"Маяк"
+]
+const CARDS = [
+	"Белый след",
+	"Забереги",
+	"Ледоход",
+	"Семена в мешках",
+	"Лесная почта",
+	"Густая чаща",
+	"Вечевой колокол",
+	"Кочующий город",
+	"Золотые крыши"
+]
+const FAMILIES = ["Зима", "Рощи", "Вече"]
+const BONUSES = ["Зимний путь", "Лес проснулся", "Общий сбор"]
+const KINDS = ["", "Мельница", "Склад", "Застава"]
+const CROPS = [2, 4, 7, 9, 12, 14, 17, 19]
+const BOT_DELAY = 14
+const INCOME = 15
+var s: Dictionary
+var rng = RandomNumberGenerator.new()
+var adj = []
+var timers = [0, 0, 0, 0]
+var planner = preload("res://bots.gd").new()
+var treaties = preload("res://treaties.gd").new()
+
+
+func _init(seed_value = 0):
+	if seed_value:
+		rng.seed = seed_value
+	else:
+		rng.randomize()
+	s = {
+		"t": 0,
+		"who": [],
+		"build": [],
+		"f": [],
+		"jobs": [],
+		"bridges": [],
+		"winner": -1,
+		"reason": "",
+		"next": FIRST,
+		"deal": 0,
+		"held": 0,
+		"totals": [0, 0, 0, 0],
+		"truce": {},
+		"offers": {},
+		"log": []
+	}
+	Hearth.setup(s)
+	for i in 21:
+		adj.append([])
+		s.who.append(int(i / 5) if i < 20 and i % 5 == 0 else -1)
+		s.build.append(0)
+	for e in Map.EDGES:
+		adj[e[0]].append(e[1])
+		adj[e[1]].append(e[0])
+	for f in 4:
+		s.f.append(
+			{
+				"w": 9,
+				"g": 9,
+				"u": 3,
+				"cards": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+				"hand": [],
+				"pin": -1,
+				"auto": -1,
+				"last": -1,
+				"move": 0,
+				"draft": 0
+			}
+		)
+		s.f[f].harvest = [0, 0]
+		timers[f] = rng.randi_range(6, 12)
+	frontier.setup(self)
+	treaties.setup(self)
+
+
+func claim(f, points: PackedVector2Array):
+	if f < 0 or f >= 4:
+		return false
+	return frontier.order(self, f, points)
+
+
+func alive(f):
+	return f >= 0 and f < 4 and s.who[f * 5] == f
+
+
+func title(i):
+	return NAMES[i]
+
+
+func count(f):
+	return s.who.count(f) - int(s.who[20] == f)
+
+
+func countries():
+	var n = 0
+	for f in 4:
+		n += int(alive(f))
+	return n
+
+
+func note(msg):
+	s.log.push_front([s.t, msg])
+	if s.log.size() > 8:
+		s.log.pop_back()
+
+
+func edge(a, b):
+	return mini(a, b) * 32 + maxi(a, b)
+
+
+func connected(f):
+	var found = []
+	if alive(f):
+		found.append(f * 5)
+	var j = 0
+	while j < found.size():
+		for i in adj[found[j]]:
+			if s.who[i] == f and i not in found and i != 20:
+				found.append(i)
+		j += 1
+	return found
+
+
+func cross(a, b):
+	return int(a / 5) != int(b / 5)
+
+
+func iced(a, b):
+	for h in s.bridges:
+		if edge(h.a, h.b) == edge(a, b):
+			return true
+	return false
+
+
+func family(f, k):
+	var c = s.f[f].cards
+	return mini(c[k * 3], mini(c[k * 3 + 1], c[k * 3 + 2]))
+
+
+func desc(id, n):
+	match id:
+		0:
+			return "После переправы лёд открыт всем на %d с. Путь по нему бесплатный." % (15 * (n + 1))
+		1:
+			return "На %d с заморозь проливы у нового посёлка." % (20 * n)
+		2:
+			return "При наступлении через пролив +%d к силе." % n
+		3:
+			return "Каждый посёлок в полях даёт +%d еды раз в 15 с." % (FIELD_BONUS * n)
+		4:
+			return "Каждый посёлок в лесу даёт +%d дерева раз в 15 с." % n
+		5:
+			return "Лесной посёлок получает +%d к защите." % n
+		6:
+			return "Раз в 30 с число дружин растёт на %d без затрат еды." % n
+		7:
+			return "Переноси посёлки на соседние свободные земли. Переездов за 90 с — %d." % n
+		8:
+			return "Каждое особое здание даёт ещё %d еды и дерева раз в 15 с." % n
+	return ""
+
+
+func bonus(k, n):
+	return (
+		[
+			"Бесплатная переправа и +%d к силе на воде.",
+			"Каждое поселение даёт ещё %d еды и дерева.",
+			"Сила любого похода выше на %d."
+		][k]
+		% n
+	)
+
+
+func upgrade(f, id):
+	var card = s.f[f].cards
+	var k = int(id / 3)
+	var m = family(f, k)
+	for j in range(k * 3, k * 3 + 3):
+		if j != id and card[j] <= m:
+			return false
+	return card[id] == m
+
+
+func rand_from(a):
+	return a[rng.randi_range(0, a.size() - 1)]
+
+
+func draw(f):
+	var p = s.f[f]
+	var hand = []
+	var taken = []
+	var fresh = []
+	for i in 9:
+		if p.cards[i] > 0:
+			taken.append(i)
+		else:
+			fresh.append(i)
+	if taken.is_empty():
+		for k in 3:
+			hand.append(k * 3 + rng.randi_range(0, 2))
+	else:
+		hand.append(p.pin if p.pin >= 0 and p.pin in taken else rand_from(taken))
+		var best = -1
+		var rank = 0
+		for i in fresh:
+			var k = int(i / 3)
+			var value = 0
+			for j in range(k * 3, k * 3 + 3):
+				value += int(j in taken) * 2
+			if p.last >= 0 and int(p.last / 3) == k:
+				value += 1
+			if value > rank:
+				rank = value
+				best = i
+		if best >= 0 and s.deal % 2 == 0:
+			hand.append(best)
+			fresh.erase(best)
+		while hand.size() < 3:
+			var opts = []
+			for j in fresh if fresh.size() > 0 else taken:
+				if j not in hand:
+					opts.append(j)
+			var choice = rand_from(opts)
+			if hand.size() == 2 and fresh.size() > 0:
+				var others = []
+				for j in opts:
+					if int(j / 3) != int(hand[1] / 3):
+						others.append(j)
+				if others:
+					choice = rand_from(others)
+			if fresh.is_empty():
+				for j in opts:
+					if upgrade(f, j):
+						choice = j
+						break
+			hand.append(choice)
+			fresh.erase(choice)
+	p.hand = hand
+	p.auto = hand[0]
+	for j in hand:
+		if p.cards[j] == 0:
+			p.auto = j
+			break
+	if s.deal % 2 == 0:
+		p.auto = hand[1]
+	for j in hand:
+		if upgrade(f, j):
+			p.auto = j
+			break
+	p.draft = s.deal
+
+
+func pick(f, id):
+	var p = s.f[f]
+	if id not in p.hand:
+		return false
+	if not p.cards[id]:
+		p.last = id
+	p.cards[id] += 1
+	if id == 7:
+		p.move += 1
+	p.hand = []
+	p.auto = -1
+	return true
+
+
+func income(f):
+	var p = s.f[f]
+	var v = [2, 2]
+	for k in 2:
+		v[k] += floori((p.harvest[k] + s.area[f][k]) / 360.)
+	for i in connected(f):
+		if i != f * 5:
+			if i in CROPS:
+				v[0] += 2 + FIELD_BONUS * p.cards[3]
+			else:
+				v[1] += 2 + p.cards[4]
+			for j in 2:
+				v[j] += family(f, 1)
+		if s.build[i]:
+			for j in 2:
+				v[j] += p.cards[8]
+		if s.build[i] == 1:
+			v[0] += 3
+		if s.build[i] == 2:
+			v[1] += 3
+	return v
+
+
+func cap(f):
+	return 5 + connected(f).size()
+
+
+func defence(i):
+	var extra = 2 if job_at(i).get("militia", false) else 0
+	if i == BEACON:
+		return 3 + extra
+	var f = s.who[i]
+	if f < 0:
+		return 0
+	var v = 4 if i == f * 5 else 1
+	if i in connected(f):
+		v += 1
+	if s.build[i] == 3:
+		v += 2
+	if i not in CROPS and i != f * 5:
+		v += s.f[f].cards[5]
+	return v + extra
+
+
+func job_at(i):
+	for job in s.jobs:
+		if job.b == i or (job.kind == MOVE and job.a == i):
+			return job
+	return {}
+
+
+func route(f, i):
+	var best = -1
+	var bestscore = -999
+	var net = connected(f)
+	for a in adj[i]:
+		if a not in net:
+			continue
+		var score = 10 if not cross(a, i) else 5 if iced(a, i) else 0
+		if score > bestscore:
+			best = a
+			bestscore = score
+	return best
+
+
+func peace(f, o):
+	return s.truce.get(edge(f, o), 0) > s.t
+
+
+func rate(f, i, kind, opt = 0):
+	var a = route(f, i)
+	var p = s.f[f]
+	var owner = s.who[i]
+	var res = {"a": a, "time": 0, "g": 0, "w": 0, "u": 0, "err": "", "power": 0}
+	if kind == MILITIA:
+		var job = job_at(i)
+		res.a = i
+		res.u = 2
+		if owner != f or job.get("kind", -1) != ATTACK or job.f == f:
+			res.err = "Нет нападения"
+		elif job.get("militia", false):
+			res.err = "Ополчение уже собрано"
+		elif p.u < 2:
+			res.err = "Нужно две свободные дружины"
+		return res
+	if kind == BUILD:
+		res.a = i
+		res.time = 9
+		res.w = 6
+		if owner != f or i == 20 or s.build[i] or opt not in [1, 2, 3]:
+			res.err = "Место занято"
+	elif kind == MOVE:
+		res.a = opt
+		res.time = 12
+		if (
+			opt < 0
+			or opt >= 20
+			or i == 20
+			or s.who[opt] != f
+			or opt == f * 5
+			or opt not in adj[i]
+			or owner != -1
+			or p.move < 1
+			or job_at(opt)
+		):
+			res.err = "Переезд недоступен"
+	elif a == -1:
+		res.err = "Нужна дорога от столицы"
+	elif kind == SETTLE and owner == -1 and i != 20:
+		res.w = 4
+		res.g = 4
+		res.time = 12
+	elif kind == ATTACK and (i == 20 or owner >= 0) and owner != f:
+		res.time = 14 if owner >= 0 and i == owner * 5 else 9
+		if i == 20 and s.t < OPEN:
+			res.err = "Маяк ещё закрыт"
+		if owner >= 0 and peace(f, owner):
+			res.err = "Действует перемирие"
+		if i != 20 and s.t < 50:
+			res.err = "Мир до 00:50"
+		var extra = family(f, 2) + (p.cards[2] + family(f, 0) if cross(a, i) else 0)
+		res.u = maxi(1, defence(i) + 1 - extra)
+		res.power = res.u + extra
+		if res.u > p.u and p.u >= 3 and p.u + extra + 3 > defence(i):
+			res.u = p.u
+			res.w += 5
+			res.time += 6
+			res.power = res.u + extra + 3
+		elif res.u > cap(f):
+			res.err = "Нужна осада или усиление"
+		res.g = 2
+	else:
+		res.err = "Недоступно"
+	if (
+		res.a >= 0
+		and kind in [SETTLE, ATTACK]
+		and cross(res.a, i)
+		and not iced(res.a, i)
+		and not family(f, 0)
+	):
+		res.w += 2
+		res.time += 3
+	if job_at(i):
+		res.err = "Приказ уже выполняется"
+	if res.err == "":
+		if res.g > p.g:
+			res.err = "Нужно ещё еды · %d" % (res.g - p.g)
+		elif res.w > p.w:
+			res.err = "Нужно ещё дерева · %d" % (res.w - p.w)
+		elif res.u > p.u:
+			res.err = "Нужно дружин · %d" % res.u
+	return res
+
+
+func act(f, kind, i, opt = 0):
+	if not alive(f) or s.winner >= 0:
+		return false
+	var p = s.f[f]
+	if kind == PICK:
+		return opt == p.draft and pick(f, i)
+	if kind == PIN:
+		if i < 0 or i > 8 or not p.cards[i]:
+			return false
+		p.pin = i if p.pin != i else -1
+		return true
+	if kind == TREATY:
+		return treaties.act(self, f, i, opt)
+	if i < 0 or i > 20 or kind not in [SETTLE, BUILD, ATTACK, MOVE, MILITIA]:
+		return false
+	var offer = rate(f, i, kind, opt)
+	if offer.err != "":
+		return false
+	if kind == MOVE:
+		p.move -= 1
+	p.g -= offer.g
+	p.w -= offer.w
+	p.u -= offer.u
+	if kind == MILITIA:
+		job_at(i).militia = true
+		note(title(i) + " · собрано ополчение")
+		return true
+	start_job(f, kind, i, opt, offer)
+	return true
+
+
+func start_job(f, kind, i, opt, offer, drawn = false):
+	s.jobs.append(
+		{
+			"a": offer.a,
+			"b": i,
+			"opt": opt,
+			"f": f,
+			"kind": kind,
+			"start": s.t,
+			"end": s.t + offer.time,
+			"units": offer.u,
+			"power": offer.power,
+			"drawn": drawn
+		}
+	)
+
+
+func cancel(j):
+	var p = s.f[j.f]
+	p.u = mini(cap(j.f), p.u + j.units)
+	if j.kind == MOVE:
+		p.move += 1
+	s.jobs.erase(j)
+
+
+func freeze(a, b, dur):
+	for h in s.bridges:
+		if edge(h.a, h.b) == edge(a, b):
+			h.end = maxi(h.end, s.t + dur)
+			return
+	s.bridges.append({"a": a, "b": b, "end": s.t + dur})
+
+
+func finish(j):
+	var f = j.f
+	var p = s.f[f]
+	var i = j.b
+	var old = s.who[i]
+	if s.who[j.a] != f or not alive(f) or (j.kind == ATTACK and (old == f or (i != BEACON and old < 0))):
+		cancel(j)
+		return
+	# Read the defender's militia before removing the job to which it belongs.
+	var blocked = j.kind == ATTACK and j.power <= defence(i)
+	s.jobs.erase(j)
+	if j.kind == BUILD:
+		s.build[i] = j.opt
+		return
+	if j.kind == MOVE:
+		s.who[j.a] = -1
+		s.build[i] = s.build[j.a]
+		s.build[j.a] = 0
+		s.villages[i] = s.villages[j.a]
+		s.villages[j.a] = Hearth.town(j.a, false, s.t)
+	if j.kind == SETTLE:
+		s.villages[i] = Hearth.town(i, false, s.t)
+	if j.kind == ATTACK:
+		p.u = mini(cap(f), p.u + maxi(j.units - 2, 0))
+		if blocked:
+			note(title(i) + " · наступление отбито")
+			return
+		if i == 20:
+			s.held = s.totals[f] if s.t >= CUMULATIVE else 0
+			note(title(f * 5) + " занимает Маяк")
+		elif i == old * 5:
+			frontier.fallen(s, old)
+			for b in 21:
+				if s.who[b] == old:
+					s.who[b] = -1
+					s.build[b] = 0
+			note(title(i) + " пала")
+			s.f[old].hand = []
+		else:
+			note(title(i) + " переходит к стране «" + title(f * 5) + "»")
+	s.who[i] = f
+	frontier.settled(self, j)
+	if cross(j.a, i) and p.cards[0] > 0:
+		freeze(j.a, i, 15 * (p.cards[0] + 1))
+	if j.kind == SETTLE and p.cards[1]:
+		for b in adj[i]:
+			if cross(i, b):
+				freeze(i, b, 20 * p.cards[1])
+
+
+func tick(bots):
+	if s.winner >= 0:
+		return
+	var previous_holder = s.who[BEACON]
+	s.t += 1
+	for h in s.bridges.duplicate():
+		if h.end <= s.t:
+			s.bridges.erase(h)
+	treaties.tick(self, bots)
+	for j in s.jobs.duplicate():
+		if j.end <= s.t:
+			finish(j)
+	for j in s.jobs.duplicate():
+		if not alive(j.f) or s.who[j.a] != j.f:
+			cancel(j)
+	if s.claims:
+		frontier.step(self)
+	if countries() == 1:
+		for f in 4:
+			if alive(f):
+				s.winner = f
+				s.reason = "Последняя столица"
+		return
+	if s.t == OPEN:
+		note("Маяк открыт. Удержи его 60 секунд")
+	if s.t == CUMULATIVE:
+		note("Теперь время у Маяка накапливается")
+	var holder = s.who[20]
+	if holder < 0 or BEACON not in reach(holder):
+		s.who[BEACON] = -1
+		s.held = 0
+	elif holder == previous_holder:
+		s.held += 1
+		if s.t >= CUMULATIVE:
+			s.totals[holder] = s.held
+		if s.held >= HOLD:
+			s.winner = holder
+			s.reason = "Маяк удержан"
+			return
+	Hearth.tick(self)
+	if s.t == s.next:
+		s.deal += 1
+		s.next += INTERVAL
+		for f in 4:
+			if not alive(f):
+				continue
+			if s.f[f].hand:
+				pick(f, s.f[f].auto)
+			draw(f)
+	for f in 4:
+		if not alive(f):
+			continue
+		var p = s.f[f]
+		if s.t % INCOME == 0:
+			var inc = income(f)
+			for k in 2:
+				p.harvest[k] = (p.harvest[k] + s.area[f][k]) % 360
+			p.g += inc[0]
+			p.w += inc[1]
+			if p.u < cap(f) and p.g >= 4:
+				p.g -= 2
+				p.u += 1
+		if s.t % 30 == 0 and p.cards[6]:
+			p.u = mini(cap(f), p.u + p.cards[6])
+		if s.t % 90 == 0:
+			p.move += p.cards[7]
+		if f in bots:
+			planner.turn(self, f)
+
+
+func reach(f):
+	var res = []
+	for i in connected(f):
+		for j in adj[i]:
+			if j not in res:
+				res.append(j)
+	return res
