@@ -1,0 +1,28 @@
+# Local notes and development builds
+/AGENTS.md
+/PLAN.md
+/build/
+/design/
+
+# Godot editor, local exports and signing material
+.godot/
+.import/
+export_credentials.cfg
+*.pck
+*.tmp
+*.log
+*.keystore
+*.p12
+*.pfx
+*.pem
+.env
+.env.*
+
+# Editor and Python caches
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+.venv/
+Thumbs.db
+.DS_Store
