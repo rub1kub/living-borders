@@ -97,52 +97,106 @@ func colony() -> Vector2:
 	return Vector2.INF
 
 
+func frame():
+	app.queue_redraw()
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+
+func click_button(key: String) -> bool:
+	await frame()
+	var point := Vector2.INF
+	for entry in app.buttons:
+		if entry[1] == key and app.hit(entry[0].get_center()) == key:
+			point = entry[0].get_center()
+			break
+	if not point.is_finite():
+		failed("missing action " + key + " on " + app.page)
+		return false
+	var where = get_tree().root.get_final_transform() * app.get_global_transform_with_canvas() * point
+	var motion := InputEventMouseMotion.new()
+	motion.position = where
+	motion.global_position = where
+	Input.parse_input_event(motion)
+	await frame()
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = where
+		event.global_position = where
+		event.pressed = down
+		event.button_index = MOUSE_BUTTON_LEFT
+		Input.parse_input_event(event)
+		await frame()
+	return true
+
+
 func run():
 	var link = app.net
 	var bots := 14 if coop else 0
-	app.nickname = "Мая" if host else "River"
+	get_tree().root.size = Vector2i(1440, 840)
+	if not await click_button("online"):
+		return
+	if relay and not await wait_for(func(): return app.directory.connected and not app.directory.busy):
+		return failed("catalog did not open")
 	if host:
-		app.tap("online", Vector2.ZERO)
-		if app.page == "servers":
-			app.tap("server_create", Vector2.ZERO)
+		if not await click_button("server_create"):
+			return
+		app.profile.field.text = "Мая"
 		if app.page != "network" or app.room.get("bind_ip") == null:
-			return failed("direct lobby setup")
+			return failed("lobby setup")
 		if relay:
-			app.tap("private", Vector2.ZERO)
+			if not await click_button("private"):
+				return
 			if not app.directory.online or app.directory.public_room:
 				return failed("expected a private relay room")
 		else:
 			app.room.bind_ip = LOOPBACK
-		app.tap("world_size_9", Vector2.ZERO)
+		if not await click_button("world_size_9"):
+			return
 		for i in absi(bots - app.room.bots):
-			app.tap("bots_more" if app.room.bots < bots else "bots_less", Vector2.ZERO)
-		app.tap("team_2" if coop else "team_0", Vector2.ZERO)
+			if not await click_button("bots_more" if app.room.bots < bots else "bots_less"):
+				return
+		if not await click_button("team_2" if coop else "team_0"):
+			return
 		app.room.beacon = false
 		if (not relay and app.room.bind_ip != LOOPBACK) or app.room.players != 2 or app.room.bots != bots:
 			return failed("loopback or player count")
-		app.tap("host", Vector2.ZERO)
+		if not await click_button("host"):
+			return
 		if not await wait_for(func(): return app.page not in ["loading", "connecting"]):
 			return failed("world generation")
 		if app.page != "lobby" or (not relay and link.local_ip != LOOPBACK):
 			return failed("host lobby " + link.status)
-	elif relay:
-		var room_id := OS.get_environment("TIDE_ROOM_CODE")
-		if not app.directory.normalized(room_id):
-			return failed("provide the private test room in TIDE_ROOM_CODE")
-		app.directory.join(app, room_id)
-		if not await wait_for(func(): return app.page == "lobby"):
-			return failed("join private room")
+		# Headless mode skips clipboard access. Check the on-screen code instead.
+		if not await click_button("invite"):
+			return
+		if relay:
+			var code: String = app.directory.invitation(app)
+			if code.length() != 9 or code[4] != "-" or app.directory.normalized(code) != app.directory.code:
+				return failed("invite format")
 	else:
-		app.reset()
-		if not link.join(LOOPBACK):
+		var address := LOOPBACK
+		if relay:
+			var room_id: String = app.directory.normalized(OS.get_environment("TIDE_ROOM_CODE"))
+			if room_id.is_empty():
+				return failed("provide the private test room in TIDE_ROOM_CODE")
+			address = (room_id.left(4) + "-" + room_id.right(4)).to_lower()
+		if not await click_button("join_page"):
+			return
+		app.profile.field.text = "River"
+		app.addr.text = address
+		if not await click_button("join_now"):
+			return
+		if not await wait_for(func(): return app.page == "lobby"):
 			return failed("join")
-		app.open_menu("lobby")
 	# Advance the real host manually so neither window can miss a checkpoint.
 	app.set_process(false)
 	if host:
 		print("READY export", " " + app.directory.code if relay else "")
-		if not await wait_for(func(): return link.humans == 2) or not link.start_game():
-			return failed("start")
+		if not await wait_for(func(): return link.humans == 2):
+			return failed("guest arrival")
+		if not await click_button("begin"):
+			return
 	if not await wait_for(func(): return app.running):
 		return failed("running")
 	var g = app.game

@@ -1,10 +1,14 @@
 <#
 .SYNOPSIS
-    Play a loopback duel on two disposable copies of the embedded Godot release.
+    Play a match on two disposable copies of the embedded Godot release.
 .EXAMPLE
     ./tools/check_export.ps1
 .EXAMPLE
     ./tools/check_export.ps1 -Game ./build/Priliv.exe -Coop
+.EXAMPLE
+    # Opt in to an online check. Both clients use the release's configured
+    # directory. Only the guest receives the private invitation.
+    ./tools/check_export.ps1 -Game ./build/Priliv.exe -Relay
 .EXAMPLE
     ./tools/check_export.ps1 -Role Host
     # After READY export, start -Role Guest on the same loopback transport.
@@ -33,6 +37,7 @@ param(
     [string]$Game,
     [ValidateSet('Both', 'Host', 'Guest')][string]$Role = 'Both',
     [switch]$Coop,
+    [switch]$Relay,
     [ValidateRange(1, 600)][int]$TimeoutSeconds = 110
 )
 
@@ -46,7 +51,10 @@ $source = (Get-Item -LiteralPath $Game).FullName
 $scriptFile = Join-Path $PSScriptRoot 'export_check.gd'
 $scenario = if ($Coop) { 'coop' } else { 'duel' }
 
-if ($Role -ne 'Guest') {
+if ($Relay -and $Role -ne 'Both') {
+    throw 'The relay check starts both clients together. Omit -Role.'
+}
+if (!$Relay -and $Role -ne 'Guest') {
     $socket = [Net.Sockets.UdpClient]::new()
     try {
         $socket.ExclusiveAddressUse = $true
@@ -55,7 +63,7 @@ if ($Role -ne 'Guest') {
     finally { $socket.Dispose() }
 }
 
-function Start-ExportPeer([string]$Side) {
+function Start-ExportPeer([string]$Side, [string]$Invitation) {
     $dir = (New-Item -ItemType Directory -Path (Join-Path $scratch $Side)).FullName
     $binary = Join-Path $dir ([IO.Path]::GetFileName($source))
     $check = Join-Path $dir 'export_check.gd'
@@ -89,6 +97,11 @@ ExportCheck=$external
     $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $info.Arguments = '--headless --audio-driver Dummy --max-fps 60 --log-file "{0}" -- --silent {1}' -f $log, $Side
     if ($Coop) { $info.Arguments += ' --coop' }
+    $info.EnvironmentVariables.Remove('TIDE_ROOM_CODE')
+    if ($Relay) {
+        $info.Arguments += ' --relay'
+        if ($Side -eq 'guest') { $info.EnvironmentVariables['TIDE_ROOM_CODE'] = $Invitation }
+    }
     # Set only this child's environment. Never switch the caller's profile.
     foreach ($key in 'HOME','USERPROFILE','TEMP','TMP','TMPDIR') { $info.EnvironmentVariables[$key] = $dir }
     foreach ($key in 'APPDATA','XDG_DATA_HOME') { $info.EnvironmentVariables[$key] = $data }
@@ -103,6 +116,7 @@ ExportCheck=$external
         Output = $process.StandardOutput.ReadToEndAsync()
         Errors = $process.StandardError.ReadToEndAsync()
         Ready = $false
+        Invitation = ''
         Done = $false
     }
 }
@@ -119,10 +133,19 @@ function Update-ExportPeer($Peer) {
         if (!$lines.Count) { $lines = $Peer.Output.GetAwaiter().GetResult() -split '\r?\n' }
         $lines += $Peer.Errors.GetAwaiter().GetResult() -split '\r?\n'
     }
-    if (!$Peer.Ready -and $side -eq 'host' -and $lines -contains 'READY export') {
-        $Peer.Ready = $true
-        Write-Host 'READY export'
+    if (!$Peer.Ready -and $side -eq 'host') {
+        $notice = $lines -cmatch '^READY export( [A-Z0-9]{8})?$' | Select-Object -First 1
+        if ($notice) {
+            if ($Relay) {
+                if ($notice -cnotmatch '^READY export ([A-Z0-9]{8})$') { throw 'Missing invitation' }
+                $Peer.Invitation = $Matches[1]
+            }
+            $Peer.Ready = $true
+            Write-Host 'READY export'
+        }
     }
+    # Keep the room code out of diagnostics even on failure or timeout.
+    $lines = @($lines -notmatch '^READY export')
     if ($lines -match 'ERROR:|^FAIL export|Parse Error:|Failed to load') {
         $lines | Select-Object -Last 24 | ForEach-Object { Write-Host $_ }
         throw "Export test failed on $side"
@@ -155,7 +178,10 @@ try {
         $peers += Start-ExportPeer 'host'
         while (!$peers[0].Ready) { Update-ExportPeer $peers[0] }
     }
-    if ($Role -ne 'Host') { $peers += Start-ExportPeer 'guest' }
+    if ($Role -ne 'Host') {
+        $code = if ($Relay) { $peers[0].Invitation } else { '' }
+        $peers += Start-ExportPeer 'guest' $code
+    }
     while ($peers.Done -contains $false) {
         foreach ($peer in $peers) { Update-ExportPeer $peer }
     }
