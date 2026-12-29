@@ -1,8 +1,10 @@
 extends RefCounted
 const L = preload("res://i18n/catalog.gd")
+const Places = preload("res://i18n/places.gd")
 ## Authoritative match state. No scene references, graphics, or wall clock.
 const World = preload("res://maps/world.gd")
 var map_data
+var seats: int
 const Hearth = preload("res://hearth.gd")
 var frontier = preload("res://frontier.gd").new()
 const SETTLE = 0
@@ -18,6 +20,8 @@ const BEACON = 20
 const OPEN = 210
 const HOLD = 60
 const CUMULATIVE = OPEN + 120
+var open_at: int
+var cumulative_at: int
 const FIRST = 15
 const INTERVAL = 35
 const NAMES = [
@@ -97,19 +101,33 @@ const CARDS = [
 const FAMILIES = ["suits.winter", "suits.groves", "suits.assembly"]
 const BONUSES = ["rules.winter_road", "rules.the_forest_wakes", "rules.call_to_arms"]
 const KINDS = ["", "rules.mill", "rules.storehouse", "rules.outpost"]
-const CROPS = [2, 4, 7, 9, 12, 14, 17, 19]
+const CROPS = World.Rules.CROPS
 const BOT_DELAY = 14
 const INCOME = 15
 var s: Dictionary
 var rng = RandomNumberGenerator.new()
 var adj = []
-var timers = [0, 0, 0, 0]
+var timers = []
+var _owners := []
+var _networks := {}
 var planner = preload("res://bots.gd").new()
 var treaties = preload("res://treaties.gd").new()
 
 
+static func opening_time(size_scale: int) -> int:
+	return OPEN + (240 if size_scale > 6 else 120 if size_scale > 3 else 0)
+
+
+static func cumulative_time(size_scale: int) -> int:
+	return opening_time(size_scale) + (CUMULATIVE - OPEN)
+
+
 func _init(seed_value = 0, world = null):
 	map_data = world if world != null else World.new()
+	seats = map_data.capitals.size()
+	# Larger layouts need more road links before armies can reach the centre.
+	open_at = opening_time(map_data.scale)
+	cumulative_at = cumulative_time(map_data.scale)
 	if seed_value:
 		rng.seed = seed_value
 	else:
@@ -126,20 +144,23 @@ func _init(seed_value = 0, world = null):
 		"next": FIRST,
 		"deal": 0,
 		"held": 0,
-		"totals": [0, 0, 0, 0],
+		"totals": [],
 		"truce": {},
 		"offers": {},
 		"log": []
 	}
 	for i in map_data.sites.size():
 		adj.append([])
-		s.who.append(int(i / 5) if i in [0, 5, 10, 15] else -1)
+		s.who.append(-1)
 		s.build.append(0)
+	for f in seats:
+		s.who[capital(f)] = f
+		s.totals.append(0)
 	Hearth.setup(s, BEACON)
 	for e in map_data.edges:
 		adj[e[0]].append(e[1])
 		adj[e[1]].append(e[0])
-	for f in 4:
+	for f in seats:
 		s.f.append(
 			{
 				"w": 9,
@@ -155,23 +176,28 @@ func _init(seed_value = 0, world = null):
 			}
 		)
 		s.f[f].harvest = [0, 0]
-		timers[f] = rng.randi_range(6, 12)
+		timers.append(rng.randi_range(6, 12))
 	frontier.setup(self)
 	treaties.setup(self)
 
 
 func claim(f, points: PackedVector2Array):
-	if f < 0 or f >= 4:
+	if not alive(f):
 		return false
 	return frontier.order(self, f, points)
 
 
+func capital(f: int) -> int:
+	return map_data.capitals[f] if f >= 0 and f < seats else -1
+
+
 func alive(f):
-	return f >= 0 and f < 4 and s.who[f * 5] == f
+	var home := capital(f)
+	return home >= 0 and s.who[home] == f
 
 
 func title(i):
-	return L.t(NAMES[i])
+	return L.t(NAMES[i]) if i < NAMES.size() else Places.title(i)
 
 
 func is_crop(i: int) -> bool:
@@ -187,8 +213,8 @@ func count(f):
 
 func countries():
 	var n = 0
-	for f in 4:
-		n += int(alive(f))
+	for f in seats:
+		n += int(s.who[map_data.capitals[f]] == f)
 	return n
 
 
@@ -209,20 +235,47 @@ func event_text(event):
 
 
 func edge(a, b):
-	return mini(a, b) * 64 + maxi(a, b)
+	return World.edge(a, b)
 
 
-func connected(f):
+# Neither a network snapshot nor a direct edit of s.who necessarily advances
+# the clock. Compare values to a private copy, even within the same tick.
+func _network(f):
+	if _owners != s.who:
+		_owners = s.who.duplicate()
+		_networks.clear()
+	if _networks.has(f):
+		return _networks[f]
 	var found = []
+	var nearby = []
+	var linked := PackedByteArray()
+	var seen := PackedByteArray()
+	linked.resize(adj.size())
+	seen.resize(adj.size())
 	if alive(f):
-		found.append(f * 5)
+		var home := capital(f)
+		found.append(home)
+		linked[home] = 1
 	var j = 0
 	while j < found.size():
 		for i in adj[found[j]]:
-			if s.who[i] == f and i not in found and i != BEACON:
+			if not seen[i]:
+				seen[i] = 1
+				nearby.append(i)
+			if _owners[i] == f and not linked[i] and i != BEACON:
+				linked[i] = 1
 				found.append(i)
 		j += 1
-	return found
+	_networks[f] = {"towns": found, "nearby": nearby, "linked": linked}
+	return _networks[f]
+
+
+func connected(f):
+	return _network(f).towns.duplicate()
+
+
+func reach(f):
+	return _network(f).nearby.duplicate()
 
 
 func cross(a, b):
@@ -375,8 +428,8 @@ func income(f):
 	var v = [2, 2]
 	for k in 2:
 		v[k] += floori(float(p.harvest[k] + s.area[f][k]) / frontier.harvest_threshold)
-	for i in connected(f):
-		if i != f * 5:
+	for i in _network(f).towns:
+		if i != capital(f):
 			if is_crop(i):
 				v[0] += 2 + FIELD_BONUS * p.cards[3]
 			else:
@@ -394,7 +447,7 @@ func income(f):
 
 
 func cap(f):
-	return 5 + connected(f).size()
+	return 5 + _network(f).towns.size()
 
 
 func defence(i):
@@ -404,12 +457,12 @@ func defence(i):
 	var f = s.who[i]
 	if f < 0:
 		return 0
-	var v = 4 if i == f * 5 else 1
-	if i in connected(f):
+	var v = 4 if i == capital(f) else 1
+	if _network(f).linked[i]:
 		v += 1
 	if s.build[i] == 3:
 		v += 2
-	if not is_crop(i) and i != f * 5:
+	if not is_crop(i) and i != capital(f):
 		v += s.f[f].cards[5]
 	return v + extra
 
@@ -424,9 +477,9 @@ func job_at(i):
 func route(f, i):
 	var best = -1
 	var bestscore = -999
-	var net = connected(f)
+	var linked: PackedByteArray = _network(f).linked
 	for a in adj[i]:
-		if a not in net:
+		if not linked[a]:
 			continue
 		var score = 10 if not cross(a, i) else 5 if iced(a, i) else 0
 		if score > bestscore:
@@ -440,7 +493,7 @@ func peace(f, o):
 
 
 func rate(f, i, kind, opt = 0):
-	var a = route(f, i)
+	var a = route(f, i) if kind in [SETTLE, ATTACK] else -1
 	var p = s.f[f]
 	var owner = s.who[i]
 	var res = {"a": a, "time": 0, "g": 0, "w": 0, "u": 0, "err": "", "power": 0}
@@ -470,7 +523,7 @@ func rate(f, i, kind, opt = 0):
 			or opt == BEACON
 			or i == BEACON
 			or s.who[opt] != f
-			or opt == f * 5
+			or opt == capital(f)
 			or opt not in adj[i]
 			or owner != -1
 			or p.move < 1
@@ -484,17 +537,18 @@ func rate(f, i, kind, opt = 0):
 		res.g = 4
 		res.time = 12
 	elif kind == ATTACK and (i == BEACON or owner >= 0) and owner != f:
-		res.time = 14 if owner >= 0 and i == owner * 5 else 9
-		if i == BEACON and s.t < OPEN:
+		res.time = 14 if owner >= 0 and i == capital(owner) else 9
+		if i == BEACON and s.t < open_at:
 			res.err = L.t("rules.beacon_still_closed")
 		if owner >= 0 and peace(f, owner):
 			res.err = L.t("rules.truce_in_effect")
 		if i != BEACON and s.t < 50:
 			res.err = L.t("rules.peace_until_00_50")
 		var extra = family(f, 2) + (p.cards[2] + family(f, 0) if cross(a, i) else 0)
-		res.u = maxi(1, defence(i) + 1 - extra)
+		var resistance = defence(i)
+		res.u = maxi(1, resistance + 1 - extra)
 		res.power = res.u + extra
-		if res.u > p.u and p.u >= 3 and p.u + extra + 3 > defence(i):
+		if res.u > p.u and p.u >= 3 and p.u + extra + 3 > resistance:
 			res.u = p.u
 			res.w += 5
 			res.time += 6
@@ -617,9 +671,9 @@ func finish(j):
 			note("event.repelled", [i])
 			return
 		if i == BEACON:
-			s.held = s.totals[f] if s.t >= CUMULATIVE else 0
-			note("event.beacon_taken", [f * 5])
-		elif i == old * 5:
+			s.held = s.totals[f] if s.t >= cumulative_at else 0
+			note("event.beacon_taken", [capital(f)])
+		elif i == capital(old):
 			frontier.fallen(s, old)
 			for b in s.who.size():
 				if s.who[b] == old:
@@ -628,7 +682,7 @@ func finish(j):
 			note("event.fallen", [i])
 			s.f[old].hand = []
 		else:
-			note("event.captured", [i, f * 5])
+			note("event.captured", [i, capital(f)])
 	s.who[i] = f
 	frontier.settled(self, j)
 	if cross(j.a, i) and p.cards[0] > 0:
@@ -657,22 +711,22 @@ func tick(bots):
 	if s.claims:
 		frontier.step(self)
 	if countries() == 1:
-		for f in 4:
+		for f in seats:
 			if alive(f):
 				s.winner = f
 				s.reason = "event.last_capital"
 		return
-	if s.t == OPEN:
+	if s.t == open_at:
 		note("event.beacon_open")
-	if s.t == CUMULATIVE:
+	if s.t == cumulative_at:
 		note("event.cumulative")
 	var holder = s.who[BEACON]
-	if holder < 0 or BEACON not in reach(holder):
+	if holder < 0 or BEACON not in _network(holder).nearby:
 		s.who[BEACON] = -1
 		s.held = 0
 	elif holder == previous_holder:
 		s.held += 1
-		if s.t >= CUMULATIVE:
+		if s.t >= cumulative_at:
 			s.totals[holder] = s.held
 		if s.held >= HOLD:
 			s.winner = holder
@@ -682,13 +736,13 @@ func tick(bots):
 	if s.t == s.next:
 		s.deal += 1
 		s.next += INTERVAL
-		for f in 4:
+		for f in seats:
 			if not alive(f):
 				continue
 			if s.f[f].hand:
 				pick(f, s.f[f].auto)
 			draw(f)
-	for f in 4:
+	for f in seats:
 		if not alive(f):
 			continue
 		var p = s.f[f]
@@ -707,12 +761,3 @@ func tick(bots):
 			p.move += p.cards[7]
 		if f in bots:
 			planner.turn(self, f)
-
-
-func reach(f):
-	var res = []
-	for i in connected(f):
-		for j in adj[i]:
-			if j not in res:
-				res.append(j)
-	return res

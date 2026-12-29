@@ -5,8 +5,8 @@ const L = preload("res://i18n/catalog.gd")
 const Grid = preload("res://land_grid.gd")
 var grid
 var sites: Array
-var centres = {}
-var yields = PackedByteArray()
+var centres := {}
+var yields := PackedByteArray()
 # Economic units use the original terrain tiles. Claims and ownership use
 # individual cells so partially occupied tiles contribute without rounding.
 var cells_per_tile := 1
@@ -18,14 +18,18 @@ func setup(g):
 	var s = g.s
 	grid = Grid.new(g.map_data)
 	sites = g.map_data.sites
-	cells_per_tile = g.map_data.scale * g.map_data.scale
-	tile_step = grid.STEP * g.map_data.scale
+	# Physical settlement footprints stay familiar when the world grows.
+	var economic_scale = mini(3, g.map_data.scale)
+	cells_per_tile = economic_scale * economic_scale
+	tile_step = grid.STEP * economic_scale
 	harvest_threshold = 360 * cells_per_tile
 	s.land = PackedByteArray()
 	s.land.resize(grid.COUNT)
 	s.land_rev = 1
 	s.claims = []
-	s.area = [[0, 0], [0, 0], [0, 0], [0, 0]]
+	s.area = []
+	for f in g.seats:
+		s.area.append([0, 0])
 	if g.map_data.classic:
 		yields.resize(grid.COUNT)
 		for idx in grid.COUNT:
@@ -43,10 +47,10 @@ func setup(g):
 	for i in sites.size():
 		if i != g.BEACON:
 			centres[grid.index_of(sites[i])] = i
-	var radius = 37.0 if g.map_data.classic else 5.5 * tile_step
-	for f in 4:
-		for idx in grid.disc(sites[f * 5], radius):
-			if centres.has(idx) and centres[idx] != f * 5:
+	var radius = 37.0 if g.map_data.scale == 1 else 5.5 * tile_step
+	for f in g.seats:
+		for idx in grid.disc(sites[g.capital(f)], radius):
+			if centres.has(idx) and centres[idx] != g.capital(f):
 				continue
 			place(s, idx, f)
 
@@ -210,26 +214,38 @@ func step(g):
 
 func settled(g, j):
 	var s = g.s
-	var f = j.f
-	var i = j.b
+	var f: int = j.f
+	var i: int = j.b
 	if i == g.BEACON:
 		return
 	place(s, grid.index_of(sites[i]), f)
 	if not j.get("drawn", false):
 		# Delegated expansion follows a narrow road, then fills the land
 		# immediately around the houses. Never paint an entire province.
-		var radius = 24.0 if g.map_data.classic else 3.5 * tile_step
-		var cells = grid.disc(sites[i], radius)
+		var radius := 24.0 if g.map_data.scale == 1 else 3.5 * tile_step
+		var cells: PackedInt32Array = grid.disc(sites[i], radius)
 		if j.a != g.BEACON and not g.cross(j.a, i):
-			var a = sites[j.a]
-			var b = sites[i]
-			var v = a.direction_to(b).orthogonal() * 12.
+			var a: Vector2 = sites[j.a]
+			var b: Vector2 = sites[i]
+			var v := a.direction_to(b).orthogonal() * 12.
 			cells.append_array(grid.polygon(PackedVector2Array([a - v, a + v, b + v, b - v])))
+		# Only the centre above can change hands. The surrounding land is
+		# neutral or left alone, so count each new cell once, including overlaps.
+		var land: PackedByteArray = s.land
+		var owners: Array = s.who
+		var owner: int = f + 1
+		var food := 0
+		var wood := 0
 		for idx in cells:
-			if centres.has(idx) and s.who[centres[idx]] != f:
+			if land[idx] or (centres.has(idx) and owners[centres[idx]] != f):
 				continue
-			if not s.land[idx] or s.land[idx] == f + 1:
-				place(s, idx, f)
+			land[idx] = owner
+			if yields[idx]:
+				wood += 1
+			else:
+				food += 1
+		s.area[f][0] += food
+		s.area[f][1] += wood
 	s.land_rev += 1
 
 

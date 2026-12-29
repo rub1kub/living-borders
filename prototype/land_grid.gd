@@ -11,18 +11,27 @@ var H := BASE_H
 var COUNT := W * H
 static var _original := PackedByteArray()
 var _sites := PackedByteArray()
+var _regions := PackedInt32Array()
+var _scale := 1
+var _players := 4
 
 
 func _init(world = null):
+	if world != null:
+		_players = world.capitals.size()
 	if world != null and not world.classic:
 		W *= world.scale
 		H *= world.scale
 		COUNT = W * H
-		var regions: PackedByteArray = world.regions.duplicate()
-		for idx in regions.size():
-			if regions[idx] == 21:
-				regions[idx] = 0
-		_sites = expand(regions)
+		_scale = world.scale
+		_regions = world.regions
+		# Keep the full region ID only once per terrain tile. The hot flood
+		# fill loops read a dense one-byte mask even past the 255th town.
+		var mask := PackedByteArray()
+		mask.resize(_regions.size())
+		for idx in _regions.size():
+			mask[idx] = int(_regions[idx] != 0 and _regions[idx] != 21)
+		_sites = expand(mask)
 		return
 	if not _original.is_empty():
 		_sites = _original
@@ -61,7 +70,11 @@ func expand(values: PackedByteArray) -> PackedByteArray:
 
 
 func site(idx: int) -> int:
-	return _sites[idx] - 1 if idx >= 0 and idx < COUNT else -1
+	if idx < 0 or idx >= COUNT or not _sites[idx]:
+		return -1
+	if not _regions.is_empty():
+		return _regions[(idx / (W * _scale)) * BASE_W + (idx % W) / _scale] - 1
+	return _sites[idx] - 1
 
 
 func index_of(p: Vector2) -> int:
@@ -97,14 +110,23 @@ func polygon(points: PackedVector2Array) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if points.size() < 3:
 		return out
-	var spans: Array[Array] = []
-	spans.resize(H)
-	var previous := points[-1]
-	if not previous.is_finite():
-		return out
+	# A short road usually intersects only a few dozen rows of a huge world.
+	# Offset the scratch space only. Intersections stay in world coordinates.
+	var low := INF
+	var high := -INF
 	for point in points:
 		if not point.is_finite():
 			return out
+		low = minf(low, point.y)
+		high = maxf(high, point.y)
+	var first := maxi(0, ceili((low - HALF) / STEP))
+	var end := mini(H, ceili((high - HALF) / STEP))
+	if first >= end:
+		return out
+	var spans: Array[Array] = []
+	spans.resize(end - first)
+	var previous := points[-1]
+	for point in points:
 		var a := previous if previous.y < point.y else point
 		var b := point if previous.y < point.y else previous
 		previous = point
@@ -114,9 +136,9 @@ func polygon(points: PackedVector2Array) -> PackedInt32Array:
 			continue
 		var slope := (b.x - a.x) / (b.y - a.y)
 		for y in range(top, bottom):
-			spans[y].append(a.x + (y * STEP + HALF - a.y) * slope)
-	for y in H:
-		var row := spans[y]
+			spans[y - first].append(a.x + (y * STEP + HALF - a.y) * slope)
+	for y in range(first, end):
+		var row := spans[y - first]
 		if row.size() < 2:
 			continue
 		row.sort()
@@ -133,7 +155,7 @@ func touching(cells: PackedInt32Array, land: PackedByteArray, f: int) -> PackedI
 	# Multi-source flood from shared edges. A diagonal corner alone is not
 	# a supply route. The returned cells are ordered from the frontier outwards.
 	var queue := PackedInt32Array()
-	if cells.is_empty() or land.size() != COUNT or f < 0 or f > 3:
+	if cells.is_empty() or land.size() != COUNT or f < 0 or f >= _players:
 		return queue
 	var flags := PackedByteArray()
 	flags.resize(COUNT)

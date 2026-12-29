@@ -1,5 +1,6 @@
 extends RefCounted
 ## The atlas edits a local copy. Only an explicit selection changes the next match.
+const Rules = preload("res://match_rules.gd")
 const World = preload("res://maps/world.gd")
 const Store = preload("res://maps/atlas_store.gd")
 const Layout = preload("res://maps/placement.gd")
@@ -23,6 +24,9 @@ var label = ""
 var world_seed = 623
 var density = 55
 var spots = []
+var size_scale := Rules.DEFAULT_SCALE
+var capitals := []
+var plan
 var saved = []
 var offset = 0
 var thumbnail: ImageTexture
@@ -51,8 +55,7 @@ func _submit(_s):
 
 
 func chosen_name():
-	var w = app.chosen_world
-	return w.name if w.name else L.t("atlas.continents" if w.kind == "random" else "atlas." + w.kind)
+	return app.room.map_title()
 
 
 func open():
@@ -62,19 +65,29 @@ func open():
 	message = ""
 	offset = 0
 	selected_id = ""
-	var w = app.chosen_world
+	var w = app.room
 	choosing_saved = w.kind == "custom"
-	if w.classic:
-		select("classic")
-	else:
-		kind = w.kind
-		world_seed = w.seed
-		label = w.name
-		density = w.density
-		canvas.reset(w.tiles)
-		spots = w.sites
-		refresh()
+	kind = w.kind
+	world_seed = w.seed_value
+	label = w.label
+	density = w.density
+	size_scale = w.size_scale
+	canvas.reset(w.tiles)
+	spots = w.spots
+	plan = w.plan
+	capitals = w.capitals
+	refresh()
 	update_field()
+
+
+func prepare_preview():
+	if kind == "classic" and size_scale == 1:
+		spots = World.Basin.SITES
+	else:
+		spots = Layout.arrange(canvas.tiles, world_seed, kind, size_scale)
+	var seats = mini(app.room.total(), Rules.capacity(size_scale))
+	plan = World.Starts.new(spots, canvas.tiles, size_scale, kind)
+	capitals = plan.pick(seats)
 
 
 func hide():
@@ -92,22 +105,22 @@ func update_field():
 
 
 func select(key):
+	if key == kind and key in ["random", "islands", "wall", "anthill"]:
+		return
 	kind = key
 	selected_id = ""
 	message = ""
 	label = ""
 	density = 55
 	world_seed = 623 if key == "classic" else 12071
-	if key == "classic":
-		spots = World.Basin.SITES
-	else:
-		regenerate()
+	size_scale = 1 if key == "classic" and back == "title" else app.room.size_scale
+	regenerate()
 	update_field()
 
 
 func regenerate():
 	canvas.reset(World.make_tiles(kind, world_seed, density))
-	spots = Layout.arrange(canvas.tiles, world_seed, kind)
+	prepare_preview()
 	refresh()
 
 
@@ -125,11 +138,18 @@ func reroll(randomize_seed = true):
 
 
 func refresh():
+	var img = terrain_image(canvas.tiles)
+	if thumbnail:
+		thumbnail.update(img)
+	else:
+		thumbnail = ImageTexture.create_from_image(img)
+
+
+static func terrain_image(tiles: PackedByteArray) -> Image:
 	var img = Image.create(280, 160, false, Image.FORMAT_RGB8)
 	var colors = []
 	for value in SWATCH:
 		colors.append(Color(value))
-	var tiles = canvas.tiles
 	for y in 160:
 		for x in 280:
 			var i = y * 280 + x
@@ -144,23 +164,11 @@ func refresh():
 			if k:
 				c = c.darkened(((i * 71 + x * y) % 17) * .004)
 			img.set_pixel(x, y, c)
-	if thumbnail:
-		thumbnail.update(img)
-	else:
-		thumbnail = ImageTexture.create_from_image(img)
+	return img
 
 
 func edit():
-	if kind == "classic":
-		var mask = preload("res://land_grid.gd").new()
-		var base = PackedByteArray()
-		base.resize(44800)
-		for i in 44800:
-			base[i] = int(mask.site(i) >= 0 or mask.center(i).distance_to(World.Basin.SITES[20]) < 27.)
-		canvas.reset(World.Generator.biomes(base, world_seed))
-		refresh()
-	else:
-		canvas.reset(canvas.tiles)
+	canvas.reset(canvas.tiles)
 	editing = true
 	edited = false
 	message = ""
@@ -169,8 +177,8 @@ func edit():
 
 
 func save():
-	var positions = Layout.arrange(canvas.tiles, world_seed, "custom")
-	if positions.size() != Layout.SITE_COUNT:
+	var positions = Layout.arrange(canvas.tiles, world_seed, "custom", size_scale)
+	if positions.is_empty():
 		message = L.t("atlas.need_land")
 		return
 	var name = field.text.strip_edges()
@@ -200,7 +208,7 @@ func load_saved(id):
 	label = item.name
 	world_seed = item.seed
 	canvas.reset(item.tiles)
-	spots = Layout.arrange(canvas.tiles, world_seed, kind)
+	prepare_preview()
 	refresh()
 	update_field()
 
@@ -210,18 +218,14 @@ func apply_world(start):
 		reroll(false)
 		if message:
 			return
-	var world = World.new()
-	if kind != "classic":
-		if not world.configure(kind, world_seed, label, canvas.tiles, spots):
-			message = L.t("atlas.need_land")
-			return
-		world.density = density
-	app.chosen_world = world
+	if spots.is_empty():
+		message = L.t("atlas.need_land")
+		return
+	app.room.select(kind, world_seed, density, label, canvas.tiles, size_scale, spots, plan)
 	hide()
-	if start:
+	if start and back != "network":
 		app.start_solo()
 	else:
-		app.reset()
 		app.open_menu(back)
 
 
@@ -290,7 +294,7 @@ func handle(key):
 					editing = false
 					if selected_id:
 						load_saved(selected_id)
-					elif kind != "classic":
+					else:
 						regenerate()
 					update_field()
 					message = ""
@@ -349,7 +353,7 @@ func draw():
 	a.draw_line(corner + Vector2(27, 78), corner + Vector2(1153, 78), a.LINE)
 	map_rect = Rect2(x + 310, y + 106, 840, 480)
 	a.panel(map_rect.grow(4), a.DARK, a.LINE, 5, false)
-	if kind == "classic" and not editing:
+	if kind == "classic" and size_scale == 1 and not editing:
 		a.draw_texture_rect_region(preload("res://art/basin.png"), map_rect, Rect2(150, 150, 840, 480))
 	else:
 		a.draw_texture_rect(thumbnail, map_rect, false)
@@ -365,7 +369,7 @@ func draw():
 func draw_browser(x, y):
 	var a = app
 	var heading = label if label else L.t("atlas." + kind)
-	var details = L.t("atlas.small" if kind == "classic" else "atlas.large")
+	var details = L.t("room.map_detail") % [840 * size_scale, 480 * size_scale, Rules.towns(size_scale)]
 	a.text_at(x + 640, y + 50, details, 17, a.LOW, a.body, 2, 318)
 	a.text_at(x + 1092, y + 51, heading, 25, a.GOLD, a.head, 2, 426)
 	a.btn(Rect2(x + 28, y + 102, 126, 42), "ready", L.t("atlas.ready"), not choosing_saved, 17)
@@ -404,14 +408,7 @@ func draw_browser(x, y):
 			)
 			if kind == key:
 				a.diamond(Vector2(r.end.x - 15, r.position.y + 20), 4, a.GOLD)
-	for j in [0, 5, 10, 15, 20]:
-		if spots.size() <= 20:
-			break
-		var pt = map_rect.position + spots[j] / (1.0 if kind == "classic" else float(Layout.WORLD_SCALE))
-		var color = a.C[j / 5] if j < 20 else a.BONE
-		a.diamond(pt, 10, a.DARK)
-		a.diamond(pt, 7, color)
-		a.diamond(pt, 3, a.DARK)
+	draw_starts(app, map_rect, spots, capitals, size_scale, 9)
 	var bottom = y + 615
 	a.btn(Rect2(x + 28, bottom, 257, 56), "edit", L.t("atlas.edit"), false, 19)
 	if field.visible:
@@ -426,8 +423,25 @@ func draw_browser(x, y):
 			a.btn(Rect2(x + 837, bottom + 10, 40, 40), "den_plus", "+", false, 20, density >= 80)
 	else:
 		a.wrap_text(x + 311, bottom + 24, L.t("atlas.legend"), 536, 17, a.LOW, 22)
-	a.btn(Rect2(x + 891, bottom, 126, 56), "use_map", L.t("atlas.choose"), back == "network", 17)
-	a.btn(Rect2(x + 1026, bottom, 124, 56), "play_map", L.t("atlas.play"), true, 19)
+	if back in ["network", "setup"]:
+		a.btn(Rect2(x + 891, bottom, 259, 56), "use_map", L.t("atlas.choose"), true, 19)
+	else:
+		a.btn(Rect2(x + 891, bottom, 126, 56), "use_map", L.t("atlas.choose"), false, 17)
+		a.btn(Rect2(x + 1026, bottom, 124, 56), "play_map", L.t("atlas.play"), true, 19)
+
+
+static func draw_starts(a, rect: Rect2, sites: Array, homes: Array, scale_value: int, radius: int):
+	if sites.size() <= 20 or homes.is_empty():
+		return
+	for f in range(homes.size() + 1):
+		var goal = f == homes.size()
+		var site = 20 if goal else homes[f]
+		var pt = rect.position + sites[site] * rect.size / (Vector2(840, 480) * scale_value)
+		var color = a.BONE if goal else a.C[f]
+		a.diamond(pt, radius + 1, a.DARK)
+		a.diamond(pt, radius - 1, color)
+		if goal or f == 0:
+			a.diamond(pt, radius - 4, a.DARK)
 
 
 func draw_editor(x, y):

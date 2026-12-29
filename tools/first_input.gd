@@ -77,6 +77,49 @@ func button(id):
 	check(false, "missing button " + id)
 
 
+func launch_match(id: String) -> bool:
+	var previous = app.game.map_data
+	await button(id)
+	if app.page == "loading":
+		check(
+			not app.running and app.chosen_world == previous and app.game.map_data == previous,
+			"Во время загрузки прежний мир остаётся на экране"
+		)
+	var deadline := Time.get_ticks_msec() + 30000
+	while app.page == "loading" and Time.get_ticks_msec() < deadline:
+		await process_frame
+	await frame()
+	if not check(app.running and app.page == "", "Одиночная игра запущена"):
+		printerr("Сообщение игры: ", app.notice)
+		return false
+	return true
+
+
+func start_classic() -> bool:
+	var previous = app.game.map_data
+	await button("atlas")
+	await button("map_classic")
+	await button("use_map")
+	if not check(
+		(
+			app.page == "title"
+			and app.room.kind == "classic"
+			and app.room.size_scale == 1
+			and app.room.solo_bots == 3
+			and app.game.map_data == previous
+			and app.chosen_world == previous
+		),
+		"Классика выбрана для новой партии с тремя ботами"
+	):
+		return false
+	await button("solo")
+	if not check(app.page == "setup" and not app.running, "Открыта подготовка одиночной игры"):
+		return false
+	if not await launch_match("play_solo"):
+		return false
+	return check(app.game.map_data.classic and app.game.seats == 4, "Классика на четыре страны")
+
+
 func inspect_overlaps():
 	for entry in app.buttons:
 		if entry[1] not in ["cards", "news", "minus", "normal", "plus"]:
@@ -187,10 +230,15 @@ func diplomacy():
 	var time_before = state.t
 	var pair = app.game.edge(0, 1)
 	var trust = state.relations[pair]
-	await click(app.sea.screen(app.game.map_data.sites[5]))
-	check(app.selected == 5 and app.paused, "Select rival capital across the water")
+	var target: int = app.game.capital(1)
+	await click(app.sea.screen(app.game.map_data.sites[target]))
+	check(target == 5 and app.selected == target and app.paused, "Select rival capital across the water")
 	await button("talk1")
 	check(app.popup == "diplomacy" and app.partner == 1, "Open diplomacy with country 1")
+	await button("talk2")
+	check(app.popup == "diplomacy" and app.partner == 2, "Switch diplomatic partner")
+	await button("talk1")
+	check(app.popup == "diplomacy" and app.partner == 1, "Return to country 1")
 	await button("treaty0")
 	var offer = state.offers.get(pair, [])
 	check(offer == [0, 1, time_before + 16, 0] and not app.game.peace(0, 1), "Send a pending truce offer")
@@ -363,11 +411,7 @@ func run():
 		return finish()
 	await button("esc")
 	check(app.page == "title", "Back to title")
-	await button("atlas")
-	await button("map_classic")
-	await button("use_map")
-	await button("solo")
-	if not check(app.running and app.page == "", "Solo game"):
+	if not await start_classic():
 		return finish()
 	await key(KEY_SPACE)
 	check(app.paused, "Space pauses the match")

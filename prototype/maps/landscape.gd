@@ -1,6 +1,5 @@
 extends RefCounted
-## One terrain bake per match. The simulation's 280 × 160 cells each contain
-## scale × scale independent detail samples. Every sample covers 3 × 3 pixels.
+## One opaque landscape per match. Logical 280 × 160 tiles, 3–27 pixels per cell.
 const M = preload("res://basin.gd")
 const W := 280
 const H := 160
@@ -91,168 +90,260 @@ static var _last_input: Array = []
 static var _last_terrain: WeakRef
 
 
+# Only the main thread owns Texture2D and the weak cache. Pass a completed
+# worker image here, or let a synchronous caller build it on demand.
 static func paint(
-	tiles: PackedByteArray, sites: Array, seed_value: int, scale: int = 1, edges: Array = M.EDGES
+	tiles: PackedByteArray,
+	sites: Array,
+	seed_value: int,
+	scale: int = 1,
+	edges: Array = M.EDGES,
+	ready_image: Image = null
 ) -> ImageTexture:
 	var key := [seed_value, scale, tiles, sites, edges]
 	if _last_terrain and key == _last_input:
 		var cached: ImageTexture = _last_terrain.get_ref()
 		if cached:
 			return cached
+	if not ready_image:
+		ready_image = bake(tiles, sites, seed_value, scale, edges)
+	var texture := ImageTexture.create_from_image(ready_image)
+	_last_input = key.duplicate(true)
+	_last_terrain = weakref(texture)
+	return texture
+
+
+# CPU only. Inputs stay read-only and all scratch storage belongs to this bake.
+static func bake(
+	tiles: PackedByteArray, sites: Array, seed_value: int, scale: int = 1, edges: Array = M.EDGES
+) -> Image:
+	var step := 3 * scale
 	var stride := W * scale + PAD * 2
 	var rows := H * scale + PAD * 2
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var noise := FastNoiseLite.new()
 	noise.seed = int(seed_value & 0x7fffffff)
-	noise.fractal_octaves = 4
-	# Upsample terrain IDs once, not the finished pixel art. The 150-pixel sea
-	# margin and the scale of houses, forests and roads stay constant.
-	var terrain := Image.create_from_data(W, H, false, Image.FORMAT_L8, tiles)
-	if scale != 1:
-		terrain.resize(W * scale, H * scale, Image.INTERPOLATE_NEAREST)
-	var mask := Image.create(stride, rows, false, Image.FORMAT_L8)
-	mask.blit_rect(terrain, Rect2i(Vector2i.ZERO, terrain.get_size()), Vector2i(PAD, PAD))
-	var ground := mask.get_data()
-	if scale >= 3:
-		_bevel_coast(ground, stride, scale)
-	var depth := _depth(ground, stride)
-	var palette: Array[PackedColorArray] = []
-	var packed := PackedInt32Array()
-	for hexes in PALETTES:
-		for hue in hexes:
-			packed.append(Color(hue).to_abgr32())
-	for hexes in CROWNS:
-		var colors := PackedColorArray()
-		for hue in hexes:
-			colors.append(Color(hue))
-		palette.append(colors)
-	# Sample both fields in native code, with a horizontal stretch for ripples.
-	noise.frequency = .108
-	var pattern := noise.get_image(stride / 2, rows / 2, false, false, false)
-	pattern.resize(stride, rows, Image.INTERPOLATE_BILINEAR)
-	var relief := pattern.get_data()
-	pattern = noise.get_image(stride * 3 / 10, rows * 6 / 5, false, false, false)
-	pattern.resize(stride, rows, Image.INTERPOLATE_BILINEAR)
-	var wind := pattern.get_data()
+	noise.fractal_octaves = 3
 	noise.frequency = .054
-	var colors := PackedInt32Array()
-	colors.resize(ground.size())
-	for idx in ground.size():
-		var kind := ground[idx]
-		var shade: int
-		if kind == WATER:
-			shade = roundi(6.6 - minf(5.5, depth[idx] * .14) + (wind[idx] - 127) * .012)
-		else:
-			shade = roundi(3.3 + (relief[idx] - 127) * .035 + rng.randf_range(-.35, .35))
-		colors[idx] = packed[kind * 8 + clampi(shade, 0, 7)]
-	var surface := Image.create_from_data(stride, rows, false, Image.FORMAT_RGBA8, colors.to_byte_array())
-	surface.resize(stride * 3, rows * 3, Image.INTERPOLATE_BILINEAR)
-	_shore(surface, ground, depth, rng, stride, rows)
+	var surface := Image.create(stride * 3, rows * 3, false, Image.FORMAT_RGB8)
+	var coast := _ground(surface, tiles, step, rng, noise)
+	# Water and road clearance each use one byte per nine output pixels.
 	var clear := PackedByteArray()
-	clear.resize(ground.size())
-	_roads(surface, sites, edges, ground, clear, rng, stride)
-	_plant(surface, ground, depth, clear, noise, palette, rng, stride, rows)
-	var texture := ImageTexture.create_from_image(surface)
-	_last_input = key.duplicate(true)
-	_last_terrain = weakref(texture)
-	return texture
+	clear.resize(stride * rows)
+	var blocks := Image.create_from_data(W, H, false, Image.FORMAT_L8, tiles)
+	blocks.resize(W * scale, H * scale, Image.INTERPOLATE_NEAREST)
+	var mask := Image.create(stride, rows, false, Image.FORMAT_L8)
+	mask.blit_rect(blocks, Rect2i(Vector2i.ZERO, blocks.get_size()), Vector2i(PAD, PAD))
+	blocks = null
+	var ground := mask.get_data()
+	mask = null
+	_roads(surface, sites, edges, ground, clear, rng, stride, scale)
+	_shore(surface, coast, step, rng)
+	_plant(surface, tiles, ground, clear, noise, rng, stride, scale)
+	return surface
 
 
-# Trim one detail sample at exposed corners and round off sheltered coves.
-# The centre and all four side midpoints of each logical cell stay intact.
-static func _bevel_coast(ground: PackedByteArray, stride: int, scale: int):
-	for y in range(H + 1):
-		var row := (PAD + y * scale) * stride + PAD
-		for x in range(W + 1):
-			var d := row + x * scale
-			var a := d - stride - 1
-			var b := d - stride
-			var c := d - 1
-			var west := ground[a] == WATER
-			var east := ground[b] == WATER
-			if west == east:
-				if (ground[c] == WATER) == (ground[d] == WATER):
-					continue
-				if (ground[c] == WATER) == west:
-					ground[d] = ground[a]
-				else:
-					ground[c] = ground[b]
-			elif (ground[c] == WATER) == (ground[d] == WATER):
-				if (ground[c] == WATER) == west:
-					ground[b] = ground[c]
-				else:
-					ground[a] = ground[d]
+# Organic, repeatable curves shared by the road paint and moving convoys.
+static func path_point(a: Vector2, b: Vector2, n: int, t: float, scale: int) -> Vector2:
+	var p := a.lerp(b, t)
+	if scale == 1 and n < BENDS.size():
+		return (p + Vector2(.5, 1) * (sin(PI * t) * BENDS[n] + sin(3. * PI * t) * 2.)).floor()
+	var axis := (b - a).orthogonal()
+	var dist := maxf(1., axis.length())
+	var arc := ((n * 17 + 3) % 23 - 11) * .082
+	var wobble := (.25 if n & 1 else -.25) * sin(3. * PI * t)
+	return (p + axis * minf(.093, 19. / dist) * (arc * sin(PI * t) + wobble)).round()
 
 
-# Two sweeps of an eight-neighbour distance field give sheltered coves and reefs.
-static func _depth(ground: PackedByteArray, stride: int) -> PackedByteArray:
-	var d := PackedByteArray()
-	d.resize(ground.size())
-	d.fill(48)
-	for i in range(stride + 1, d.size() - stride - 1):
-		if ground[i] != WATER:
-			d[i] = 0
-		else:
-			d[i] = mini(
-				d[i], mini(mini(d[i - 1], d[i - stride]) + 3, mini(d[i - stride - 1], d[i - stride + 1]) + 4)
+# The small repeating material swatches are prepared once. Native blits copy
+# the detail to the output at full resolution, with no giant upsample buffer.
+static func _material(kind: int, step: int, noise: FastNoiseLite, r: RandomNumberGenerator) -> Image:
+	var palette := PackedColorArray()
+	for hue in PALETTES[kind]:
+		palette.append(Color(hue))
+	var width := step * (24 if kind == WATER else 16)
+	var height := step * 16
+	var w := width / (6 if kind == WATER else 3)
+	var h := height / (2 if kind == WATER else 3)
+	var relief := noise.get_seamless_image(w, h, false, false, .25, false).get_data()
+	var patch := Image.create(w, h, false, Image.FORMAT_RGB8)
+	for y in h:
+		for x in w:
+			var n := relief[y * w + x] - 127
+			var shade := (
+				roundi(1.35 + n * .014)
+				if kind == WATER
+				else roundi(3.4 + n * .035 + r.randf_range(-.35, .35))
 			)
-	for i in range(d.size() - stride - 2, stride, -1):
-		if d[i]:
-			d[i] = mini(
-				d[i], mini(mini(d[i + 1], d[i + stride]) + 3, mini(d[i + stride + 1], d[i + stride - 1]) + 4)
-			)
-	return d
+			patch.set_pixel(x, y, palette[clampi(shade, 0, 7)])
+	patch.resize(width, height, Image.INTERPOLATE_BILINEAR)
+	var sea := kind == WATER
+	for i in width * height / (84 if sea else 30):
+		var x := r.randi_range(1, width - 7)
+		var y := r.randi_range(1, height - 2)
+		var c := patch.get_pixel(x, y)
+		c = c.lightened(r.randf_range(.04, .13)) if sea or i % 2 else c.darkened(.13)
+		patch.fill_rect(Rect2i(x, y, r.randi_range(1, 6 if sea else 3), 1), c)
+		if not sea and i % 4 == 0:
+			patch.set_pixel(x + 1, y - 1, c)
+			if kind == GRASS and i % 17 == 0:
+				patch.set_pixel(x, y - 1, Color("eed386"))
+	return patch
 
 
-static func _shore(
-	img: Image,
-	ground: PackedByteArray,
-	depth: PackedByteArray,
-	r: RandomNumberGenerator,
-	stride: int,
-	rows: int
-):
-	for y in range(1, rows - 1):
-		for x in range(1, stride - 1):
-			var idx := y * stride + x
-			var px := x * 3
-			var py := y * 3
-			if ground[idx] == WATER:
-				if ground[idx - stride] != WATER:
-					# South-facing cliffs reveal strata, then a band of reflected light.
-					for col in 3:
-						var h := r.randi_range(2, 4) if depth[idx + stride] > 0 else 1
-						img.set_pixel(px + col, py, Color("ae9162"))
-						for q in range(1, h):
-							img.set_pixel(px + col, py + q, Color("79654b") if q < 2 else Color("474a41"))
-						img.set_pixel(px + col, py + h, Color("a0c9ad"))
-				elif depth[idx] <= 4 and r.randf() < .66:
-					img.fill_rect(
-						Rect2i(px, py + r.randi_range(0, 2), r.randi_range(1, 3), 1), Color("b4d6b0")
-					)
-				elif r.randf() < .09:
-					var c := img.get_pixel(px, py).lightened(r.randf_range(.025, .13))
-					img.fill_rect(Rect2i(px, py + 1, r.randi_range(1, 6), 1), c)
+# Marching squares are centred on cell intersections. Each of the four corners
+# samples a real terrain cell, so one-cell islands and narrow straits survive.
+static func _ground(
+	img: Image, tiles: PackedByteArray, step: int, r: RandomNumberGenerator, noise: FastNoiseLite
+) -> PackedVector3Array:
+	var patches: Array[Image] = []
+	for kind in PALETTES.size():
+		patches.append(_material(kind, step, noise, r))
+	var sea := patches[WATER]
+	for y in range(0, img.get_height(), sea.get_height()):
+		for x in range(0, img.get_width(), sea.get_width()):
+			img.blit_rect(sea, Rect2i(Vector2i.ZERO, sea.get_size()), Vector2i(x, y))
+	var coast := PackedVector3Array()
+	var extent := Vector2i(step, step)
+	var start := MARGIN - extent / 2
+	var padded := Image.create(W + 2, H + 2, false, Image.FORMAT_L8)
+	var cells := Image.create_from_data(W, H, false, Image.FORMAT_L8, tiles)
+	padded.blit_rect(cells, Rect2i(0, 0, W, H), Vector2i.ONE)
+	var data := padded.get_data()
+	var masks := _masks(step)
+	var pieces := {}
+	for y in H + 1:
+		for x in W + 1:
+			var i := y * (W + 2) + x
+			var a := data[i]
+			var b := data[i + 1]
+			var c := data[i + W + 2]
+			var d := data[i + W + 3]
+			var shape := int(a > 0) + 2 * int(b > 0) + 4 * int(c > 0) + 8 * int(d > 0)
+			if shape == 0:
 				continue
-			if depth[idx - 1] or depth[idx + 1] or depth[idx - stride] or depth[idx + stride]:
-				var rim := Color("ddc88b") if ground[idx] != SNOW else Color("d8e3d4")
-				for q in 3:
-					if depth[idx - stride]:
-						img.set_pixel(px + q, py, Color("e8dbad"))
-						img.set_pixel(px + q, py + 1, rim)
-					if depth[idx + stride]:
-						img.set_pixel(px + q, py + 2, Color("baa16c"))
-					if depth[idx - 1]:
-						img.set_pixel(px, py + q, rim)
-					if depth[idx + 1]:
-						img.set_pixel(px + 2, py + q, rim.darkened(.1))
-			elif r.randf() < .31:
-				var c := img.get_pixel(px, py)
-				c = c.lightened(.12) if r.randf() < .5 else c.darkened(.13)
-				img.fill_rect(Rect2i(px + r.randi_range(0, 1), py + 1, r.randi_range(1, 3), 1), c)
-				if r.randf() < .24:
-					img.set_pixel(px + 1, py, c)
+			var pos := start + Vector2i(x, y) * step
+			var kind := maxi(maxi(a, b), maxi(c, d))
+			var uv := Vector2i(x % 16, y % 16) * step
+			if shape == 15:
+				img.blit_rect(patches[kind], Rect2i(uv, extent), pos)
+			else:
+				# Preserve the original open sea under the offshore foam.
+				var fragment := patches[kind].get_region(Rect2i(uv, extent))
+				img.blit_rect_mask(fragment, masks[shape], Rect2i(Vector2i.ZERO, extent), pos)
+				coast.append(Vector3(pos.x, pos.y, shape))
+			if a == b and b == c and c == d:
+				continue
+			# Feather the boundary between two land materials using the same
+			# corner rule. Keep minor transitions consistent across tile edges.
+			var other := a if a and a != kind else b if b and b != kind else c if c and c != kind else d
+			if not other or other == kind:
+				continue
+			var bits := int(a == other) + 2 * int(b == other) + 4 * int(c == other) + 8 * int(d == other)
+			var k := 256 * other + (x % 16) + (y % 16) * 16
+			if not pieces.has(k):
+				pieces[k] = patches[other].get_region(Rect2i(uv, extent))
+			img.blit_rect_mask(pieces[k], masks[bits], Rect2i(Vector2i.ZERO, extent), pos)
+	return coast
+
+
+# Interpolate between a rounded cape and a continuous diagonal. Repeated
+# stair steps in the source mask should read as a single stretch of beach.
+static func _turn(q: Vector2) -> float:
+	return lerpf(q.length(), absf(q.x) + absf(q.y), .59)
+
+
+# Signed distance, positive towards dry land.
+static func _distance(code: int, p: Vector2, side: float) -> float:
+	var half := side * .5
+	match code:
+		1:
+			return half - _turn(p)
+		2:
+			return half - _turn(p - Vector2(side, 0))
+		3:
+			return half - p.y
+		4:
+			return half - _turn(p - Vector2(0, side))
+		5:
+			return half - p.x
+		6:
+			return half - minf(p.distance_to(Vector2(side, 0)), p.distance_to(Vector2(0, side)))
+		7:
+			return _turn(p - Vector2(side, side)) - half
+		8:
+			return half - _turn(p - Vector2(side, side))
+		9:
+			return half - minf(p.length(), p.distance_to(Vector2(side, side)))
+		10:
+			return p.x - half
+		11:
+			return _turn(p - Vector2(0, side)) - half
+		12:
+			return p.y - half
+		13:
+			return _turn(p - Vector2(side, 0)) - half
+		14:
+			return _turn(p) - half
+	return half
+
+
+static func _masks(side: int) -> Array[Image]:
+	var masks: Array[Image] = [null]
+	for code in range(1, 15):
+		var mask := Image.create(side, side, false, Image.FORMAT_RGBA8)
+		for y in side:
+			for x in side:
+				var rough := minf(1.1, side * .05) * (sin(x * .7 + y) + .47 * sin(y * 1.9 - x * 1.7))
+				if _distance(code, Vector2(x + .5, y + .5), side) >= rough:
+					mask.set_pixel(x, y, Color.WHITE)
+		masks.append(mask)
+	return masks
+
+
+# Cliffs and foam are stamped after roads, so a path always stops at the surf.
+static func _shore(img: Image, coast: PackedVector3Array, side: int, r: RandomNumberGenerator):
+	var stamps := {}
+	var box := Rect2i(0, 0, side, side)
+	var deep := Color("1b485b")
+	var reef := Color("338783")
+	var foam := Color("9ecdb2")
+	for mark in coast:
+		var key := int(mark.z) * 6 + r.randi_range(0, 5)
+		if not stamps.has(key):
+			var color := Image.create(side, side, false, Image.FORMAT_RGB8)
+			var mask := Image.create(side, side, false, Image.FORMAT_RGBA8)
+			for y in side:
+				for x in side:
+					var p := Vector2(x + .5, y + .5)
+					var distance := _distance(int(mark.z), p, side)
+					var cliff := _distance(int(mark.z), p - Vector2.DOWN, side) - distance
+					var shift := minf(side * .055, 1.35)
+					distance += shift * (.51 * sin(x * .61 + y * .45 + key) + r.randf_range(-.37, .37))
+					if distance > minf(1.6, side * .12):
+						continue
+					var water := -distance
+					var tone: Color
+					if distance >= 0.:
+						tone = Color("e4cf91") if cliff < .3 else Color("b69865")
+					elif cliff > .3 and water < minf(side * .15, 3.4) + r.randf_range(-.6, .6):
+						tone = Color("90794f") if water < 1.6 else Color("564e42")
+					else:
+						var edge := water / (side * .51)
+						if edge > r.randf_range(.73, 1.1):
+							continue
+						var glow := clampf(1. - edge, 0., 1.)
+						tone = deep.lerp(reef, glow).lerp(foam, glow ** 5)
+						if water < (4. if cliff > .3 else 1.3) and r.randf() < .43:
+							tone = Color("cae5c7")
+						elif r.randf() < .24:
+							tone = tone.lightened(.07)
+					color.set_pixel(x, y, tone)
+					mask.set_pixel(x, y, Color.WHITE)
+			stamps[key] = [color, mask]
+		var stamp: Array = stamps[key]
+		img.blit_rect_mask(stamp[0], stamp[1], box, Vector2i(int(mark.x), int(mark.y)))
 
 
 static func _roads(
@@ -262,33 +353,39 @@ static func _roads(
 	ground: PackedByteArray,
 	clear: PackedByteArray,
 	r: RandomNumberGenerator,
-	stride: int
+	stride: int,
+	scale: int
 ):
 	for n in edges.size():
 		var e = edges[n]
 		var a: Vector2 = sites[e[0]]
 		var b: Vector2 = sites[e[1]]
-		var steps := maxi(1, roundi(a.distance_to(b)))
-		var curved := n < BENDS.size()
+		var steps := maxi(1, ceili(a.distance_to(b) / 1.7))
+		var narrow := n >= BENDS.size()
 		for i in steps + 1:
-			var u := float(i) / steps
-			var point := a.lerp(b, u)
-			if curved:
-				point = (point + Vector2(.5, 1) * (sin(PI * u) * BENDS[n] + sin(3. * PI * u) * 2.)).floor()
-			var p := Vector2i(point.round()) + MARGIN
+			var p := Vector2i(path_point(a, b, n, float(i) / steps, scale)) + MARGIN
 			var idx := p.y / 3 * stride + p.x / 3
 			if ground[idx] == WATER:
 				continue
+			# The subcell coastline can cut a few pixels into a land tile.
+			# Do not paint a dirt trail across that open water.
+			var base := img.get_pixelv(p)
+			if base.b > base.r + .13:
+				continue
 			clear[idx] = 2
-			img.fill_rect(Rect2i(p - Vector2i.ONE, Vector2i(3, 3)), Color("ad8e5c"))
-			img.fill_rect(
-				Rect2i(p - Vector2i.ONE, Vector2i(2, 2)),
-				Color("d0af73") if r.randf() > .13 else Color("c9a668")
-			)
+			if narrow:
+				var tone := base.lerp(Color("c4a46b"), r.randf_range(.56, .83))
+				img.fill_rect(Rect2i(p - Vector2i.ONE, Vector2i(2, 2)), tone)
+			else:
+				img.fill_rect(Rect2i(p - Vector2i.ONE, Vector2i(3, 3)), Color("ad8e5c"))
+				img.fill_rect(
+					Rect2i(p - Vector2i.ONE, Vector2i(2, 2)),
+					Color("d0af73") if r.randf() > .13 else Color("c9a668")
+				)
 	for i in sites.size():
 		var site := Vector2i(sites[i]) + MARGIN
 		var middle := site.y / 3 * stride + site.x / 3
-		var radius := 9 if i <= 20 and i % 5 == 0 else 6
+		var radius := 9 if i == 20 or (scale == 1 and i % 5 == 0) else 7
 		for y in range(-radius, radius + 1):
 			for x in range(-radius, radius + 1):
 				if x * x + y * y <= radius * radius:
@@ -357,78 +454,74 @@ static func _peak(w: int, snow: bool, r: RandomNumberGenerator) -> Image:
 	return img
 
 
-static func _clear_slope(
-	idx: int, sprite: Image, clear: PackedByteArray, depth: PackedByteArray, stride: int
-) -> bool:
-	var radius := sprite.get_width() / 6
-	var height := sprite.get_height() / 3
-	for row in height:
-		var span := radius * (height - row) / height
-		for x in range(-span, span + 1):
-			var cell := idx - row * stride + x
-			if clear[cell] or (row < 2 and depth[cell]):
-				return false
-	return true
+# Blit each opaque RGB sprite with its own small alpha mask. No alpha channel
+# or temporary RGBA copy is needed for the full-size terrain.
+static func _cutout(src: Image) -> Array:
+	var rgb := src.duplicate() as Image
+	rgb.convert(Image.FORMAT_RGB8)
+	return [rgb, src, Rect2i(Vector2i.ZERO, src.get_size())]
 
 
 static func _plant(
 	img: Image,
+	tiles: PackedByteArray,
 	ground: PackedByteArray,
-	depth: PackedByteArray,
 	clear: PackedByteArray,
 	noise: FastNoiseLite,
-	palette: Array[PackedColorArray],
 	r: RandomNumberGenerator,
 	stride: int,
-	rows: int
+	scale: int
 ):
-	var trees: Array[Image] = []
-	var peaks: Array[Image] = []
+	var trees := []
+	var peaks := []
 	for i in CROWNS.size():
+		var palette := PackedColorArray()
+		for hex in CROWNS[i]:
+			palette.append(Color(hex))
 		for size in [7, 9, 11]:
-			trees.append(_tree(PINE if i in [0, 1, 4] else OAK, palette[i], size))
+			trees.append(_cutout(_tree(PINE if i in [0, 1, 4] else OAK, palette, size)))
 	for snow in [false, true]:
 		for size in [7, 9, 12, 15, 17, 20]:
-			peaks.append(_peak(size, snow, r))
-	for y in range(PAD, rows - PAD):
-		for x in range(PAD, stride - PAD):
-			var idx := y * stride + x
-			var kind := ground[idx]
-			if kind == WATER or kind == SAND or clear[idx]:
+			peaks.append(_cutout(_peak(size, snow, r)))
+	# Visit candidate trees directly, instead of scanning millions of empty
+	# locations. Back-to-front rows give neighbouring tree crowns some overlap.
+	var rates := [0., .13, .195, .038, 0., .045]
+	for row in H:
+		for col in W:
+			var kind := tiles[row * W + col]
+			if kind == WATER or kind == SAND:
 				continue
-			var v := r.randf()
-			if kind == GRASS and (v > .16 or noise.get_noise_2d(x + 45, y * 1.4) < .31):
+			var x := PAD + col * scale
+			var y := PAD + row * scale
+			if kind == GRASS and noise.get_noise_2d(x * .57, y * .7) < .32:
 				continue
-			if kind == FOREST and v > .24:
-				continue
-			if kind == ROCK and v > .055:
-				continue
-			if kind == SNOW and v > .06:
-				continue
-			if (
-				depth[idx + 1]
-				or depth[idx - 1]
-				or depth[idx + stride]
-				or clear[idx - 1]
-				or clear[idx + 1]
-				or clear[idx + stride]
-				or clear[idx - stride]
-			):
-				continue
-			var sprite: Image
-			if kind == ROCK or (kind == SNOW and v < .022):
-				var family := 6 if kind == SNOW else 0
-				sprite = peaks[r.randi_range(0, 5) + family]
-				if not _clear_slope(idx, sprite, clear, depth, stride):
-					sprite = peaks[family]
-					if not _clear_slope(idx, sprite, clear, depth, stride):
+			var count := floori(float(rates[kind]) * scale * scale + r.randf())
+			for k in count:
+				var i := x + r.randi_range(0, scale - 1)
+				var j := y + (k * scale + r.randi_range(0, scale - 1)) / count
+				var idx := j * stride + i
+				if clear[idx] or not ground[idx - 1] or not ground[idx + 1] or not ground[idx + stride]:
+					continue
+				if clear[idx - 1] or clear[idx + 1] or clear[idx + stride] or clear[idx - stride]:
+					continue
+				var stamp: Array
+				if kind == ROCK or (kind == SNOW and r.randf() < .33):
+					var family := 6 if kind == SNOW else 0
+					stamp = peaks[family + r.randi_range(0, 5)]
+					var wide: int = stamp[2].size.x / 6
+					if (
+						clear[idx - wide]
+						or clear[idx + wide]
+						or clear[idx - wide * stride]
+						or not ground[idx - wide]
+						or not ground[idx + wide]
+					):
 						continue
-			else:
-				var crown := 4 if kind == SNOW else r.randi_range(0, 1)
-				if kind != SNOW and r.randf() < .21:
-					crown = 3 if r.randf() < .13 else 2
-				sprite = trees[crown * 3 + r.randi_range(0, 2)]
-			var pos := Vector2i(
-				x * 3 + r.randi_range(0, 2) - sprite.get_width() / 2, y * 3 - sprite.get_height() + 2
-			)
-			img.blit_rect_mask(sprite, sprite, Rect2i(Vector2i.ZERO, sprite.get_size()), pos)
+				else:
+					var crown := 4 if kind == SNOW else r.randi_range(0, 1)
+					if kind != SNOW and r.randf() < .21:
+						crown = 3 if r.randf() < .13 else 2
+					stamp = trees[crown * 3 + r.randi_range(0, 2)]
+				var size: Vector2i = stamp[2].size
+				var pos := Vector2i(i * 3 + r.randi_range(0, 2) - size.x / 2, j * 3 - size.y + 2)
+				img.blit_rect_mask(stamp[0], stamp[1], stamp[2], pos)

@@ -1,6 +1,5 @@
 extends RefCounted
 ## Local weather and lighting only. The match clock also works on a remote peer.
-var sky := Rect2()
 const CYCLE = 135.0
 const HEARTH = Color("ffb153")
 const NIGHT = Color("102348")
@@ -31,15 +30,12 @@ const CHANNELS = [
 var cloud: Texture2D
 var wick: Texture2D
 var mist: Texture2D
-var glints = []
 var channels = []
 
 
 func setup(sea):
-	sky = Rect2(Vector2(-150, -150), sea.terrain.get_size())
 	if not cloud:
 		_make_textures()
-	glints.clear()
 	channels = CHANNELS if sea.classic else []
 	if sea.classic:
 		return
@@ -49,8 +45,6 @@ func setup(sea):
 		var channel = sea.find_patch(rng, Vector2i(75, 13), false)
 		if channel.is_finite():
 			channels.append(channel)
-	for j in range(0, sea.wave.size(), 5):
-		glints.append(sea.wave[j])
 
 
 func _make_textures():
@@ -109,7 +103,7 @@ func _windows(sea, i, p, home, t, darkness):
 
 func paint(sea):
 	var s = sea.model.s
-	var live = sea.app.running
+	var live = sea.app.running or sea.app.page == "watch"
 	var t = sea.app.now() if live else sea.clock
 	var hour = fposmod(t, CYCLE) if live else 13.0
 	# Sunrise crosses the cycle boundary, avoiding a colour jump at t=135.
@@ -118,30 +112,37 @@ func paint(sea):
 	var sunset = smoothstep(54., 77., hour) * (1. - smoothstep(77., 98., hour))
 	var night = smoothstep(74., 99., hour) * (1. - smoothstep(113., 135., hour))
 	var shade = .66 + .34 * sin(t * .028 - .75)
-	for n in 7 * sea.world_scale:
+	for n in 7 * sea.world_scale if not sea.overview else 0:
 		var p = Vector2(
 			fposmod(173 * n + t * (2.3 + .21 * (n % 3)), sea.world_size.x + 300.) - 247.,
 			fposmod(n * 127., sea.world_size.y + 2.) - 44. + 23. * sin(n + t * .019)
 		)
+		if not sea.visible_world.intersects(Rect2(p, cloud.get_size())):
+			continue
 		var a = (.046 if not live else .092 + .054 * shade) * (1. - .6 * night)
 		sea.draw_texture(cloud, p.round(), Color(Color("152a43"), a))
 	if dawn + sunset > .001:
 		var color = Color("ffd27b") if dawn > sunset else Color("f09052")
 		var weight = .062 * dawn + .118 * sunset
-		sea.draw_rect(sky, Color(color, weight))
+		sea.draw_rect(sea.visible_world, Color(color, weight))
 	if night > .001:
-		sea.draw_rect(sky, Color(NIGHT, night * .48))
+		sea.draw_rect(sea.visible_world, Color(NIGHT, night * .48))
+	if sea.overview:
+		return
 	var vapour = .14 * dawn + .11 * night + .075 * sunset
 	if vapour > .005:
 		for n in channels.size():
+			if not sea.visible_world.has_point(channels[n]):
+				continue
 			var drift = Vector2(16. * sin(.078 * t + 3. * n), 2. * cos(.117 * t + n))
 			var p = channels[n] + drift
 			sea.draw_texture(mist, p.round() - Vector2(44, 5), Color(SEA_MIST, vapour))
 			sea.draw_texture(mist, p.round() - Vector2(58, 1), Color(SEA_MIST, vapour * .55))
 	var reflection = .5 * sunset + .37 * dawn + .38 * night
-	if reflection > .005 and sea.detail >= .55:
+	if not sea.classic and reflection > .005 and sea.detail >= .55:
 		var col = Color("ffdf8c").lerp(Color("b8eefd"), night)
-		for w in glints:
+		for idx in range(0, sea.wave.size(), 5):
+			var w = sea.wave[idx]
 			if not sea.visible_world.has_point(w[0]):
 				continue
 			var strength = sin(t * w[1] * 1.9 + w[2])
@@ -151,20 +152,17 @@ func paint(sea):
 			sea.draw_rect(Rect2(w[0], Vector2(width, 1)), Color(col, (strength - .58) * reflection))
 	var darkness = maxf(night, .51 * sunset)
 	if darkness > .13:
-		for i in sea.sites.size():
-			if i == sea.Game.BEACON or not sea.visible_world.has_point(sea.sites[i]):
+		for i in sea.visible_sites:
+			if i == sea.Game.BEACON or sea.moving.has(i):
 				continue
 			var f = s.who[i]
 			if f < 0:
 				continue
-			var job = sea.model.job_at(i)
-			if job and job.kind == sea.Game.MOVE and job.a == i:
-				continue
 			if sea.detail < .62:
 				_glow(sea, sea.sites[i] + Vector2(0, -6), 20, .25 * darkness)
 				continue
-			_windows(sea, i, sea.sites[i], i == f * 5, t, darkness)
-	if s.t >= sea.Game.OPEN:
+			_windows(sea, i, sea.sites[i], i == sea.model.capital(f), t, darkness)
+	if s.t >= sea.model.open_at:
 		var lamp = sea.sites[20] + Vector2(-1, -36)
 		_glow(sea, lamp, 24, .28 + night * .31)
 		_glow(sea, lamp, 8, .45 + .05 * sin(t * 4.4))

@@ -4,6 +4,7 @@ const H = preload("res://hearth.gd")
 const M = preload("res://basin.gd")
 var art = {}
 var spots = []
+var _offsets: Array[Vector2] = []
 var actors = []
 var tick = 0.
 const DETAILS = [
@@ -70,50 +71,57 @@ func setup(sea):
 	actors.clear()
 	if art.is_empty():
 		_load_art()
-	for i in sea.sites.size():
-		if i == sea.Game.BEACON:
-			if i + 1 < sea.sites.size():
-				spots.append([])
-			continue
-		var row = []
-		var p = sea.sites[i]
-		var big = i in [0, 5, 10, 15]
-		var mirror = 1 if i % 3 == 0 or i % 3 == 1 else -1
-		for j in LAYOUT.size():
-			var wanted = p + Vector2(LAYOUT[j][0] * mirror, LAYOUT[j][1]) * (1.13 if big else .89)
-			var best = wanted
-			var grade = INF
-			for a in range(-16, 17, 3):
-				for b in range(-16, 17, 3):
-					var q = (wanted + Vector2(a, b)).round()
-					var score = wanted.distance_to(q)
-					if score >= grade:
-						continue
-					if not solid(sea, i, q):
-						continue
-					if not solid(sea, i, q + Vector2(4, -3)) or not solid(sea, i, q + Vector2(-4, 1)):
-						continue
-					var delta = q - p
-					if abs(delta.x) < (28 if big else 18) and delta.y < 7 and delta.y > -25:
-						score += 70.
-					if abs(delta.x - (31 if big else 17)) < 11 and absf(delta.y) < 14:
-						score += 50.
-					for other in row:
-						if score >= grade:
-							break
-						score += (maxf(0., 13. - Vector2(q.x - other.x, (q.y - other.y) * 1.3).length()) * 4.)
-					if score < grade:
-						grade = score
-						best = q
-			if grade == INF:
-				for l in 15:
-					best = best.lerp(p, .16)
-					if solid(sea, i, best.round()):
-						break
-				if not sea.classic and not solid(sea, i, best.round()):
-					best = p
-			row.append(best.round())
-		spots.append(row)
+	spots.resize(sea.sites.size())
+	if _offsets.is_empty():
+		for a in range(-16, 17, 3):
+			for b in range(-16, 17, 3):
+				_offsets.append(Vector2(a, b))
+		_offsets.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+
+
+# Place only occupied settlements as they enter the detailed view. Nearby
+# candidates come first, so clear terrain usually needs just a few tests.
+func _place(sea, i):
+	var row = []
+	var p = sea.sites[i]
+	var big = i in sea.map_data.capitals
+	var mirror = 1 if i % 3 == 0 or i % 3 == 1 else -1
+	for j in LAYOUT.size():
+		var wanted = p + Vector2(LAYOUT[j][0] * mirror, LAYOUT[j][1]) * (1.13 if big else .89)
+		var best = wanted
+		var grade = INF
+		for offset in _offsets:
+			if offset.length_squared() >= (grade + .71) * (grade + .71):
+				break
+			var q = (wanted + offset).round()
+			var score = wanted.distance_to(q)
+			if score >= grade:
+				continue
+			if not solid(sea, i, q):
+				continue
+			if not solid(sea, i, q + Vector2(4, -3)) or not solid(sea, i, q + Vector2(-4, 1)):
+				continue
+			var delta = q - p
+			if abs(delta.x) < (28 if big else 18) and delta.y < 7 and delta.y > -25:
+				score += 70.
+			if abs(delta.x - (31 if big else 17)) < 11 and absf(delta.y) < 14:
+				score += 50.
+			for other in row:
+				if score >= grade:
+					break
+				score += (maxf(0., 13. - Vector2(q.x - other.x, (q.y - other.y) * 1.3).length()) * 4.)
+			if score < grade:
+				grade = score
+				best = q
+		if grade == INF:
+			for l in 15:
+				best = best.lerp(p, .16)
+				if solid(sea, i, best.round()):
+					break
+			if not sea.classic and not solid(sea, i, best.round()):
+				best = p
+		row.append(best.round())
+	spots[i] = row
 
 
 func solid(sea, i, p):
@@ -137,12 +145,14 @@ func img(sea, key, pt, flip = false, tint = Color.WHITE):
 
 func begin(sea):
 	actors.clear()
-	tick = sea.app.now() if sea.app.running else sea.clock
+	tick = sea.app.now() if sea.app.running or sea.app.page in ["title", "watch"] else sea.clock
 
 
 func yard(sea, i, back):
 	var v = sea.model.s.villages[i]
-	var home = i == sea.model.s.who[i] * 5
+	var home = i == sea.model.capital(sea.model.s.who[i])
+	if spots[i] == null:
+		_place(sea, i)
 	var p = sea.sites[i]
 	var mark = spots[i]
 	var q

@@ -15,8 +15,67 @@ func snap(k):
 	folder = folder.path_join("Godot_Isles")
 	DirAccess.make_dir_recursive_absolute(folder)
 	var f = folder.path_join(k + ("_en" if locale == "en" else "") + ".png")
-	root.get_texture().get_image().save_png(f)
+	var picture = root.get_texture().get_image()
+	if "--compact" in OS.get_cmdline_user_args() and picture.get_width() > 1024:
+		picture.resize(
+			1024, roundi(1024. * picture.get_height() / picture.get_width()), Image.INTERPOLATE_LANCZOS
+		)
+		f = f.trim_suffix(".png") + "_small.png"
+	picture.save_png(f)
 	print(k)
+
+
+func loaded():
+	var until = Time.get_ticks_msec() + 30000
+	while app.page == "loading" and Time.get_ticks_msec() < until:
+		await process_frame
+	if app.page != "":
+		printerr("FAIL loading: ", app.page)
+		quit(1)
+		return false
+	return true
+
+
+func rooms():
+	app.tap("online", Vector2.ZERO)
+	await snap("room_create")
+	app.tap("world_size_1", Vector2.ZERO)
+	await snap("room_small")
+	app.tap("world_size_9", Vector2.ZERO)
+	for _i in 12:
+		app.tap("bots_more", Vector2.ZERO)
+	await snap("room_full")
+	app.tap("atlas", Vector2.ZERO)
+	app.tap("map_world", Vector2.ZERO)
+	await snap("atlas_huge")
+	app.tap("esc", Vector2.ZERO)
+	app.tap("esc", Vector2.ZERO)
+	app.tap("solo", Vector2.ZERO)
+	for _i in 8:
+		app.tap("bots_more", Vector2.ZERO)
+	await snap("room_solo")
+	app.tap("play_solo", Vector2.ZERO)
+	await snap("room_loading")
+	if not await loaded():
+		return
+	await snap("giant_start")
+	app.paused = true
+	app.tap("normal", Vector2.ZERO)
+	await snap("giant_overview")
+	app.tap("talk15", Vector2.ZERO)
+	await snap("giant_diplomacy")
+	app.tap("close", Vector2.ZERO)
+	for i in 176:
+		app.game.tick(range(16))
+	app.notice = ""
+	await snap("giant_late")
+	app.sea.zoom = 7.2
+	app.sea.focus = app.game.map_data.sites[app.game.capital(0)]
+	app.sea.change()
+	await snap("giant_near")
+	app.hidden_hud = true
+	await snap("giant_world")
+	quit()
 
 
 func begin():
@@ -25,7 +84,26 @@ func begin():
 	app.options = app.DEFAULTS.duplicate()
 	app.options.language = locale
 	app.apply_options()
+	if "--large-ui" in OS.get_cmdline_user_args():
+		app.options.ui = 110
+		app.options.text = 115
+		app.apply_options()
 	await snap("title")
+	if "--watch" in OS.get_cmdline_user_args():
+		app.tap("watch", Vector2.ZERO)
+		await snap("watch")
+		app.tap("", app.sea.screen(app.game.map_data.sites[app.game.capital(1)]))
+		await snap("watch_city")
+		app.tap("watch_pause", Vector2.ZERO)
+		app.sea.rescale(app.sea.screen(app.game.map_data.sites[app.game.capital(1)]), 2.1)
+		await snap("watch_zoom")
+		app.tap("watch_back", Vector2.ZERO)
+		await snap("watch_back")
+		quit()
+		return
+	if "--rooms" in OS.get_cmdline_user_args():
+		await rooms()
+		return
 	if "--maps" in OS.get_cmdline_user_args():
 		for k in ["islands", "world", "wall", "anthill", "random", "classic"]:
 			app.tap("atlas", Vector2.ZERO)
@@ -36,6 +114,8 @@ func begin():
 				await snap("atlas_editor")
 				app.tap("esc", Vector2.ZERO)
 			app.tap("play_map", Vector2.ZERO)
+			if not await loaded():
+				return
 			app.paused = true
 			await snap("match_" + k)
 			if k != "classic":
@@ -47,6 +127,8 @@ func begin():
 	app.tap("atlas", Vector2.ZERO)
 	app.tap("map_classic", Vector2.ZERO)
 	app.tap("play_map", Vector2.ZERO)
+	if not await loaded():
+		return
 	app.paused = true
 	await snap("game")
 	var shape = [

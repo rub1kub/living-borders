@@ -63,6 +63,7 @@ var meadows = []
 var hares = []
 var ponds = []
 var ripples = []
+var _blocks := {}
 
 
 func _art(key: String, rows: Array):
@@ -86,6 +87,7 @@ func setup(sea):
 	shallow.clear()
 	if not sea.classic:
 		_place_animals(sea)
+		_index_animals(sea)
 		return
 	meadows = MEADOWS
 	hares = HARES
@@ -108,6 +110,7 @@ func setup(sea):
 				break
 			width = test
 		shallow.append(width)
+	_index_animals(sea)
 
 
 func _place_animals(sea):
@@ -308,17 +311,38 @@ func _pool(sea, q: Vector2, idx: int, t: float):
 				sea.line(crest, crest + Vector2(z * 2, -sin(wave * 9) * 3), FOAM)
 
 
+func _index_animals(sea):
+	_blocks.clear()
+	var groups = [meadows, hares, ponds, ripples]
+	for group in groups.size():
+		for i in groups[group].size():
+			var item = groups[group][i]
+			var pos: Vector2 = item if group == 3 else Vector2(item[0], item[1 if group == 2 else 2])
+			var block = Vector2i(pos) / sea.BLOCK
+			if not _blocks.has(block):
+				_blocks[block] = []
+			_blocks[block].append([pos, group, i])
+
+
 func paint(sea):
 	var t = sea.clock
-	for i in meadows.size():
-		if sea.visible_world.has_point(Vector2(meadows[i][0], meadows[i][2])):
-			_graze(sea, meadows[i], i, t)
-	for i in hares.size():
-		if sea.visible_world.has_point(Vector2(hares[i][0], hares[i][2])):
-			_bunnies(sea, hares[i], i, t)
-	for i in ponds.size():
-		if sea.visible_world.has_point(Vector2(ponds[i][0], ponds[i][1])):
-			_flock(sea, ponds[i], t)
-	for i in ripples.size():
-		if sea.visible_world.has_point(ripples[i]):
-			_pool(sea, ripples[i], i, t)
+	var lo = Vector2i(sea.visible_world.position) / sea.BLOCK
+	var hi = Vector2i(sea.visible_world.end) / sea.BLOCK
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var block = Vector2i(x, y)
+			if not _blocks.has(block):
+				continue
+			for animal in _blocks[block]:
+				if not sea.visible_world.has_point(animal[0]):
+					continue
+				var i = animal[2]
+				match animal[1]:
+					0:
+						_graze(sea, meadows[i], i, t)
+					1:
+						_bunnies(sea, hares[i], i, t)
+					2:
+						_flock(sea, ponds[i], t)
+					3:
+						_pool(sea, ripples[i], i, t)

@@ -6,7 +6,7 @@ const SHADER := """
 shader_type canvas_item;
 uniform sampler2D holdings : filter_nearest, repeat_disable;
 uniform sampler2D pending : filter_nearest, repeat_disable;
-uniform vec4 inks[4] : source_color;
+uniform vec4 inks[16] : source_color;
 uniform float overview = 1.0;
 const int cell_size = 3;
 uniform int stroke = 1;
@@ -31,6 +31,12 @@ vec2 rim(sampler2D grid, ivec2 p, ivec2 local, float id) {
 	// independently so opposite sides never cancel one another out.
 	bool edge = (local.x < stroke && left) || (hi.x < stroke && right) ||
 				(local.y < stroke && top) || (hi.y < stroke && bottom);
+	if (stroke > cell_size && !edge) {
+		// At extreme minification a whole cell can be smaller than one screen pixel.
+		int reach = (stroke + cell_size - 1) / cell_size;
+		edge = cell(grid, p + ivec2(-reach, 0)) != id || cell(grid, p + ivec2(reach, 0)) != id ||
+			   cell(grid, p + ivec2(0, -reach)) != id || cell(grid, p + ivec2(0, reach)) != id;
+	}
 	ivec2 d = local - ivec2(1);
 	if (!edge && d.x != 0 && d.y != 0) {
 		edge = edge || cell(grid, p + d) != id;
@@ -41,16 +47,44 @@ vec2 rim(sampler2D grid, ivec2 p, ivec2 local, float id) {
 }
 
 void fragment() {
-	ivec2 pixel = ivec2(floor(UV / TEXTURE_PIXEL_SIZE)) - ivec2(150);
-	if (all(greaterThanEqual(pixel, ivec2(0)))) {
+	vec2 texel = UV / TEXTURE_PIXEL_SIZE;
+	vec2 size = 1.0 / TEXTURE_PIXEL_SIZE;
+	vec2 footprint = fwidth(UV);
+	ivec2 pixel = ivec2(floor(texel)) - ivec2(150);
+	if (any(lessThan(texel, vec2(0.0))) || any(greaterThanEqual(texel, size))) {
+		// Reflect only the offshore strip. Tall or wide screens see more sea
+		// without stretching a continent or losing the edge of the map.
+		float band = size.x > 1200.0 ? 138.0 : 52.0;
+		vec2 lo = abs(mod(texel + band, 2.0 * band) - band);
+		vec2 hi = size - abs(mod(size - texel + band, 2.0 * band) - band);
+		vec2 sample_px = mix(texel, lo, lessThan(texel, vec2(0.0)));
+		sample_px = mix(sample_px, hi, greaterThanEqual(texel, size));
+		vec2 outside = max(-texel, max(texel - size, vec2(0.0)));
+		if (outside.x == 0.0) {
+			sample_px.x = mod(sample_px.x + outside.y * .63, size.x);
+		} else if (outside.y == 0.0) {
+			sample_px.y = mod(sample_px.y + outside.x * .37, size.y);
+		}
+		COLOR = texture(TEXTURE, sample_px * TEXTURE_PIXEL_SIZE);
+		float falloff = smoothstep(0.0, band * 4.0, max(outside.x, outside.y));
+		COLOR.rgb = mix(COLOR.rgb, vec3(.062, .19, .275), falloff * .7);
+	} else if (all(greaterThanEqual(pixel, ivec2(0)))) {
+		// Average tiny crowns and rocks when several terrain pixels occupy
+		// one screen pixel. Claims and borders below stay pixel-sharp.
+		if (footprint.x > 1.65 * TEXTURE_PIXEL_SIZE.x) {
+			vec2 delta = footprint * .27;
+			COLOR = (texture(TEXTURE, UV + delta) + texture(TEXTURE, UV - delta)
+				+ texture(TEXTURE, UV + vec2(delta.x, -delta.y))
+				+ texture(TEXTURE, UV - vec2(delta.x, -delta.y))) * .25;
+		}
 		ivec2 p = pixel / cell_size;
 		ivec2 d = pixel - p * cell_size;
 		float id = cell(holdings, p);
 		vec3 shade = vec3(0.055, 0.13, 0.14);
 		if (id > 0.0) {
-			vec3 ink = inks[clamp(int(round(id * 255.0)) - 1, 0, 3)].rgb;
+			vec3 ink = inks[clamp(int(round(id * 255.0)) - 1, 0, 15)].rgb;
 			vec2 line = rim(holdings, p, d, id);
-			COLOR.rgb = mix(COLOR.rgb, ink, mix(0.045, 0.125, overview));
+			COLOR.rgb = mix(COLOR.rgb, ink, mix(0.045, stroke > 3 ? 0.23 : 0.125, overview));
 			COLOR.rgb = mix(COLOR.rgb, shade, line.y * mix(0.20, 0.43, overview));
 			COLOR.rgb = mix(COLOR.rgb, ink, line.x * mix(0.62, 0.98, overview));
 		}
@@ -79,6 +113,8 @@ var _size := Vector2i.ZERO
 func setup(terrain: Texture2D, inks: Array) -> void:
 	texture = terrain
 	centered = false
+	region_enabled = true
+	region_filter_clip_enabled = false
 	offset = Vector2(-150, -150)
 	show_behind_parent = true
 	_paint.shader = Shader.new()
@@ -90,6 +126,7 @@ func setup(terrain: Texture2D, inks: Array) -> void:
 
 func set_world(terrain: Texture2D, world_scale: int) -> void:
 	texture = terrain
+	cover(Vector2.ZERO)
 	_world_scale = world_scale
 	var size := BASE_SIZE * world_scale
 	if size != _size:
@@ -104,6 +141,12 @@ func set_world(terrain: Texture2D, world_scale: int) -> void:
 	_paint.set_shader_parameter("preview", false)
 	_zoom = 0.0
 	_match_id = 0
+
+
+func cover(padding: Vector2) -> void:
+	var extra := padding.ceil().max(Vector2.ZERO)
+	offset = Vector2(-150, -150) - extra
+	region_rect = Rect2(-extra, texture.get_size() + extra * 2.)
 
 
 func sync(game, selection: PackedInt32Array, zoom: float) -> void:

@@ -1,38 +1,100 @@
 extends SceneTree
-## Start a loopback-only fixture with "-- host 2" and a peer with "-- client 2".
-## A four-person run uses "-- host 4" plus three copies with "-- client 4".
+## Loopback fixture: -- host|client <people> [bots [scale]]. Scale 1 uses
+## the classic map. Every other scale is generated and sent by the host.
 const MatchLink = preload("res://net.gd")
 const Game = preload("res://game.gd")
+const Rules = preload("res://match_rules.gd")
+const SEED := 987
+const TIMEOUT_MS := 45000
 var net = MatchLink.new()
-var game = Game.new(987)
-var me = 0
-var running = false
-var speed = 1
-var started = false
-var peers
-var picked = false
-var sent = false
-var seen_all = false
-var disconnected_msg = ""
-var test_host = false
-var activated = 0
-var start_time = 0
-var accepted = 0
-var ended = false
+var game = Game.new(SEED)
+var me := 0
+var running := false
+var speed := 1
+var test_host := false
+var players := 0
+var bots := 0
+var scale := 1
+var started := -1
+var sent := false
+var picked := false
+var seen_all := false
+var confirmed := false
+var done := false
+var targets := []
+var stress := false
+var returning := false
+var original_peer := 0
+var saw_vacancy := false
+var reconnected := false
+var leave_at := 0
+var return_at := 0
+var traffic_bytes := 0
+var traffic_packets := 0
+
+
+func fail(msg: String):
+	if not done:
+		printerr("FAIL seat %d tick %d: %s" % [me, game.s.t, msg])
+		done = true
+		quit(1)
 
 
 func toast(msg):
-	printerr("Unexpected toast: ", msg)
-	quit(1)
+	fail("unexpected notice: " + msg)
 
 
 func disconnected(msg):
-	disconnected_msg = msg
+	if test_host or not confirmed:
+		fail("early disconnect: " + msg)
+		return
+	print("PASS host disconnect ", msg)
+	done = true
+	quit(0)
+
+
+func lobby_matches() -> bool:
+	return (
+		net.humans == players
+		and net.player_limit == players
+		and net.bot_count == bots
+		and net.map_scale == scale
+		and net.map_kind == ("classic" if scale == 1 else "wall")
+		and net.map_name == ("" if scale == 1 else "LAN Test")
+		and not net.status.is_empty()
+	)
+
+
+func receive_world(payload: Dictionary) -> bool:
+	if running or test_host or not lobby_matches() or me < 1 or me >= players:
+		fail("missing or incorrect lobby settings before map transfer")
+		return false
+	if returning and (not reconnected or me != 1):
+		fail("returning guest did not reclaim the empty lobby seat")
+		return false
+	var world := Game.World.new()
+	if not world.load_wire(payload):
+		return false
+	game = Game.new(SEED, world)
+	return true
 
 
 func close_menu():
-	activated = Time.get_ticks_msec()
-	print("START seat ", me)
+	assert(lobby_matches() and game.seats == players + bots)
+	assert(game.s.f.size() == game.seats and game.s.who.size() == Rules.towns(scale) + 1)
+	assert(game.s.land.size() == 280 * 160 * scale * scale)
+	# Allocate distinct neutral neighbours using the received road graph.
+	# If all neighbours were reserved, build at the player's own capital.
+	for f in players:
+		var home: int = game.capital(f)
+		var target := home
+		for i in game.adj[home]:
+			if i != Game.BEACON and game.s.who[i] < 0 and i not in targets:
+				target = i
+				break
+		targets.append(target)
+	assert(targets[0] != game.capital(0))
+	print("START seat %d, map %s, people %d, bots %d" % [me, net.map_kind, players, bots])
 
 
 func _initialize():
@@ -40,72 +102,204 @@ func _initialize():
 
 
 func _begin():
+	var args := OS.get_cmdline_user_args()
+	test_host = args[0] == "host"
+	players = int(args[1])
+	bots = int(args[2]) if args.size() > 2 else 0
+	scale = int(args[3]) if args.size() > 3 else 1
+	stress = args.size() > 4
+	returning = stress and args[4] == "returning"
+	Game.L.select("ru" if test_host else "en")
 	net.app = self
 	root.add_child(net)
-	start_time = Time.get_ticks_msec()
-	peers = int(OS.get_cmdline_user_args()[1])
-	test_host = OS.get_cmdline_user_args()[0] == "host"
 	if test_host:
-		assert(net.host("127.0.0.1"))
+		var world := Game.World.new()
+		if scale == 1:
+			world = Game.World.new(players + bots)
+		else:
+			var terrain := Game.World.make_tiles("wall", SEED, 55)
+			assert(world.configure("wall", SEED, "LAN Test", terrain, [], scale, players + bots))
+		game = Game.new(SEED, world)
+		if scale == 9:
+			preload("res://../tools/net_delta_check.gd").run(game)
+		assert(not net.host(1, players + bots - 1, "127.0.0.1"))
+		assert(not net.host(players, bots + 1, "127.0.0.1"))
+		assert(not net.host(players, -1, "127.0.0.1"))
+		assert(net.host(players, bots, "127.0.0.1"))
+		assert(net.humans == 1 and net.bots().size() == bots)
 		assert(not net.start_game())
+		print("READY host")
 	else:
 		assert(not net.join("invalid address"))
 		assert(net.join("127.0.0.1"))
-	started = true
+	started = Time.get_ticks_msec()
+
+
+func check_stress_lobby():
+	if test_host:
+		assert(net.bots().is_empty() and net.bot_count == 0 and net.player_limit == players)
+		if net.humans == players - 1 and original_peer == 0:
+			original_peer = net._seats.find_key(1)
+			assert(original_peer > 1)
+		elif original_peer and net.humans == players - 2 and not saw_vacancy:
+			assert(not net._seats.has(original_peer) and 1 not in net._seats.values())
+			saw_vacancy = true
+			print("PASS lobby vacancy at 14/16, no bot")
+		elif saw_vacancy and net.humans == players - 1 and not reconnected:
+			assert(net._seats.find_key(1) != original_peer)
+			reconnected = true
+			print("PASS lobby reconnect at 15/16, seat 1 refilled")
+		elif net.humans == players:
+			assert(reconnected and net._seats.size() == players)
+			print("PASS lobby quorum 16/16, zero bots")
+		return
+	assert(not net.start_game())
+	if net.mode == MatchLink.CLIENT:
+		assert(not net.play(Game.SETTLE, 1))
+	if not returning or reconnected:
+		return
+	var now := Time.get_ticks_msec()
+	if return_at:
+		if now >= return_at:
+			assert(net.join("127.0.0.1"))
+			reconnected = true
+	elif me == 1 and not original_peer:
+		original_peer = net.multiplayer.get_unique_id()
+		print("READY returning")
+	elif net.humans == players - 1:
+		if not leave_at:
+			leave_at = now + 400
+		elif now >= leave_at:
+			net.leave()
+			return_at = now + 1500
+
+
+func measure_tick():
+	# Flush earlier orders/ACKs before measuring a real server broadcast.
+	# These are ENet counters across all guests, including private payloads.
+	var link: ENetConnection = net._peer.host
+	link.flush()
+	link.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA)
+	link.pop_statistic(ENetConnection.HOST_TOTAL_SENT_PACKETS)
+	game.tick([])
+	if game.s.t == 15:
+		assert(game.act(0, Game.TREATY, 1, 3))
+	net.sync()
+	link.flush()
+	var size := int(link.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA))
+	var packets := int(link.pop_statistic(ENetConnection.HOST_TOTAL_SENT_PACKETS))
+	if game.s.t < 12:
+		return
+	var residents := 0
+	for i in game.s.who.size():
+		if i != Game.BEACON and game.s.who[i] != -1:
+			residents += int(game.s.villages[i].n)
+	assert(residents >= 200 and size > 0 and packets > 0)
+	if game.s.t == 12 or game.s.t == 15:
+		print(
+			(
+				"ENet t=%d, residents=%d, %d B to %d peers in %d packets (%.1f B/peer)"
+				% [game.s.t, residents, size, players - 1, packets, float(size) / (players - 1)]
+			)
+		)
+	if game.s.t > 15:
+		traffic_bytes += size
+		traffic_packets += packets
+	if game.s.t == 20:
+		print(
+			(
+				"ENet t=16..20, residents=%d, %d B, %d packets (%.1f B/peer/tick)"
+				% [residents, traffic_bytes, traffic_packets, float(traffic_bytes) / (5 * (players - 1))]
+			)
+		)
+
+
+func check_first_deal():
+	for f in players:
+		var site: int = targets[f]
+		assert(game.s.who[site] == f)
+		if site == game.capital(f):
+			assert(game.s.build[site] == 1)
+		else:
+			assert(game.s.villages[site].born > 0)
+			var idx: int = game.frontier.grid.index_of(game.map_data.sites[site])
+			assert(game.s.land[idx] == f + 1)
+	if not test_host:
+		for f in game.seats:
+			if f != me:
+				var rival = game.s.f[f]
+				assert(rival.hand.is_empty() and rival.w == 0 and rival.g == 0)
+				assert(rival.u == 0 and rival.draft == 0 and rival.auto == -1)
+		assert(game.s.offers.size() == int(me == 1 and game.seats >= 3))
+	var mine = game.s.f[me]
+	assert(mine.hand.size() == 3)
+	picked = true
+	assert(net.play(Game.PICK, mine.hand[1], mine.draft))
 
 
 func _process(_dt):
-	if not started or ended:
+	if started < 0 or done:
 		return false
-	if Time.get_ticks_msec() - start_time > 12000:
-		printerr("TIMEOUT ", net.mode, " ", net.status, " ", game.s.t, " ", disconnected_msg)
-		quit(2)
+	if Time.get_ticks_msec() - started > (110000 if stress else TIMEOUT_MS):
+		fail("timeout, connected %d/%d, %s" % [net.humans, players, net.status])
 		return true
-	if test_host and not running and net.humans == peers:
-		assert(net.start_game())
-		assert(net.bots().size() == 4 - peers)
+	if net.preparing:
+		assert(not running and game.s.t == 0 and not net.start_game())
+		return false
+	if stress and not running:
+		check_stress_lobby()
+	if test_host and not running:
+		if net.humans < players:
+			assert(not net.start_game())
+			return false
+		assert(lobby_matches() and net.start_game())
+		assert(net.bots().size() == bots and not net.start_game())
 	if not running:
-		if disconnected_msg:
-			assert(not test_host and seen_all)
-			print("PASS host disconnect ", disconnected_msg)
-			quit(0)
-			return true
 		return false
 	if not sent:
-		assert(net.play(Game.SETTLE, me * 5 + 1))
+		var site: int = targets[me]
+		if site == game.capital(me):
+			assert(net.play(Game.BUILD, site, 1))
+		else:
+			assert(net.play(Game.SETTLE, site))
 		sent = true
-	if test_host and game.s.jobs.size() == peers and game.s.t == 0:
-		for seat in peers:
-			assert(game.s.jobs.any(func(j): return j.f == seat and j.a == seat * 5 and j.b == seat * 5 + 1))
-		var period = game.s.next
-		for t in period:
-			game.tick([])
-		net.sync()
+	if test_host and game.s.jobs.size() == players and game.s.t == 0:
+		for f in players:
+			assert(game.job_at(targets[f]).f == f)
+		if not stress:
+			for t in game.s.next:
+				game.tick([])
+			if game.seats >= 3:
+				assert(game.act(0, Game.TREATY, 1, 3))
+			net.sync()
+	if stress and game.s.t < 20:
+		if test_host and (game.s.t > 0 or game.s.jobs.size() == players):
+			measure_tick()
+		return false
 	if game.s.deal == 1 and not picked:
-		for seat in peers:
-			assert(game.s.who[seat * 5 + 1] == seat)
-			if not test_host and seat != me:
-				assert(not game.s.f[seat].hand)
-				assert(game.s.f[seat].w == 0)
-		var mine = game.s.f[me]
-		assert(mine.hand.size() == 3)
-		picked = true
-		assert(net.play(Game.PICK, mine.hand[1], mine.draft))
+		check_first_deal()
 	if picked and not game.s.f[me].hand and not seen_all:
 		seen_all = true
 		print("PASS seat ", me, " settled and picked ", game.s.f[me].cards)
-		if not test_host and me > 1:
+		if me > 1:
 			net.leave()
+			done = true
 			quit(0)
 			return true
-	if test_host and seen_all and net.humans == 2 and game.s.f[1].hand.is_empty():
-		assert(net.bots().size() == 2)
-		if not accepted:
-			accepted = Time.get_ticks_msec()
-		if Time.get_ticks_msec() - accepted > 250:
+	# The last guest acknowledges the bot takeover with a real card command.
+	# This makes the host wait for confirmation without a timing-based grace period.
+	if seen_all and net.humans == 2:
+		assert(net.bot_count == game.seats - 2)
+		if me == 1 and not confirmed:
+			assert(net.play(Game.PIN, game.s.f[me].last))
+			confirmed = true
+		if test_host and game.s.f[1].pin >= 0:
+			assert(net.bots().size() == game.seats - 2)
+			for f in players:
+				assert(game.s.f[f].hand.is_empty())
 			net.leave()
-			print("PASS server ", peers)
-			ended = true
+			print("PASS server ", players)
+			done = true
 			quit(0)
 			return true
 	return false

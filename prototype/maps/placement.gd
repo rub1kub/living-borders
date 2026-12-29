@@ -3,16 +3,15 @@ extends RefCounted
 const W := 280
 const H := 160
 const STRIDE := W + 1
-const WORLD_SCALE := 3
-const STEP := 3 * WORLD_SCALE
-const SITE_COUNT := 61
+const Rules = preload("res://match_rules.gd")
 const CENTER := Vector2(139.5, 79.5)
 const SPACING := 55.0 / 3.0
 const CORNERS := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
 
 
-static func arrange(tiles: PackedByteArray, seed_value: int, kind: String) -> Array:
-	if tiles.size() != W * H:
+static func arrange(tiles: PackedByteArray, seed_value: int, kind: String, size_scale: int = 3) -> Array:
+	var target := Rules.towns(size_scale) + 1
+	if target <= 1 or tiles.size() != W * H:
 		return []
 	# A summed-area table makes the cost of checking both growth radii constant.
 	# Keep one land candidate per 4x4 block, including thin coasts and tiny islands.
@@ -42,7 +41,7 @@ static func arrange(tiles: PackedByteArray, seed_value: int, kind: String) -> Ar
 					mirror = false
 			sums[i + y + STRIDE + 1] = sums[i + y + 1] + row
 	var count := sums[-1]
-	if count < SITE_COUNT:
+	if count < target:
 		return []
 	if count < samples.size():
 		samples.clear()
@@ -123,7 +122,6 @@ static func arrange(tiles: PackedByteArray, seed_value: int, kind: String) -> Ar
 		for f in countries:
 			var capital: Vector2 = sites[5 * f]
 			var forward := capital.direction_to(beacon)
-			# Preserve the north/south links between slots 2 and 4 in Basin.EDGES.
 			var side := forward.orthogonal() * (1.0 if f % 2 == 0 else -1.0)
 			var goal: Vector2 = (
 				capital + [Vector2.ZERO, -forward * 31.0, side * 30.0, forward * 39.0, -side * 30.0][slot]
@@ -150,29 +148,86 @@ static func arrange(tiles: PackedByteArray, seed_value: int, kind: String) -> Ar
 				sites[5 * (1 if f == 0 else 2) + slot] = _opposite(choice)
 			for i in points.size():
 				nearest[i] = minf(nearest[i], points[i].distance_to(choice))
-	# Fill the remaining land evenly. A small coastline penalty keeps villages
-	# off narrow spits if an equally good inland position is available.
-	while sites.size() < SITE_COUNT:
-		var next := -1
-		var merit := -INF
-		for i in points.size():
-			if nearest[i] < 7.0:
-				continue
-			var score := nearest[i] - costs[i].y * 0.64
-			if score > merit:
-				merit = score
-				next = i
-		if next < 0:
-			return []
-		var choice := points[next]
-		sites.append(choice)
-		if mirror:
-			sites.append(_opposite(choice))
-		for i in points.size():
-			nearest[i] = minf(nearest[i], points[i].distance_to(choice))
+	if target > sites.size() and not _fill(tiles, sites, sums, target, size_scale, mirror, rng):
+		return []
 	for i in sites.size():
-		sites[i] = (sites[i] + Vector2(0.5, 0.5)) * STEP
+		sites[i] = (sites[i] + Vector2(0.5, 0.5)) * (size_scale * Rules.CELL)
 	return sites
+
+
+# Select a blue-noise distribution of additional sites. Thin islands need a
+# denser sample than a continent. Only the current best distance is updated.
+static func _fill(
+	tiles: PackedByteArray,
+	sites: Array,
+	sums: PackedInt32Array,
+	target: int,
+	size_scale: int,
+	mirror: bool,
+	rng: RandomNumberGenerator
+) -> bool:
+	var step := clampi(floori(sqrt(sums[-1] / (target * 2.4))), 1, 5)
+	var span := W / 2 if mirror else W
+	var points := PackedVector2Array()
+	var quality := PackedFloat32Array()
+	var gap := PackedFloat32Array()
+	var coast_radius := maxi(1, roundi(15. / size_scale))
+	var area := float((2 * coast_radius + 1) ** 2)
+	var min_dist := 48.0 / (size_scale * Rules.CELL)
+	var threshold := min_dist * min_dist
+	for y in range(0, H, step):
+		for x in range(0, span, step):
+			var dx := mini(step, span - x)
+			var dy := mini(step, H - y)
+			var at := rng.randi_range(0, dx * dy - 1)
+			for sample in dx * dy:
+				var slot := (at + sample) % (dx * dy)
+				var px := x + slot % dx
+				var py := y + slot / dx
+				if tiles[px + py * W] == 0:
+					continue
+				var p := Vector2(px, py)
+				var best := INF
+				for q in sites:
+					best = minf(best, p.distance_squared_to(q))
+				if mirror:
+					best = minf(best, p.distance_squared_to(_opposite(p)))
+					best = minf(best, _opposite(p).distance_squared_to(sites[20]))
+				if best < threshold:
+					continue
+				points.append(p)
+				gap.append(best)
+				quality.append(0.55 + 0.45 * _area(sums, px, py, coast_radius) / area)
+				break
+	while sites.size() < target:
+		var winner := -1
+		var best := -INF
+		for i in points.size():
+			var score := gap[i] * quality[i]
+			if score > best:
+				best = score
+				winner = i
+		if winner < 0:
+			return false
+		var p := points[winner]
+		sites.append(p)
+		if mirror:
+			sites.append(_opposite(p))
+		# Drop newly excluded candidates by swapping the tail into their slot.
+		var n := points.size()
+		for j in range(n - 1, -1, -1):
+			var distance := points[j].distance_squared_to(p)
+			if distance < threshold:
+				n -= 1
+				points[j] = points[n]
+				gap[j] = gap[n]
+				quality[j] = quality[n]
+			else:
+				gap[j] = minf(gap[j], distance)
+		points.resize(n)
+		gap.resize(n)
+		quality.resize(n)
+	return true
 
 
 static func _area(sums: PackedInt32Array, x: int, y: int, r: int) -> int:

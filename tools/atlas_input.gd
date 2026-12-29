@@ -40,8 +40,91 @@ func paint_stroke(area: Rect2, before: PackedByteArray) -> bool:
 	)
 
 
-func claim_on_continents() -> bool:
+func back_to_title() -> bool:
+	await button("menu")
+	await button("leave")
+	await button("home")
+	return check(app.page == "title" and not app.running, "Возврат в главное меню")
+
+
+func default_match() -> bool:
+	var previous = app.game.map_data
+	var room = app.room
+	if not check(
+		(
+			room.kind == "random"
+			and room.size_scale == 9
+			and room.solo_bots == 7
+			and room.spots.size() == 541
+			and room.capitals.size() == 8
+			and app.chosen_world == previous
+			and app.atlas.chosen_name() == "Материки"
+		),
+		"По умолчанию выбраны «Материки» с 540 поселениями и семью ботами"
+	):
+		return false
 	await button("solo")
+	if not check(app.page == "setup" and not app.running, "Открыта подготовка одиночной игры"):
+		return false
+	if not await launch_match("play_solo"):
+		return false
+	var world = app.game.map_data
+	if not check(
+		(
+			world != previous
+			and world == app.chosen_world
+			and world == app.sea.map_data
+			and world.kind == "random"
+			and world.scale == 9
+			and world.sites.size() == 541
+			and world.capitals == room.capitals
+			and app.game.seats == 8
+		),
+		"По умолчанию стартует матч на 540 поселений с восемью странами"
+	):
+		return false
+	return await back_to_title()
+
+
+func setup_continents() -> bool:
+	var previous = app.game.map_data
+	var room = app.room
+	await button("solo")
+	if not check(app.page == "setup" and not app.running, "Повторно открыта подготовка матча"):
+		return false
+	await button("bots_less")
+	check(room.solo_bots == 6 and room.capitals.size() == 7, "Убран один бот и его столица")
+	await button("bots_more")
+	check(room.solo_bots == 7 and room.capitals.size() == 8, "Бот и его столица возвращены")
+	var towns := {1: 20, 3: 60, 6: 240, 9: 540}
+	for scale in [6, 9, 1, 3]:
+		await button("world_size_" + str(scale))
+		if not check(
+			(
+				room.size_scale == scale
+				and room.spots.size() == towns[scale] + 1
+				and app.game.map_data == previous
+				and app.chosen_world == previous
+				and app.page == "setup"
+				and not app.running
+			),
+			"Предпросмотр на %d поселений сохраняет прежний фон" % towns[scale]
+		):
+			return false
+	if not check(
+		room.solo_bots == 7 and room.capitals.size() == 8, "После малой карты вернулся выбранный состав"
+	):
+		return false
+	for _j in 4:
+		await button("bots_less")
+	if not check(room.solo_bots == 3 and room.capitals.size() == 4, "Выбраны три бота для проверки границ"):
+		return false
+	return await launch_match("play_solo")
+
+
+func claim_on_continents() -> bool:
+	if not await setup_continents():
+		return false
 	await button("pause")
 	var state = app.game.s
 	var grid = app.game.frontier.grid
@@ -51,11 +134,14 @@ func claim_on_continents() -> bool:
 			and app.paused
 			and app.atlas.chosen_name() == "Материки"
 			and app.game.map_data == app.chosen_world
+			and app.game.map_data.sites.size() == 61
+			and app.game.seats == 4
+			and app.game.capital(app.me) == 0
 			and grid.W == 840
 			and grid.H == 480
 			and state.land.size() == 840 * 480
 		),
-		"Первая игра стартовала на «Материках» с сеткой владений 840 × 480"
+		"Матч на «Материках» с 60 поселениями и сеткой владений 840 × 480"
 	):
 		return false
 	# A step-shaped outline straddles the eastern edge of the capital.
@@ -88,12 +174,12 @@ func claim_on_continents() -> bool:
 	await drag_path(stroke)
 	if not check(
 		(
-			gained > 0
+			gained == 56
 			and app.claim_preview.size() == gained
 			and app.quote.towns.is_empty()
 			and app.quote.err.is_empty()
 		),
-		"Контур у столицы выделяет только свободную землю без городов"
+		"Контур без городов, ожидается 56 клеток, расчёт %d, выделено %d" % [gained, app.claim_preview.size()]
 	):
 		return false
 	var end_time: int = state.t + app.quote.time
@@ -110,10 +196,7 @@ func claim_on_continents() -> bool:
 		state.land[inside] == app.me + 1 and state.land[inside + 1] == 0,
 		"Граница разделила один блок 3 × 3 на захваченную и свободную землю"
 	)
-	await button("menu")
-	await button("leave")
-	await button("home")
-	return check(app.page == "title" and not app.running, "Возврат в главное меню перед редактором")
+	return await back_to_title()
 
 
 func run():
@@ -139,13 +222,11 @@ func run():
 		"Настройки и карты изолированы в новом профиле"
 	):
 		return finish()
-	var original = app.game.map_data
-	check(
-		original.kind == "random" and original.scale == 3 and original.sites.size() == 61,
-		"Большой материк выбран по умолчанию"
-	)
+	if not await default_match():
+		return finish()
 	if not await claim_on_continents():
 		return finish()
+	var original = app.game.map_data
 	await button("atlas")
 	if not check(app.page == "atlas" and atlas.saved.is_empty(), "Открыт атлас с титульного экрана"):
 		return finish()
@@ -213,7 +294,8 @@ func run():
 		return finish()
 	var positions: Array = atlas.spots.duplicate()
 	check(app.chosen_world == original, "До запуска партия сохраняет прежнюю карту")
-	await button("play_map")
+	if not await launch_match("play_map"):
+		return finish()
 	if not check(app.running and app.page == "" and not atlas.field.visible, "Матч запущен, редактор закрыт"):
 		return finish()
 	var active = app.game.map_data

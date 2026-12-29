@@ -50,6 +50,7 @@ const GIVEN = [
 ]
 const JOB = ["jobs.farmer", "jobs.woodcutter", "jobs.artisan", "jobs.trader", "jobs.child", "jobs.beekeeper"]
 const CYCLE = [15, 18, 13, 21, 11, 16]
+const PRODUCERS = [0, 1, 5]
 const GO = [
 	"people.heading_to_the_fields",
 	"people.fetching_firewood",
@@ -74,6 +75,8 @@ const BACK = [
 	"people.running_to_the_campfire",
 	"people.carrying_honey"
 ]
+
+static var _shifts := {}
 
 
 static func setup(s, beacon):
@@ -148,39 +151,72 @@ static func deliveries(v, h, t):
 	)
 
 
+# A worker with a fixed role returns at the same phase of every cycle.
+# The roster depends only on population, the two growth milestones in
+# role(), and the parity of the town's origin. Share it across towns.
+static func _schedule(v: Dictionary) -> Array:
+	var key := Vector3i(v.n, mini(v.prosper, 2), v.origin % 2)
+	if _shifts.has(key):
+		return _shifts[key]
+	var shifts := []
+	shifts.resize(CYCLE.size())
+	for k in PRODUCERS:
+		shifts[k] = PackedByteArray()
+		shifts[k].resize(CYCLE[k])
+	for h in v.n:
+		var k: int = role(v, h)
+		if k in PRODUCERS:
+			shifts[k][posmod(-offset(h), CYCLE[k])] += 1
+	_shifts[key] = shifts
+	return shifts
+
+
 static func tick(game):
 	var s = game.s
-	for i in s.who.size():
-		var f = s.who[i]
+	# Jobs do not change during a household tick. Build one lookup for all towns.
+	var under_attack = {}
+	for order in s.jobs:
+		if order.kind == game.ATTACK:
+			under_attack[order.b] = true
+	var routes := {}
+	var owners: Array = s.who
+	var villages: Array = s.villages
+	var t: int = s.t
+	for i in owners.size():
+		var f: int = owners[i]
 		if f < 0 or i == game.BEACON:
 			continue
-		var v = s.villages[i]
-		var j = game.job_at(i)
-		if j and j.kind == game.ATTACK:
+		var v: Dictionary = villages[i]
+		if under_attack.has(i):
 			if v.alert == -1:
-				v.alert = s.t
+				v.alert = t
 			v.paused += 1
 			continue
 		if v.alert != -1:
 			v.alert = -1
-			v.safe = s.t
-		var dt = s.t - v.born - v.paused
+			v.safe = t
+		var dt: int = t - v.born - v.paused
 		if dt <= 0:
 			continue
 		# Four completed trips fill one parcel. It needs an open route to the capital.
-		for h in v.n:
-			var k = role(v, h)
-			if (dt + offset(h)) % CYCLE[k]:
-				continue
-			if k in [0, 1, 5]:
-				var res = int(k == 1)
-				v.work[res] += 1
-				if v.work[res] >= 4:
-					v.work[res] -= 4
-					v.gifts[res] += 1
+		var shifts := _schedule(v)
+		var food: int = shifts[0][dt % CYCLE[0]] + shifts[5][dt % CYCLE[5]]
+		var wood: int = shifts[1][dt % CYCLE[1]]
+		if food:
+			v.work[0] += food
+			while v.work[0] >= 4:
+				v.work[0] -= 4
+				v.gifts[0] += 1
+		if wood:
+			v.work[1] += wood
+			while v.work[1] >= 4:
+				v.work[1] -= 4
+				v.gifts[1] += 1
 		if dt % 15 != 0:
 			continue
-		if i not in game.connected(f):
+		if not routes.has(f):
+			routes[f] = game.connected(f)
+		if i not in routes[f]:
 			v.idle += 15
 			continue
 		var p = s.f[f]
@@ -192,8 +228,8 @@ static func tick(game):
 				p.g += delivered
 			else:
 				p.w += delivered
-		if dt % 30 == 0 and v.n < (22 if i == 5 * f else 13) and p.g > 4:
+		if dt % 30 == 0 and v.n < (22 if i == game.capital(f) else 13) and p.g > 4:
 			p.g -= 1
 			v.n += 1
 			v.prosper += 1
-			v.last = s.t
+			v.last = t

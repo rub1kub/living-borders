@@ -13,6 +13,11 @@ const LOW = Color("afc2bc")
 const DIM = Color("81948e")
 const RED = Color("ff9b7d")
 const MINT = Color("bad6a3")
+var overview = preload("res://ui/overview.gd").new()
+const Room = preload("res://ui/room.gd")
+var room = Room.new()
+var demo = preload("res://ui/demo.gd").new()
+var _remote_build: Thread
 var chosen_world = Game.World.new()
 var game
 var sea = Sea.new()
@@ -134,18 +139,26 @@ var last_touch = 0.
 var pinch = false
 
 
+func _exit_tree():
+	room.shutdown()
+	if _remote_build != null:
+		_remote_build.wait_to_finish()
+		_remote_build = null
+
+
 func _ready():
 	load_options()
-	# A new player starts on full-sized continents with reproducible geography.
-	var terrain = Game.World.make_tiles("random", 12071, 55)
-	chosen_world.configure("random", 12071, "", terrain)
+	# Keep the title responsive. The full match and terrain are built on launch.
+	room.setup()
 	game = Game.new(0, chosen_world)
+	demo.setup(self)
 	bold.base_font = body
 	bold.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("weight"): 600}
 	head.base_font = serif
 	head.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("weight"): 650}
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_default_cursor_shape = Control.CURSOR_ARROW
+	icons["crest"] = preload("res://art/priliv.png")
 	for k in ["food", "wood", "guard", "cards", "flag", "banner", "lamp", "ice", "leaf", "bell"]:
 		icons[k] = load("res://art/icons/" + k + ".png")
 	for i in 9:
@@ -226,13 +239,13 @@ func toast(msg):
 	until = time + 3.4
 
 
-func reset():
+func reset(ready_image: Image = null):
 	clear_claim()
 	citizen = []
 	hidden_hud = false
 	game = Game.new(0, chosen_world)
 	if sea.map_data != chosen_world:
-		sea.set_world(chosen_world)
+		sea.set_world(chosen_world, ready_image)
 	frac = 0.
 	me = 0
 	last_tick = 0
@@ -253,25 +266,36 @@ func reset():
 
 
 func start_solo():
-	net.leave()
-	reset()
-	running = true
-	close_menu()
+	room.launch(self, false)
 
 
 func receive_world(payload: Dictionary) -> bool:
-	var next = Game.World.new()
-	if not next.load_wire(payload):
+	var ticket: int = net.load_id
+	while _remote_build != null:
+		await get_tree().process_frame
+		if ticket != net.load_id:
+			return false
+	_remote_build = Thread.new()
+	var task := Room.decode.bind(payload)
+	var result: Dictionary
+	if _remote_build.start(task) == OK:
+		while _remote_build.is_alive():
+			await get_tree().process_frame
+		result = _remote_build.wait_to_finish()
+	else:
+		result = task.call()
+	_remote_build = null
+	if ticket != net.load_id or result.is_empty():
 		return false
-	game = Game.new(0, next)
-	sea.set_world(next)
+	game = Game.new(0, result.world)
+	sea.set_world(result.world, result.image)
 	sea.change()
 	return true
 
 
 func home():
 	net.leave()
-	reset()
+	notice = ""
 	open_menu("title")
 
 
@@ -281,9 +305,9 @@ func disconnected(msg):
 
 
 func close_menu():
-	if running and page in ["title", "atlas", "lobby", "result"] and not game.map_data.classic:
-		sea.zoom = 2.65
-		sea.focus = game.map_data.sites[me * 5].lerp(sea.world_size * .5, .14)
+	if running and page in ["title", "atlas", "loading", "lobby", "result"] and game.map_data.scale > 1:
+		sea.zoom = game.map_data.scale * .88
+		sea.focus = game.map_data.sites[game.capital(me)].lerp(sea.world_size * .5, .42 / game.map_data.scale)
 		sea.change()
 	page = ""
 	paused = false
@@ -292,6 +316,8 @@ func close_menu():
 
 func open_menu(k):
 	clear_claim()
+	if k == "title":
+		demo.show_title(self)
 	if k != "atlas":
 		atlas.hide()
 	page = k
@@ -303,8 +329,11 @@ func open_menu(k):
 func _process(dt):
 	if net == null:
 		return
+	room.poll(self)
 	time += dt
-	sea.clock = time
+	if page in ["title", "watch"]:
+		demo.advance(self, dt)
+	sea.clock = now() if page in ["title", "watch"] else time
 	if ambient.playing:
 		ambient.volume_db = move_toward(
 			ambient.volume_db, -13. + gain() if audible and options.volume else -80., dt * 80
@@ -314,13 +343,13 @@ func _process(dt):
 			frac += minf(dt, .25) * speed
 			while frac >= 1.:
 				frac -= 1.
-				game.tick(net.bots() if net.mode == 1 else [1, 2, 3])
+				game.tick(net.bots() if net.mode == 1 else range(1, game.seats))
 				if net.mode == 1:
 					net.sync()
 		else:
 			frac = minf(.99, frac + dt)
 	observe()
-	if page == "" and game.s.winner < 0:
+	if page == "watch" or (page == "" and game.s.winner < 0):
 		var d = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
 		if d.length() > 0 and not sketching:
 			sea.focus += d * dt * 330. / sea.factor
@@ -333,6 +362,12 @@ func _process(dt):
 		if not hidden_hud and page == "" and hit(pointer) == "" and popup == "" and not drag and not quote
 		else -1
 	)
+	if page == "watch":
+		sea.hover = demo.site
+		if not drag and hit(pointer) == "":
+			var under_cursor = site_at(pointer)
+			if under_cursor >= 0:
+				sea.hover = under_cursor
 	if not is_visible_in_tree():
 		return
 	sea.queue_redraw()
@@ -351,7 +386,7 @@ func observe():
 		last_tick = s.t
 		if s.log.size() > 0 and s.log[0] != old_log:
 			old_log = s.log[0]
-			if options.notices or s.t in [Game.OPEN, Game.CUMULATIVE]:
+			if options.notices or s.t in [game.open_at, game.cumulative_at]:
 				toast(game.event_text(old_log))
 	if s.deal != last_deal:
 		last_deal = s.deal
@@ -488,6 +523,8 @@ func hit(p):
 	for j in range(buttons.size() - 1, -1, -1):
 		if buttons[j][0].has_point(p):
 			return buttons[j][1]
+	if page == "title" and demo.open_water(p):
+		return "watch_map"
 	return ""
 
 
@@ -570,6 +607,8 @@ func _draw():
 			inspector()
 		elif moving >= 0:
 			hint(L.t("hud.choose_adjacent_unclaimed_land_for_the"))
+		elif sea.overview and options.hints and not quote:
+			hint(L.t("hud.zoom_here"))
 		elif (
 			options.hints
 			and game.s.t < 45
@@ -582,7 +621,7 @@ func _draw():
 	if (
 		notice != ""
 		and time < until
-		and page in ["", "title", "join", "network", "lobby"]
+		and page in ["", "title", "join", "network", "setup", "lobby"]
 		and (not notice.begins_with(L.t("hud.new_cards")) or popup == "" and game.s.f[me].hand)
 	):
 		var w = body.get_string_size(notice, HORIZONTAL_ALIGNMENT_LEFT, -1, font_pixels(17)).x + 38
@@ -599,16 +638,23 @@ func _draw():
 
 
 func world_marks():
+	if sea.overview:
+		overview.draw(self)
+		return
 	var s = game.s
 	var near = game.reach(me)
-	for i in game.map_data.sites.size():
+	for i in sea.visible_sites:
 		var pt = sea.screen(game.map_data.sites[i])
 		if pt.x < 0 or pt.x > size.x or pt.y < 25 or pt.y > size.y - 18:
 			continue
 		var f = s.who[i]
 		var job = game.job_at(i)
-		if job and job.b == i:
-			var labelled = i == 20 or i == f * 5
+		if (
+			job
+			and job.b == i
+			and (job.f == me or f == me or i in [selected, sea.hover, Game.BEACON] or game.seats <= 4)
+		):
+			var labelled = i == 20 or i == game.capital(f)
 			var dy = 32 if i == 20 else 12 if labelled else 8
 			var box = Rect2(pt.x - 42, pt.y + dy, 84, 28)
 			panel(box, Color("10232af6"), C[job.f], 3)
@@ -616,7 +662,7 @@ func world_marks():
 			center(pt.x + 10, pt.y + dy + 20, str(job.end - s.t) + L.t("hud.s"), 16, BONE, bold)
 			if not labelled:
 				continue
-		if f >= 0 and i == f * 5 or i == 20:
+		if f >= 0 and i == game.capital(f) or i == 20:
 			if not options.names and i != 20 and i != selected:
 				continue
 			var nameplate = L.t("hud.beacon") if i == 20 else game.title(i)
@@ -633,7 +679,7 @@ func world_marks():
 			if i == 20 and f >= 0:
 				nameplate += "   " + str(60 - s.held) + L.t("hud.s")
 			center(pt.x, y + 4, nameplate, 23, col, head, -1, 6)
-			if i == me * 5:
+			if i == game.capital(me):
 				var width = head.get_string_size(nameplate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_pixels(23)).x
 				for q in [-1, 1]:
 					diamond(Vector2(pt.x + (width * .5 + 11) * q, y - 4), 6, DARK)
@@ -687,24 +733,24 @@ func hud():
 	panel(l, INK, GOLD if over else LINE)
 	icon("lamp", x - 146, 46, 34)
 	var who = s.who[20]
-	var message = L.t("hud.beacon_opens_in") + fmt(Game.OPEN - s.t)
-	if s.t >= Game.OPEN:
+	var message = L.t("hud.beacon_opens_in") + fmt(game.open_at - s.t)
+	if s.t >= game.open_at:
 		var attempt = game.job_at(20)
 		if who >= 0:
 			message = (
-				(L.t("hud.holding") if who == me else game.title(who * 5))
+				(L.t("hud.holding") if who == me else game.title(game.capital(who)))
 				+ "   ·   "
 				+ str(s.held)
 				+ L.t("hud.of_60_s")
 			)
 		elif attempt:
 			message = (
-				(L.t("hud.your_squad") if attempt.f == me else game.title(attempt.f * 5))
+				(L.t("hud.your_squad") if attempt.f == me else game.title(game.capital(attempt.f)))
 				+ L.t("hud.due_in")
 				+ str(attempt.end - s.t)
 				+ L.t("hud.s")
 			)
-		elif s.t >= Game.CUMULATIVE:
+		elif s.t >= game.cumulative_at:
 			message = L.t("hud.take_beacon_60_s") % s.totals[me]
 		else:
 			message = L.t("hud.take_the_beacon")
@@ -759,7 +805,8 @@ func hud():
 		if j == 0:
 			icon("flag", px, y - 50, 29)
 		elif j == 2:
-			center(px, y - 43, str(roundi(sea.zoom * 100)) + "%", 16, GOLD if over_btn else BONE, bold)
+			var indicator = L.t("hud.map") if over_btn else str(roundi(sea.detail * 100)) + "%"
+			center(px, y - 43, indicator, 16, GOLD if over_btn else BONE, bold, 52)
 		else:
 			center(px, y - 42, "−" if j == 1 else "+", 28, GOLD if over_btn else BONE, bold)
 	if hovering:
@@ -768,7 +815,7 @@ func hud():
 		text_at(
 			38,
 			117,
-			game.title(me * 5) + "   ·   " + str(game.count(me)) + L.t("hud.village_s"),
+			game.title(game.capital(me)) + "   ·   " + str(game.count(me)) + L.t("hud.village_s"),
 			20,
 			C[me],
 			head
@@ -795,6 +842,22 @@ func hint(msg):
 
 
 func site_at(p):
+	if sea.overview and moving < 0:
+		var label = overview.pick(p)
+		if label >= 0 and label < game.s.who.size():
+			return label
+		var closest = -1
+		var best = INF
+		for id in sea.visible_sites:
+			var owner = game.s.who[id]
+			if owner < 0 and id != Game.BEACON:
+				continue
+			var radius = 19.0 if id == Game.BEACON or game.capital(owner) == id else 11.0
+			var score = sea.screen(game.map_data.sites[id]).distance_squared_to(p) / (radius * radius)
+			if score < 1. and score < best:
+				closest = id
+				best = score
+		return closest
 	var i = sea.at(p)
 	if i < 0:
 		return -1
@@ -909,7 +972,14 @@ func warnings():
 			btn(
 				Rect2(size.x - 344, 85, 320, 42),
 				"talk" + str(v[0]),
-				title + "   ·   " + game.title(v[0] * 5) + "   ·   " + str(v[2] - s.t) + L.t("hud.s"),
+				(
+					title
+					+ "   ·   "
+					+ game.title(game.capital(v[0]))
+					+ "   ·   "
+					+ str(v[2] - s.t)
+					+ L.t("hud.s")
+				),
 				true,
 				17
 			)
@@ -1035,9 +1105,18 @@ func news():
 	var b = base_window(L.t("hud.island_news"), 656, 480)
 	var s = game.s
 	var x = b.position.x + 30
-	text_at(x, b.position.y + 89, L.t("hud.nations_left") + str(game.countries()) + "  /  4", 20, GOLD, bold)
+	text_at(
+		x,
+		b.position.y + 89,
+		L.t("hud.nations_left") + str(game.countries()) + "  /  " + str(game.seats),
+		20,
+		GOLD,
+		bold
+	)
 	text_at(x, b.position.y + 123, L.t("hud.capture_every_capital_or_hold_the"), 17, BONE)
-	text_at(x, b.position.y + 149, L.t("hud.from_05_30_time_at_the"), 17, LOW)
+	text_at(
+		x, b.position.y + 149, L.t("hud.cumulative_from") % fmt(game.cumulative_at), 17, LOW, body, 0, 590
+	)
 	for j in s.log.size():
 		var v = s.log[j]
 		var y = b.position.y + 193 + 33 * j
@@ -1063,11 +1142,11 @@ func inspector():
 	var col = GOLD
 	if f >= 0:
 		col = C[f]
-		info = L.t("hud.your_land") if mine else game.title(f * 5)
-		if i == f * 5:
+		info = L.t("hud.your_land") if mine else game.title(game.capital(f))
+		if i == game.capital(f):
 			info = L.t("hud.capital") + (L.t("hud.yours") if mine else L.t("hud.rival"))
 		if i == 20:
-			info = L.t("hud.held_by") + game.title(f * 5)
+			info = L.t("hud.held_by") + game.title(game.capital(f))
 	elif i == 20:
 		info = L.t("hud.central_island")
 	elif game.is_crop(i):
@@ -1089,7 +1168,7 @@ func inspector():
 		var what = [
 			L.t("hud.settling"), L.t("hud.building"), L.t("hud.attacking"), "", "", "", L.t("hud.relocating")
 		][job.kind]
-		text_at(bx, top + 39, what + "   ·   " + game.title(job.f * 5), 21, C[job.f], bold, 0, 440)
+		text_at(bx, top + 39, what + "   ·   " + game.title(game.capital(job.f)), 21, C[job.f], bold, 0, 440)
 		var msg = L.t("hud.s_left") % (job.end - s.t)
 		if job.kind == 2:
 			msg += L.t("hud.strength_defense") % [job.power, game.defence(i)]
@@ -1107,11 +1186,11 @@ func inspector():
 		else:
 			text_at(bx, top + 110, L.t("hud.order_in_progress"), 17, LOW)
 		return
-	if i == 20 and (s.t < Game.OPEN or mine):
+	if i == 20 and (s.t < game.open_at or mine):
 		text_at(bx, top + 45, L.t("hud.hold_the_beacon_for_60_seconds"), 23, BONE, head)
 		var msg = (
-			L.t("hud.opens_in") + fmt(Game.OPEN - s.t)
-			if s.t < Game.OPEN
+			L.t("hud.opens_in") + fmt(game.open_at - s.t)
+			if s.t < game.open_at
 			else L.t("hud.victory_in") + fmt(60 - s.held)
 		)
 		text_at(bx, top + 77, msg, 20, GOLD, bold)
@@ -1158,7 +1237,7 @@ func inspector():
 				18,
 				LOW
 			)
-		if i != me * 5 and s.f[me].move > 0:
+		if i != game.capital(me) and s.f[me].move > 0:
 			btn(Rect2(left + 142, top + 84, 115, 43), "move", L.t("hud.move"), false, 15)
 		return
 	var settle = f < 0 and i != 20
@@ -1201,11 +1280,20 @@ func inspector():
 		btn(Rect2(bx + 275, top + 90, 198, 45), "talk" + str(f), L.t("hud.diplomacy"), false, 17)
 
 
+func zoom_to(pos: Vector2):
+	sea.focus = pos
+	sea.zoom = maxf(1.45, game.map_data.scale * .88)
+	sea.change()
+
+
 func look_at_site(i):
 	citizen = []
 	selected = i
 	popup = ""
 	moving = -1
+	if sea.overview:
+		zoom_to(game.map_data.sites[i])
+		return
 	var pt = sea.screen(game.map_data.sites[i])
 	if pt.y < 150 or pt.y > size.y - 230 or pt.x < 100 or pt.x > size.x - 100:
 		sea.focus = game.map_data.sites[i] + Vector2(0, 35. / sea.factor)
@@ -1226,6 +1314,12 @@ func tap(key, p):
 		hidden_hud = false
 		return
 	if key == "block":
+		return
+	if page == "title" and key in ["watch", "watch_map"]:
+		demo.enter(self, p, key == "watch_map")
+		return
+	if page == "watch":
+		demo.handle(self, key, p)
 		return
 	if page != "":
 		if key != "":
@@ -1269,10 +1363,17 @@ func tap(key, p):
 				speed = 2 * speed if speed < 4 else 1
 				paused = false
 		"home":
-			look_at_site(me * 5)
+			if game.map_data.scale > 1:
+				zoom_to(game.map_data.sites[game.capital(me)])
+			look_at_site(game.capital(me))
 		"focus":
 			look_at_site(20)
 		"normal":
+			if game.map_data.scale > 1:
+				selected = -1
+				citizen = []
+				moving = -1
+				popup = ""
 			sea.reset_camera()
 		"plus", "minus":
 			sea.rescale(size * .5, sea.zoom * (1.34 if key == "plus" else .75))
@@ -1339,7 +1440,10 @@ func tap(key, p):
 						selected = site
 					else:
 						toast(L.t("hud.you_need_adjacent_unclaimed_land_to"))
-				elif site == selected:
+				elif sea.overview and site < 0:
+					selected = -1
+					zoom_to(sea.world(p))
+				elif site == selected and not sea.overview:
 					selected = -1
 				elif site >= 0:
 					look_at_site(site)
@@ -1362,10 +1466,18 @@ func start_input(p, button = 0):
 func move_input(p):
 	if page == "atlas":
 		atlas.move(p)
-	if pressed and pressed_id == "" and page == "" and popup == "":
+	if pressed and pressed_id == "" and page in ["", "watch"] and popup == "":
 		if not drag and down.distance_to(p) > 6:
 			drag = true
-			if not hidden_hud and pan_button == 0 and moving < 0 and game.alive(me) and game.s.winner < 0:
+			if (
+				page == ""
+				and not sea.overview
+				and not hidden_hud
+				and pan_button == 0
+				and moving < 0
+				and game.alive(me)
+				and game.s.winner < 0
+			):
 				clear_claim()
 				selected = -1
 				citizen = []
@@ -1426,6 +1538,9 @@ func _input(e):
 			tap("esc", pointer)
 			get_viewport().set_input_as_handled()
 			return
+		if page == "watch" and demo.keypress(self, e.physical_keycode):
+			get_viewport().set_input_as_handled()
+			return
 		if page != "":
 			return
 		if sketching:
@@ -1472,7 +1587,7 @@ func _input(e):
 				drag = false
 	elif e is InputEventScreenDrag:
 		last_touch = time
-		if pinch and fingers.size() == 2 and page == "":
+		if pinch and fingers.size() == 2 and page in ["", "watch"]:
 			var a = fingers.values()
 			var d = a[0].distance_to(a[1])
 			fingers[e.index] = e.position
@@ -1496,14 +1611,14 @@ func _input(e):
 					elif not e.pressed and pan_button == button:
 						end_input(e.position)
 				MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
-					if e.pressed and not sketching and page == "" and hit(e.position) == "":
+					if e.pressed and not sketching and page in ["", "watch"] and hit(e.position) == "":
 						sea.rescale(
 							e.position,
 							sea.zoom * (1.22 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1. / 1.22)
 						)
-	elif e is InputEventMagnifyGesture and page == "":
+	elif e is InputEventMagnifyGesture and page in ["", "watch"]:
 		sea.rescale(e.position, sea.zoom * e.factor)
-	elif e is InputEventPanGesture and page == "":
+	elif e is InputEventPanGesture and page in ["", "watch"]:
 		sea.focus += e.delta * 12. / sea.factor
 		sea.change()
 

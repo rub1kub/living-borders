@@ -70,6 +70,11 @@ func _init():
     quit()
 '@ | Set-Content -LiteralPath $lic -Encoding Ascii
 Invoke-PrilivEditor @('--script',$lic) 'notices'
+# Export the same artwork for launchers and desktop shortcuts.
+Copy-Item -LiteralPath (Join-Path $stage 'art/priliv.png') -Destination (Join-Path $build 'Priliv.png') -Force
+if ($platforms.Contains('Windows')) {
+    Invoke-PrilivEditor @('--script',(Join-Path $PSScriptRoot 'app_icon.gd'),'--',(Join-Path $build 'Priliv.ico')) 'app-icon'
+}
 $projectSettings = Get-Content -LiteralPath (Join-Path $source 'project.godot') -Encoding UTF8 -Raw
 $gameName = [regex]::Match($projectSettings, 'config/name="([^"]+)"').Groups[1].Value
 $notices = @("$gameName / Original game and artwork", (Get-Content -LiteralPath (Join-Path $root 'LICENSE') -Raw -Encoding UTF8), (Get-Content -LiteralPath (Join-Path $stage 'godot-notices.txt') -Raw -Encoding UTF8))

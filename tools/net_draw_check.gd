@@ -12,7 +12,7 @@ const W := 280
 const H := 160
 const STEP := 3
 const LAST_SITE := 60
-const DEADLINE_MS := 18000
+const DEADLINE_MS := 30000
 const MIN_TICKS := 15
 
 
@@ -68,7 +68,7 @@ func _begin():
 	marker = "world" if custom else "draw"
 	if custom and host_side:
 		var world = Game.World.new()
-		if not world.configure("wall", 123, "Test", Game.World.make_tiles("wall", 123, 55)):
+		if not world.configure("wall", 123, "Test", Game.World.make_tiles("wall", 123, 55), [], 3, 4):
 			fail("failed to create test world")
 			return
 		game = Game.new(123, world)
@@ -88,8 +88,10 @@ func _begin():
 	root.add_child(receipts)
 	start_time = Time.get_ticks_msec()
 	if host_side:
-		if not net.host("127.0.0.1"):
+		if not net.host(seats, 4 - seats, "127.0.0.1"):
 			fail("could not bind loopback: " + net.status)
+			return
+		print("READY host")
 	elif not net.join("127.0.0.1"):
 		fail("could not join: " + net.status)
 
@@ -105,6 +107,9 @@ func fail(message: String):
 func receive_world(payload: Dictionary) -> bool:
 	if loaded or host_side or running or custom == payload.is_empty():
 		fail("wrong or duplicate map, or snapshot arrived before world")
+		return false
+	if net.player_limit != seats or net.bot_count != 4 - seats or net.humans != seats:
+		fail("lobby counts did not arrive before the map")
 		return false
 	var world = Game.World.new()
 	if not world.load_wire(payload):
@@ -156,7 +161,7 @@ func close_menu():
 
 
 func extension(seat: int) -> Rect2:
-	var capital: Vector2 = game.map_data.sites[seat * 5]
+	var capital: Vector2 = game.map_data.sites[game.capital(seat)]
 	if custom:
 		# The 49.5-unit radius ends between the centres at +48 and +51.
 		# Include the last owned cell and only one cell of the next tile.
@@ -190,7 +195,7 @@ func simulate():
 	if custom and not game.job_at(LAST_SITE):
 		fail("host dropped the last-village command")
 		return
-	game.note("event.bot", [0])
+	game.note("event.bot", [game.capital(0)])
 	for _tick in 120:
 		game.tick([])
 		net.sync()
@@ -205,7 +210,7 @@ func verify_land():
 		return
 	var suffix = " переходит под управление бота" if host_side else ""
 	var prefix = "" if host_side else "A bot now controls "
-	if not game.s.log or game.event_text(game.s.log[0]) != prefix + game.title(0) + suffix:
+	if not game.s.log or game.event_text(game.s.log[0]) != prefix + game.title(game.capital(0)) + suffix:
 		fail("host and clients must see events in their own language")
 		return
 	var cells: PackedByteArray = game.s.land
@@ -230,7 +235,7 @@ func verify_land():
 		if growth[seat] <= 0:
 			fail("no new land for seat %d" % seat)
 			return
-		var capital: Vector2 = game.map_data.sites[seat * 5]
+		var capital: Vector2 = game.map_data.sites[game.capital(seat)]
 		if custom:
 			var tile := Vector2i(floori(capital.x / 9) + 6, floori(capital.y / 9))
 			if not game.map_data.tiles[tile.y * W + tile.x] or growth[seat] != 1:
@@ -288,7 +293,7 @@ func _process(_dt):
 			)
 		)
 		return false
-	if host_side and not running and net.humans == seats:
+	if host_side and not running and not net.preparing and net.humans == seats:
 		if not net.start_game():
 			fail("host did not start game")
 	if not running or done:

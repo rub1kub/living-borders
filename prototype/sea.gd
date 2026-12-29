@@ -2,7 +2,46 @@ extends Node2D
 ## World in native pixel units. UI and labels are drawn on a second, sharp layer.
 const M = preload("res://basin.gd")
 const Game = preload("res://game.gd")
-const INKS = [Color("ffca56"), Color("80c7eb"), Color("f88879"), Color("86deb1")]
+const INKS = [
+	Color("ffca56"),
+	Color("80c7eb"),
+	Color("f88879"),
+	Color("86deb1"),
+	Color("bb98ff"),
+	Color("ff993d"),
+	Color("50dfda"),
+	Color("f482bd"),
+	Color("cbe85e"),
+	Color("738fff"),
+	Color("e04e5f"),
+	Color("3bc179"),
+	Color("f7edcf"),
+	Color("dd89ff"),
+	Color("c6946b"),
+	Color("a1b6ce")
+]
+const ROOF = [0x502c27ff, 0x823728ff, 0xa84429ff, 0xd15b2bff, 0xea803bff, 0xffba66ff]
+# Five rows of five pixels. Each flag keeps a distinct motif when hues look similar.
+const CRESTS = [
+	[0, 17, 10, 4, 0],
+	[0, 14, 10, 14, 0],
+	[4, 4, 4, 4, 4],
+	[1, 2, 4, 8, 16],
+	[4, 10, 17, 10, 4],
+	[17, 10, 4, 10, 17],
+	[0, 31, 0, 31, 0],
+	[4, 14, 31, 4, 4],
+	[17, 21, 31, 14, 0],
+	[10, 10, 10, 10, 10],
+	[4, 4, 31, 4, 4],
+	[0, 4, 10, 17, 0],
+	[16, 8, 4, 2, 1],
+	[4, 14, 31, 14, 4],
+	[14, 8, 8, 8, 14],
+	[17, 0, 4, 0, 17]
+]
+const BLOCK = 256
+const Landscape = preload("res://maps/landscape.gd")
 const DARKEST = Color("172e2b")
 const WHITE = Color("fff1cd")
 var app
@@ -15,6 +54,10 @@ var world_scale := 1
 var cell_size := 3
 var world_size := Vector2(840, 480)
 var visible_world := Rect2()
+var visible_sites := PackedInt32Array()
+var visible_lanes := []
+var moving := {}
+var overview := false
 var detail := 1.0
 var edges: Array
 var terrain: Texture2D = CLASSIC_TERRAIN
@@ -23,42 +66,22 @@ var map_data
 var classic := true
 var _coast: Image
 var _tiles := PackedByteArray()
-var _reserved: Array[Rect2i] = []
+var _reserved := {}
+var _crossings := {}
+var _water_routes := []
+var _wave_blocks := {}
+var _wave_window := Rect2i()
 var moorings = []
 var sprites = {}
 var frontier = preload("res://frontier_view.gd").new()
 var rings = {}
+var crests := []
+var markers := {}
 var masks = []
 var wave = []
 var paths = {}
-# The road curves baked into basin.png by coast.py (seed 623), in edge order.
-const BENDS = [
-	-7.276,
-	-5.272,
-	-6.997,
-	-1.979,
-	-7.248,
-	6.077,
-	6.669,
-	2.564,
-	5.698,
-	5.793,
-	7.063,
-	-6.316,
-	-3.258,
-	-7.061,
-	5.58,
-	1.156,
-	2.365,
-	7.718,
-	1.715,
-	.757,
-	2.959,
-	-6.298,
-	-6.823,
-	6.962
-]
-# Lanes skirt the little islands. Each crossing has one unbroken water section.
+# Classic ferry lanes skirt the little islands. All land roads use Landscape.path_point.
+const LANE_START = 24
 const LANES = [4, -19, -17, 0, 0, -24, 0, -23, -26, 0, 0, 1, 0]
 const MOORINGS = [
 	Vector2(138, 242), Vector2(419, 133), Vector2(774, 245), Vector2(300, 242), Vector2(479, 38)
@@ -86,6 +109,8 @@ func setup(w):
 	for k in ["keep", "town", "house"]:
 		for i in 4:
 			load_sprite(k + str(i))
+		_extra_roofs(k)
+	_make_markers()
 	for k in ["mill", "tower", "store", "cart", "boat", "beacon", "beacon_cold", "person0", "person1"]:
 		load_sprite(k)
 	_coast = Image.create(terrain.get_width(), terrain.get_height(), false, Image.FORMAT_RGBA8)
@@ -99,7 +124,7 @@ func setup(w):
 	set_world(app.game.map_data)
 
 
-func set_world(data):
+func set_world(data, ready_image: Image = null):
 	map_data = data
 	classic = data.classic
 	sites = data.sites
@@ -111,14 +136,19 @@ func set_world(data):
 	terrain = (
 		CLASSIC_TERRAIN
 		if classic
-		else load("res://maps/landscape.gd").paint(_tiles, sites, data.seed, data.scale, data.edges)
+		else Landscape.paint(_tiles, sites, data.seed, data.scale, data.edges, ready_image)
 	)
 	frontier.set_world(terrain, world_scale)
 	active = -1
 	hover = -1
 	wave.clear()
+	_wave_blocks.clear()
+	_wave_window = Rect2i()
 	paths.clear()
 	_reserved.clear()
+	_crossings.clear()
+	_water_routes.clear()
+	moving.clear()
 	moorings = MOORINGS if classic else []
 	for n in edges.size():
 		cache_path(n)
@@ -127,7 +157,7 @@ func set_world(data):
 	var img = terrain.get_image() if classic else null
 	if not classic:
 		for site in sites:
-			_reserved.append(Rect2i(Vector2i(site) - Vector2i(27, 24), Vector2i(54, 48)))
+			_reserve(Rect2i(Vector2i(site) - Vector2i(27, 24), Vector2i(54, 48)))
 		for i in MOORINGS.size() * world_scale:
 			var berth = find_patch(r, Vector2i(21, 22), false)
 			if berth.is_finite():
@@ -142,7 +172,12 @@ func set_world(data):
 				continue
 		elif not _clear_patch(Vector2i(pos), Vector2i(7, 5), false):
 			continue
-		wave.append([pos, r.randf_range(.3, 2.0), r.randf_range(0., 6.28), r.randi_range(1, 5)])
+		var block = Vector2i(pos / BLOCK)
+		if not _wave_blocks.has(block):
+			_wave_blocks[block] = []
+		_wave_blocks[block].append(
+			[pos, r.randf_range(.3, 2.0), r.randf_range(0., 6.28), r.randi_range(1, 5)]
+		)
 	wild.setup(self)
 	parish.setup(self)
 	day.setup(self)
@@ -196,30 +231,125 @@ func find_patch(r: RandomNumberGenerator, extent: Vector2i, dry: bool) -> Vector
 			continue
 		var area := Rect2i(p - extent, extent * 2 + Vector2i.ONE)
 		var free := true
-		for other in _reserved:
+		var block := p / BLOCK
+		for other in _reserved.get(block, []):
 			if area.intersects(other):
 				free = false
 				break
 		if free and (dry or not _overlaps_crossing(area)):
-			_reserved.append(area)
+			_reserve(area)
 			return Vector2(p)
 	return Vector2.INF
 
 
-# Keep moorings and swimming animals away from passing ships and future ice.
+func _reserve(area: Rect2i) -> void:
+	# Expand the lookup by the largest moving footprint, then test exact bounds.
+	_index_area(_reserved, area.grow(76), area)
+
+
+func _index_area(index: Dictionary, rect: Rect2i, item) -> void:
+	var lo := rect.position / BLOCK
+	var hi := rect.end / BLOCK
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var block := Vector2i(x, y)
+			if not index.has(block):
+				index[block] = []
+			index[block].append(item)
+
+
+# Check nearby crossing segments without building a pixel path for every road.
 func _overlaps_crossing(area: Rect2i) -> bool:
-	var margin := area.grow(11)
-	for route in paths.values():
-		if route.first < 0 or not route.bounds.intersects(Rect2(margin)):
-			continue
-		for j in range(route.first, route.last + 1, 4):
-			if route.wet[j] and margin.has_point(Vector2i(route.points[j])):
-				return true
+	var center := Vector2(area.get_center())
+	var radius := Vector2(area.size).length() * .5 + 12. + world_scale * 8.
+	for route in _crossings.get(area.get_center() / BLOCK, []):
+		var closest := Geometry2D.get_closest_point_to_segment(center, route.a, route.b)
+		if center.distance_squared_to(closest) <= radius * radius:
+			return true
 	return false
 
 
 func load_sprite(k):
 	sprites[k] = load("res://art/village/" + k + ".png")
+
+
+func _extra_roofs(kind: String) -> void:
+	# Only the six tile colours vary. Keep stone, timber, lamps and alpha intact.
+	var base: Image = sprites[kind + "0"].get_image()
+	base.convert(Image.FORMAT_RGBA8)
+	var tiles := []
+	for y in base.get_height():
+		for x in base.get_width():
+			var tone := ROOF.find(base.get_pixel(x, y).to_rgba32())
+			if tone >= 0:
+				tiles.append(Vector3i(x, y, tone))
+	for f in range(4, INKS.size()):
+		var ink: Color = INKS[f]
+		var ramp := [
+			Color("202431").lerp(ink, .18),
+			Color("202431").lerp(ink, .36),
+			Color("202431").lerp(ink, .55),
+			ink.darkened(.19),
+			ink,
+			ink.lerp(WHITE, .57)
+		]
+		var img := base.duplicate() as Image
+		for pos in tiles:
+			img.set_pixel(pos.x, pos.y, ramp[pos.z])
+		sprites[kind + str(f)] = ImageTexture.create_from_image(img)
+
+
+func _make_markers() -> void:
+	var tower := [
+		".....#####.....",
+		"####.#www#.####",
+		"#ww#.#xxx#.#ww#",
+		"#xx###xxx###xx#",
+		"#xxxxxxxxxxxxx#",
+		"##xxxxxxxxxxx##",
+		".#xx#xxxxx#xx#.",
+		".#xxxxxxxxxxx#.",
+		".#xxx#####xxx#.",
+		".#xxx#...#xxx#.",
+		".#xxx#...#xxx#.",
+		".#############.",
+		"....#######....",
+		"......###......",
+		".......#......."
+	]
+	var town := [".###.", "#xxx#", "#xxx#", "#xxx#", ".###."]
+	var beacon := [
+		".....#.....",
+		"....#w#....",
+		"...#www#...",
+		"..#wwwww#..",
+		".#########.",
+		"...#wxw#...",
+		"...#####...",
+		"...#xxx#...",
+		"..#xxxxx#..",
+		"..#xxxxx#..",
+		".#########."
+	]
+	for f in INKS.size():
+		var symbol := Image.create(5, 5, false, Image.FORMAT_RGBA8)
+		for y in 5:
+			for x in 5:
+				if CRESTS[f][y] & (16 >> x):
+					symbol.set_pixel(x, y, DARKEST)
+		crests.append(ImageTexture.create_from_image(symbol))
+		markers[f] = [_badge(town, INKS[f]), _badge(tower, INKS[f]), _badge(beacon, INKS[f])]
+	markers[-1] = [_badge(town, WHITE), null, _badge(beacon, WHITE)]
+	markers[-2] = [null, null, _badge(beacon, Color("788f9b"))]
+
+
+func _badge(rows: Array, ink: Color) -> ImageTexture:
+	var img := Image.create(rows[0].length(), rows.size(), false, Image.FORMAT_RGBA8)
+	var palette := {"#": Color("14232b"), "x": ink, "w": WHITE, ".": Color.TRANSPARENT}
+	for y in rows.size():
+		for x in rows[y].length():
+			img.set_pixel(x, y, palette[rows[y][x]])
+	return ImageTexture.create_from_image(img)
 
 
 func make_ring(radius):
@@ -232,7 +362,7 @@ func make_ring(radius):
 
 
 func site_ring(i, f, p):
-	var radius = 10 if f < 0 and i != 20 else (28 if i == f * 5 else 18)
+	var radius = 10 if f < 0 and i != Game.BEACON else (28 if i == model.capital(f) else 18)
 	var tex: Texture2D = rings[radius]
 	var pos = p - (tex.get_size() * .5).floor()
 	draw_texture(tex, pos + Vector2.DOWN, Color(DARKEST, .85))
@@ -243,97 +373,68 @@ func path_id(a, b):
 	return app.game.edge(a, b)
 
 
-func cache_path(n, direct = false):
+# Endpoints and bounds are cheap even for a thousand roads. Generate geometry
+# only when a ship, an order or a visible crossing actually needs it.
+func cache_path(n: int):
 	var e = edges[n]
 	var a: Vector2 = sites[e[0]]
 	var b: Vector2 = sites[e[1]]
-	var steps = maxi(1, roundi(a.distance_to(b)))
-	if direct:
-		steps = maxi(1, ceili(a.distance_to(b) / 2.))
-	var side = Vector2(a.y - b.y, b.x - a.x).normalized()
-	var points = PackedVector2Array()
-	var wet = PackedByteArray()
-	wet.resize(steps + 1)
-	var first = -1
-	var last = -1
-	for j in steps + 1:
-		var u = float(j) / steps
-		var p = a.lerp(b, u)
-		if direct:
-			p = p.floor()
-		elif n < BENDS.size():
-			p = (p + Vector2(.5, 1) * (sin(PI * u) * BENDS[n] + sin(3. * PI * u) * 2.)).floor()
-		elif classic:
-			p = (p + side * sin(PI * u) * LANES[n - BENDS.size()]).round()
-		else:
-			p = p.round()
-		if (not classic or n >= BENDS.size()) and _water(Vector2i(p)):
-			wet[j] = 1
-			if first < 0:
-				first = j
-			last = j
-		points.append(p)
 	var key = path_id(e[0], e[1])
-	# A painted curve may clip a bay that the simulation's direct route misses,
-	# or bypass a strait. In that case follow the simulation's own sample points.
-	if not classic and not direct and "waterways" in map_data:
-		if map_data.waterways.has(key) != (first >= 0):
-			cache_path(n, true)
-			return
 	var route = {
 		"from": e[0],
-		"bounds": Rect2(a, b - a).abs().grow(30),
-		"points": points,
-		"wet": wet,
-		"first": first,
-		"last": last,
-		"ice": null,
-		"offset": Vector2.ZERO
+		"to": e[1],
+		"a": a,
+		"b": b,
+		"index": n,
+		"steps": maxi(1, roundi(a.distance_to(b))),
+		"bounds": Rect2(a, b - a).abs().grow(28 + world_scale * 8),
+		"dashes": {},
+		"ice": null
 	}
 	paths[key] = route
+	var crossing = n >= LANE_START if classic else map_data.waterways.has(key)
+	if crossing:
+		_water_routes.append(route)
+		if not classic:
+			_index_area(_crossings, Rect2i(route.bounds).grow(100), route)
 
 
-func cache_ice(route):
-	# Rasterize once, trimming every pixel to the shoreline, even in narrow inlets.
-	var pts = route.points
-	var lo = Vector2i(pts[route.first].min(pts[route.last])) - Vector2i(15, 15)
-	var hi = Vector2i(pts[route.first].max(pts[route.last])) + Vector2i(15, 15)
-	var tex = Image.create(hi.x - lo.x, hi.y - lo.y, false, Image.FORMAT_RGBA8)
-	for j in range(route.first, route.last + 1):
-		if not route.wet[j]:
+func _path_point(r, u: float) -> Vector2:
+	if not classic or r.index < LANE_START:
+		return Landscape.path_point(r.a, r.b, r.index, u, world_scale).round()
+	var p: Vector2 = r.a.lerp(r.b, u)
+	var side: Vector2 = r.a.direction_to(r.b).orthogonal()
+	return (p - side * sin(PI * u) * LANES[r.index - LANE_START]).round()
+
+
+# Keep the ice in short cross-sections, not a texture as large as the bounding
+# box of a diagonal crossing. Cut each bank back to water, including islets.
+func cache_ice(r):
+	var body := PackedVector2Array()
+	var rim := PackedVector2Array()
+	var flecks := PackedVector2Array()
+	var prev := _path_point(r, 0.)
+	for j in range(1, r.steps + 1):
+		var p := _path_point(r, float(j) / r.steps)
+		var normal := prev.direction_to(p).orthogonal()
+		prev = p
+		if normal == Vector2.ZERO or not _water(Vector2i(p)):
 			continue
-		var center = Vector2i(pts[j]) - lo
-		var radius = 5. + sin(j * .68) * .8 + sin(j * .27) * .65
-		for x in range(-10, 11):
-			for y in range(-10, 11):
-				var p = center + Vector2i(x, y)
-				if p.x < 0 or p.y < 0 or p.x >= tex.get_width() or p.y >= tex.get_height():
-					continue
-				if not _water(p + lo):
-					continue
-				var d = sqrt(x * x + y * y)
-				var noise = posmod(p.x * 47 + p.y * 13 + p.x * p.y * 11, 79)
-				var edge = radius - d + noise * .015
-				var c = Color.TRANSPARENT
-				if edge > 1.6:
-					c = Color("b2e3ea") if posmod(p.x + 3 * p.y, 13) > 3 else Color("c4eef0")
-					if posmod(p.x + 2 * p.y + floori(p.x * .38) * 2, 24) < 2:
-						c = Color("89c7d8")
-					if noise < 5:
-						c = Color("f3ffff")
-				elif edge > .4:
-					c = Color("ecfff9")
-				elif edge > -.9:
-					c = Color("599db6")
-				elif noise < 4 and edge > -3.:
-					c = Color("b4e8e9")
-				else:
-					continue
-				var prev = tex.get_pixelv(p)
-				if prev.a == 0 or (edge > .4 and prev.r < .4) or edge > 1.6:
-					tex.set_pixelv(p, c)
-	route.offset = Vector2(lo)
-	route.ice = ImageTexture.create_from_image(tex)
+		var width := 5. + sin(j * .68) * .8 + sin(j * .27) * .65
+		var a := p - normal * width
+		var b := p + normal * width
+		while a.distance_squared_to(p) > .25 and not _water(Vector2i(a.round())):
+			a += normal
+		while b.distance_squared_to(p) > .25 and not _water(Vector2i(b.round())):
+			b -= normal
+		rim.append(a.round())
+		rim.append(b.round())
+		body.append(a.lerp(p, .18).round())
+		body.append(b.lerp(p, .18).round())
+		if j % 7 < 2:
+			flecks.append(a.lerp(p, .35).round())
+			flecks.append(p.lerp(b, .38).round())
+	r.ice = [rim, body, flecks]
 
 
 func world(q):
@@ -362,29 +463,69 @@ func reset_camera():
 func change():
 	zoom = clampf(zoom, 1., 4.8 * world_scale)
 	detail = zoom / world_scale
-	var base = maxf(app.size.x / 864., app.size.y / 486.)
-	if not classic:
-		# Fit the whole map when possible. The texture's sea margin stays 150px.
-		var fit = app.size / (world_size + Vector2(72, 36))
-		var cover = app.size / terrain.get_size()
-		base = maxf(minf(fit.x, fit.y), maxf(cover.x, cover.y))
+	var view: Vector2 = app.size
+	if world_scale > 1:
+		# Keep every capital between the top and bottom HUD bands at full
+		# extent. Release this inset continuously as the player zooms in.
+		var margin = 1.0 - smoothstep(1., 1.75, zoom)
+		view -= Vector2(30, 184) * margin
+	var fit = view / (Vector2(864, 486) if classic else world_size + Vector2(72, 36))
+	var base = minf(fit.x, fit.y)
 	factor = maxf(.001, base * zoom)
+	var previously_overview := overview
+	overview = detail < .4 or factor < .48
+	if overview and not previously_overview and app.moving < 0:
+		app.selected = -1
+		app.citizen = []
 	var half = app.size * .5 / factor
 	var mid = Vector2(416, 237) if classic else world_size * .5
 	var extent = Vector2(427, 249) if classic else mid + Vector2(42, 60)
-	var slack = (extent - half).max(Vector2.ZERO)
+	var slack = (extent - half).max(Vector2.ZERO) if zoom > 1. else Vector2.ZERO
 	focus = focus.clamp(mid - slack, mid + slack)
+	frontier.cover(half - terrain.get_size() * .5 + (focus - mid).abs() + Vector2.ONE)
+	frontier.texture_filter = (
+		CanvasItem.TEXTURE_FILTER_LINEAR if factor < .95 else CanvasItem.TEXTURE_FILTER_NEAREST
+	)
 	visible_world = Rect2(focus - half, half * 2).grow(85)
+	visible_sites.clear()
+	for i in sites.size():
+		if visible_world.has_point(sites[i]):
+			visible_sites.append(i)
+	visible_lanes.clear()
+	for route in _water_routes:
+		if visible_world.intersects(route.bounds):
+			visible_lanes.append(route)
+	_visible_waves()
+
+
+func _visible_waves():
+	if detail < .55:
+		return
+	var lo := Vector2i(visible_world.position) / BLOCK
+	var hi := Vector2i(visible_world.end) / BLOCK
+	var window := Rect2i(lo, hi - lo + Vector2i.ONE)
+	if window == _wave_window:
+		return
+	_wave_window = window
+	wave.clear()
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var block := Vector2i(x, y)
+			if _wave_blocks.has(block):
+				wave.append_array(_wave_blocks[block])
 
 
 func at(p):
 	var q = world(p)
 	var best = -1
-	var score = INF
-	for i in sites.size():
+	var score = maxf(23, 42 / factor) ** 2
+	for i in visible_sites:
 		var v = q - sites[i]
-		var d = absf(v.x) * absf(v.x) + pow(maxf(0, absf(v.y + 7) - 7), 2)
-		if d < score and d < maxf(23, 42 / factor) ** 2:
+		if v.x * v.x >= score:
+			continue
+		var dy = maxf(0, absf(v.y + 7) - 7)
+		var d = v.x * v.x + dy * dy
+		if d < score:
 			best = i
 			score = d
 	if best != -1:
@@ -430,16 +571,7 @@ func flag(p, team, long_flag):
 		if x < length - 3:
 			line(tip + a, tip + a, col.lightened(.28))
 	if long_flag:
-		var mark = tip + Vector2(6, 3)
-		if team == 0:
-			line(mark - Vector2(2, 1), mark + Vector2.DOWN, DARKEST)
-			line(mark + Vector2.DOWN, mark + Vector2(2, -1), DARKEST)
-		elif team == 1:
-			draw_rect(Rect2(mark - Vector2.ONE, Vector2(3, 3)), WHITE)
-		elif team == 2:
-			line(mark - Vector2(0, 2), mark + Vector2(0, 2), WHITE)
-		else:
-			line(mark + Vector2(-1, 2), mark + Vector2(1, -2), DARKEST)
+		draw_texture(crests[team], (tip + Vector2(4, 1)).round())
 
 
 func smoke(p):
@@ -451,7 +583,7 @@ func smoke(p):
 
 
 func building(i, f, p):
-	var home = i == f * 5
+	var home = i == model.capital(f)
 	var key = str(f)
 	shade(p, 20 if home else 13)
 	if detail < .62:
@@ -492,34 +624,44 @@ func bridge(h):
 	var r = paths[path_id(h.a, h.b)]
 	if not visible_world.intersects(r.bounds):
 		return
-	if not r.ice and r.first >= 0:
+	if r.ice == null:
 		cache_ice(r)
-	if r.ice:
-		draw_texture(r.ice, r.offset)
+	if r.ice[0].is_empty():
+		return
+	draw_multiline(r.ice[0], Color("e3fff7"), 2.4)
+	draw_multiline(r.ice[1], Color("99d4e4"), 2.)
+	if not r.ice[2].is_empty():
+		draw_multiline(r.ice[2], Color("ccf0ee"), 1.)
 
 
 func point_on(r, a, u):
-	return r.points[roundi((u if a == r.from else 1. - u) * (r.points.size() - 1))]
+	return _path_point(r, u if a == r.from else 1. - u)
 
 
 func track(r, a, c, strong = false):
 	if not visible_world.intersects(r.bounds):
 		return
-	var pts = r.points
-	var stride = 2 if detail < .65 else 1
-	var length = 3 * stride
-	for j in range(2, pts.size() - length, (5 if strong else 7) * stride):
-		if not visible_world.has_point(pts[j]):
-			continue
-		if (
-			not classic
-			and not strong
-			and not (r.wet[j] and r.wet[j + stride] and r.wet[j + 2 * stride] and r.wet[j + length])
-		):
-			continue
-		if strong:
-			line(pts[j], pts[j + length], Color("152523c4"), 2.5 * stride)
-		line(pts[j], pts[j + length], c, stride)
+	var stride := clampi(ceili(.8 / detail), 1, world_scale)
+	var key = stride if strong else 0
+	if not r.dashes.has(key):
+		var points := PackedVector2Array()
+		var length := 3 * stride
+		for j in range(2, r.steps + 1 - length, (5 if strong else 7) * stride):
+			var p := _path_point(r, float(j) / r.steps)
+			if not strong and not classic and not _water(Vector2i(p)):
+				continue
+			var q := _path_point(r, float(j + length) / r.steps)
+			if not strong and not classic and not _water(Vector2i(q)):
+				continue
+			points.append(p)
+			points.append(q)
+		r.dashes[key] = points
+	var pts: PackedVector2Array = r.dashes[key]
+	if pts.is_empty():
+		return
+	if strong:
+		draw_multiline(pts, Color("152523c4"), 2.5 * stride)
+	draw_multiline(pts, c, stride)
 	if not strong:
 		return
 	for u in [.42, .72]:
@@ -527,9 +669,9 @@ func track(r, a, c, strong = false):
 		var dir = (tip - point_on(r, a, u - .09)).normalized()
 		var side = Vector2(dir.y, -dir.x)
 		for dx in [-1, 1]:
-			var tail = tip - dir * 5 + side * dx * 3.5
-			line(tail, tip, DARKEST, 4)
-			line(tail, tip, c, 2)
+			var tail = tip - dir * 5 * stride + side * dx * 3.5 * stride
+			line(tail, tip, DARKEST, 4 * stride)
+			line(tail, tip, c, 2 * stride)
 
 
 func walking_town(p, j, u):
@@ -554,12 +696,20 @@ func walking_town(p, j, u):
 func convoy(j):
 	var r = paths[path_id(j.a, j.b)]
 	var u = clampf((app.now() - j.start) / (j.end - j.start), 0, 1)
-	var idx = roundi((u if j.a == r.from else 1. - u) * (r.points.size() - 1))
-	var p = r.points[idx]
+	if not visible_world.intersects(r.bounds):
+		return
+	var p = point_on(r, j.a, u)
+	if not visible_world.has_point(p):
+		return
+	if overview:
+		var half = Vector2.ONE * 2.5 / factor
+		draw_rect(Rect2(p - half, half * 2.), DARKEST)
+		draw_rect(Rect2(p - half * .6, half * 1.2), INKS[j.f])
+		return
 	if j.kind == Game.MOVE:
 		walking_town(p, j, u)
 		return
-	var at_sea = r.wet[idx] and not model.iced(j.a, j.b)
+	var at_sea = _water(Vector2i(p)) and not model.iced(j.a, j.b)
 	if at_sea:
 		line(p - Vector2(9, 0), p + Vector2(9, 0), Color("b5e7de"))
 		sprite("boat", p + Vector2(0, 1))
@@ -571,6 +721,39 @@ func convoy(j):
 	else:
 		sprite("cart", p)
 		flag(p - Vector2(3, 7), j.f, false)
+
+
+func _draw_overview(s):
+	# Screen-sized silhouettes remain legible even on a 7,560-pixel map.
+	# Draw the objectives last so a neighbouring town cannot hide a capital.
+	draw_set_transform(Vector2.ZERO, 0., Vector2.ONE)
+	for i in visible_sites:
+		var f = s.who[i]
+		if i == Game.BEACON or moving.has(i) or i == model.capital(f):
+			continue
+		if f < 0 and i != active and i != hover:
+			continue
+		_draw_marker(i, f, 0)
+	for f in model.seats:
+		var i = model.capital(f)
+		if s.who[i] == f and visible_world.has_point(sites[i]):
+			_draw_marker(i, f, 1)
+	if visible_world.has_point(sites[Game.BEACON]):
+		_draw_marker(Game.BEACON, s.who[Game.BEACON] if s.t >= model.open_at else -2, 2)
+
+
+func _draw_marker(i: int, f: int, kind: int) -> void:
+	var tex: Texture2D = markers[f][kind]
+	var pos: Vector2 = screen(sites[i])
+	var size := tex.get_size()
+	var rect := Rect2((pos - size * .5).round(), size)
+	if i == hover or i == active:
+		draw_rect(rect.grow(3), DARKEST, false, 3.)
+		draw_rect(rect.grow(3), WHITE, false, 1.)
+	elif kind == 1 and f == app.me:
+		draw_rect(Rect2(pos + Vector2(-3, 9), Vector2(7, 3)), DARKEST)
+		draw_rect(Rect2(pos + Vector2(-2, 10), Vector2(5, 1)), WHITE)
+	draw_texture(tex, rect.position)
 
 
 func _draw():
@@ -586,7 +769,7 @@ func _draw():
 	frontier.scale = Vector2.ONE * factor
 	frontier.sync(model, app.claim_preview, zoom)
 	draw_set_transform(origin_px, 0., Vector2.ONE * factor)
-	for w in wave if detail >= .55 else []:
+	for w in wave if detail >= .55 and not overview else []:
 		if not visible_world.has_point(w[0]):
 			continue
 		var phase = w[2] + t * w[1]
@@ -594,21 +777,17 @@ func _draw():
 		if light > .12:
 			var q = w[0] + Vector2(sin(phase * .8) * 2, cos(.9 * phase))
 			line(q, q + Vector2(w[3], 0), Color(.62, .83, .76, light * (.36 - .0025 * app.options.soft)))
-	if app.options.life and detail >= .6:
+	if app.options.life and detail >= .6 and not overview:
 		wild.paint(self)
 	parish.begin(self)
-	for i in range(BENDS.size() if classic else 0, edges.size()):
-		var e = edges[i]
-		var emph = active in e
+	for path in visible_lanes if active >= 0 or detail >= .8 else []:
+		var emph = active == path.from or active == path.to
 		if not emph and detail < .8:
 			continue
-		var path = paths[path_id(e[0], e[1])]
-		if not classic and path.first < 0:
-			continue
-		track(path, e[0], Color("fff0c2bf") if emph else Color("ebf6e45c"))
+		track(path, path.from, Color("fff0c2bf") if emph else Color("ebf6e45c"))
 	for h in s.bridges:
 		bridge(h)
-	for a in moorings if detail >= .55 else []:
+	for a in moorings if detail >= .55 and not overview else []:
 		if not visible_world.has_point(a):
 			continue
 		var q = a + Vector2(cos(clock * .19 + a.x) * 9, sin(clock * 2 + a.y))
@@ -618,16 +797,14 @@ func _draw():
 		var origin = model.route(app.me, active)
 		if origin >= 0 and s.who[active] != app.me:
 			track(paths[path_id(origin, active)], origin, Color("ffdf87"), true)
-	var moving = []
+	moving.clear()
 	for j in s.jobs:
 		if j.a != j.b:
 			if j.kind == Game.MOVE:
-				moving.append(j.a)
+				moving[j.a] = true
 			track(paths[path_id(j.a, j.b)], j.a, INKS[j.f], true)
-	for i in sites.size():
+	for i in visible_sites if not overview else []:
 		var p = sites[i]
-		if not visible_world.has_point(p):
-			continue
 		var f = s.who[i]
 		if i == hover or i == active:
 			site_ring(i, f, p)
@@ -636,7 +813,7 @@ func _draw():
 			continue
 		if i == 20:
 			shade(p, 12)
-			sprite("beacon" if s.t >= Game.OPEN else "beacon_cold", p)
+			sprite("beacon" if s.t >= model.open_at else "beacon_cold", p)
 			if f >= 0:
 				flag(p + Vector2(14, -6), f, true)
 		elif f >= 0:
@@ -653,11 +830,19 @@ func _draw():
 			line(p + Vector2(0, -7), p, DARKEST, 2)
 			line(p + Vector2(-3, -6), p + Vector2(3, -6), Color("6e4834"), 4)
 			line(p + Vector2(-3, -7), p + Vector2(3, -7), Color("d9ab6d"), 2)
-		if detail >= .62 and i != 20 and f >= 0 and i != f * 5 and i in model.adj[f * 5] and model.alive(f):
+		var home = model.capital(f)
+		if (
+			detail >= .62
+			and i != Game.BEACON
+			and home >= 0
+			and i != home
+			and i in model.adj[home]
+			and model.alive(f)
+		):
 			var travel = fposmod(app.now() + i * .41, 15.) / 15.
 			if travel < .93:
-				var q = point_on(paths[path_id(i, f * 5)], i, travel / .93)
-				var afloat = not classic and _water(Vector2i(q)) and not model.iced(i, f * 5)
+				var q = point_on(paths[path_id(i, home)], i, travel / .93)
+				var afloat = not classic and _water(Vector2i(q)) and not model.iced(i, home)
 				sprite("boat" if afloat else "cart", q)
 	parish.finish(self)
 	for j in s.jobs:
@@ -665,6 +850,9 @@ func _draw():
 			convoy(j)
 	if app.options.day:
 		day.paint(self)
+	if overview:
+		_draw_overview(s)
+		return
 	for k in 13 * world_scale if app.options.life and detail >= .6 else 0:
 		var pt = Vector2(
 			fposmod(t * 11 + k * 172, world_size.x + 180) - 80,

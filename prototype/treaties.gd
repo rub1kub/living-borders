@@ -13,8 +13,8 @@ const COST = [Vector2i.ZERO, Vector2i(4, -4), Vector2i(-4, 4), Vector2i(3, 0)]
 
 func setup(g):
 	g.s.relations = {}
-	for a in 4:
-		for b in range(a + 1, 4):
+	for a in g.seats:
+		for b in range(a + 1, g.seats):
 			g.s.relations[g.edge(a, b)] = 0
 
 
@@ -44,7 +44,7 @@ func act(g, f, i, opt):
 		opt = offer[3]
 	elif offer:
 		return false
-	if opt == PEACE and (s.t >= g.OPEN or g.peace(f, i)):
+	if opt == PEACE and (s.t >= g.open_at or g.peace(f, i)):
 		return false
 	var sender = s.f[i if accepting else f]
 	var recipient = s.f[f if accepting else i]
@@ -59,12 +59,12 @@ func act(g, f, i, opt):
 		return false
 	s.offers.erase(id)
 	if opt == PEACE:
-		s.truce[id] = mini(s.t + 60, g.OPEN)
+		s.truce[id] = mini(s.t + 60, g.open_at)
 		for j in s.jobs.duplicate():
 			var target = s.who[j.b]
 			if j.kind == g.ATTACK and target >= 0 and g.edge(j.f, target) == id:
 				g.cancel(j)
-		g.note("event.truce", [f * 5, i * 5])
+		g.note("event.truce", [g.capital(f), g.capital(i)])
 	else:
 		sender.g -= cost.x
 		sender.w -= cost.y
@@ -96,7 +96,7 @@ func _initiative(g, bots):
 		if not g.alive(f):
 			continue
 		var p = s.f[f]
-		for i in 4:
+		for i in g.seats:
 			if f == i or not g.alive(i) or g.edge(f, i) in s.offers:
 				continue
 			var trust = s.relations[g.edge(f, i)]
@@ -109,7 +109,7 @@ func _initiative(g, bots):
 				plan = WOOD
 			elif trust >= 20 and p.g >= 10 and g.count(i) < g.count(f):
 				plan = GIFT
-			elif s.t >= g.OPEN - 10 or g.peace(f, i):
+			elif s.t >= g.open_at - 10 or g.peace(f, i):
 				continue
 			var score = trust + (0 if i in bots else 50) + (0 if plan == PEACE else 10)
 			if score > best:
@@ -139,7 +139,7 @@ func tick(g, bots):
 			_trust(s, g.edge(j.f, owner), -30)
 	for id in s.offers.keys():
 		var o = s.offers[id]
-		if o[2] <= s.t or not g.alive(o[0]) or not g.alive(o[1]) or (o[3] == PEACE and s.t >= g.OPEN):
+		if o[2] <= s.t or not g.alive(o[0]) or not g.alive(o[1]) or (o[3] == PEACE and s.t >= g.open_at):
 			s.offers.erase(id)
 		elif o[1] in bots and o[2] - s.t <= TTL - 3:
 			if not _wants(g, o, s.relations[id]) or not act(g, o[1], o[0], ACCEPT):
