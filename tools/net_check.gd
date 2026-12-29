@@ -6,15 +6,42 @@ const Game = preload("res://game.gd")
 const Rules = preload("res://match_rules.gd")
 const SEED := 987
 const TIMEOUT_MS := 45000
+
+
+# Test-only comparison for the two-player relocation scenario. Each side
+# records its local road graph before moving and after the caravan arrives.
+class Geometry:
+	extends Node
+	var expected := []
+	var received := []
+
+	func record(game):
+		var data := [game.s.plots, game.positions, game.adj, game.new_roads, game.new_ferries]
+		if multiplayer.is_server():
+			expected.append(data.duplicate(true))
+		else:
+			submit.rpc_id(1, data)
+
+	@rpc("any_peer", "call_remote", "reliable")
+	func submit(data: Array):
+		if multiplayer.is_server():
+			received.append(data)
+
+
 var net = MatchLink.new()
 var game = Game.new(SEED)
 var me := 0
+var nickname := ""
 var running := false
 var speed := 1
 var test_host := false
 var players := 0
 var bots := 0
 var scale := 1
+var use_beacon := false
+var format := 0
+var move_capital := false
+var capital_sent := false
 var started := -1
 var sent := false
 var picked := false
@@ -22,6 +49,10 @@ var seen_all := false
 var confirmed := false
 var done := false
 var targets := []
+var requested := Vector2.ZERO
+var geometry: Geometry
+var move_sent := false
+var moved := false
 var stress := false
 var returning := false
 var original_peer := 0
@@ -61,8 +92,14 @@ func lobby_matches() -> bool:
 		and net.map_scale == scale
 		and net.map_kind == ("classic" if scale == 1 else "wall")
 		and net.map_name == ("" if scale == 1 else "LAN Test")
+		and net.beacon == use_beacon
+		and net.team_mode == format
 		and not net.status.is_empty()
 	)
+
+
+func nick(seat: int) -> String:
+	return "Волна%d" % seat if seat % 2 == 0 else "Island%d" % seat
 
 
 func receive_world(payload: Dictionary) -> bool:
@@ -76,24 +113,22 @@ func receive_world(payload: Dictionary) -> bool:
 	if not world.load_wire(payload):
 		return false
 	game = Game.new(SEED, world)
+	nickname = "  " + nick(me) + "\n"
 	return true
 
 
 func close_menu():
 	assert(lobby_matches() and game.seats == players + bots)
+	assert(game.s.beacon == use_beacon)
+	assert(game.s.team_mode == format and game.s.teams == (format != 0))
+	for f in game.seats:
+		assert(game.allied(f, 0) == (f < players if format == Game.COOP else f % 2 == 0 if format == Game.TWO_TEAMS else f == 0))
 	assert(game.s.f.size() == game.seats and game.s.who.size() == Rules.towns(scale) + 1)
 	assert(game.s.land.size() == 280 * 160 * scale * scale)
-	# Allocate distinct neutral neighbours using the received road graph.
-	# If all neighbours were reserved, build at the player's own capital.
-	for f in players:
-		var home: int = game.capital(f)
-		var target := home
-		for i in game.adj[home]:
-			if i != Game.BEACON and game.s.who[i] < 0 and i not in targets:
-				target = i
-				break
-		targets.append(target)
-	assert(targets[0] != game.capital(0))
+	assert(game.s.names.size() == game.seats and game.s.plots.is_empty())
+	for f in game.seats:
+		assert(game.s.names[f] == (nick(f) if f < players else ""))
+		assert(game.country(f) == (nick(f) if f < players else game.title(game.capital(f))))
 	print("START seat %d, map %s, people %d, bots %d" % [me, net.map_kind, players, bots])
 
 
@@ -107,12 +142,23 @@ func _begin():
 	players = int(args[1])
 	bots = int(args[2]) if args.size() > 2 else 0
 	scale = int(args[3]) if args.size() > 3 else 1
+	use_beacon = bots == 1 or scale == 6
+	if players == 4:
+		format = Game.TWO_TEAMS
+	elif players == 2 and bots == 2:
+		format = Game.COOP
+	move_capital = players == 2 and bots == 1 and scale == 1
 	stress = args.size() > 4
 	returning = stress and args[4] == "returning"
 	Game.L.select("ru" if test_host else "en")
 	net.app = self
 	root.add_child(net)
+	if players == 2 and bots == 0 and scale == 1:
+		geometry = Geometry.new()
+		geometry.name = "Geometry"
+		root.add_child(geometry)
 	if test_host:
+		nickname = nick(0)
 		var world := Game.World.new()
 		if scale == 1:
 			world = Game.World.new(players + bots)
@@ -120,6 +166,8 @@ func _begin():
 			var terrain := Game.World.make_tiles("wall", SEED, 55)
 			assert(world.configure("wall", SEED, "LAN Test", terrain, [], scale, players + bots))
 		game = Game.new(SEED, world)
+		game.s.beacon = use_beacon
+		assert(game.set_teams(format, players))
 		if scale == 9:
 			preload("res://../tools/net_delta_check.gd").run(game)
 		assert(not net.host(1, players + bots - 1, "127.0.0.1"))
@@ -155,7 +203,7 @@ func check_stress_lobby():
 		return
 	assert(not net.start_game())
 	if net.mode == MatchLink.CLIENT:
-		assert(not net.play(Game.SETTLE, 1))
+		assert(not net.play_found(Vector2(130, 130)))
 	if not returning or reconnected:
 		return
 	var now := Time.get_ticks_msec()
@@ -214,27 +262,128 @@ func measure_tick():
 		)
 
 
+func free_point(from: int = -1) -> Vector2:
+	var origin: Vector2 = game.positions[game.capital(me) if from == -1 else from]
+	var grid = game.frontier.grid
+	for radius in [78, 96, 54, 126, 154, 210, 270]:
+		for n in 24:
+			var cell: int = grid.index_of(origin + Vector2.from_angle(TAU * n / 24.) * radius)
+			if grid.site(cell) < 0:
+				continue
+			var point: Vector2 = grid.center(cell)
+			if point in game.map_data.sites or point in game.positions:
+				continue
+			var offer: Dictionary = game.plot(me, point, from)
+			if offer.err == "" and offer.time <= Game.FIRST:
+				return point
+	fail("no free point found for settlement or relocation")
+	return Vector2.INF
+
+
+func send_found():
+	var home: int = game.capital(me)
+	var other: int = game.capital((me + 1) % players)
+	var grid = game.frontier.grid
+	requested = free_point()
+	assert(not net.play(Game.SETTLE, 1) and not net.play(Game.MOVE, 1, home))
+	assert(not net.play_found(Vector2(NAN, 0)) and not net.play_found(Vector2(1, INF)))
+	assert(not net.play_found(Vector2(-1, 0)))
+	assert(not net.play_found(Vector2(grid.W * grid.STEP, 0)))
+	assert(not net.play_found(Vector2(0, grid.H * grid.STEP)))
+	assert(not net.play_found(requested, -2) and not net.play_found(requested, game.s.who.size()))
+	assert(not net.play_found(requested, other))
+	assert(not net.play(Game.GUARD, 0, 2) and not net.play(Game.GUARD, 1, 1))
+	if me == 1:
+		assert(net.play(Game.GUARD, 0, 1))
+	if geometry and not test_host:
+		# Exercise the server guards independently of play() and play_found().
+		net._command.rpc_id(1, Game.SETTLE, game.adj[home][0], 0)
+		net._command.rpc_id(1, Game.MOVE, 1, home)
+		net._found.rpc_id(1, Vector2(NAN, 0), -1)
+		net._found.rpc_id(1, requested, other)
+		net._found.rpc_id(1, requested, "0")
+	assert(net.play_found(requested))
+	sent = true
+
+
 func check_first_deal():
+	assert(game.s.plots.size() == players + int(move_capital))
+	targets.resize(players)
+	targets.fill(-1)
+	for site in game.s.plots:
+		if move_capital and site == game.capital(1):
+			var shifted: Vector2 = game.map_data.sites[site] + Vector2(12, -6)
+			assert(game.s.plots[site] == [shifted, site] and game.positions[site] == shifted)
+			assert(game.s.land[game.frontier.grid.index_of(shifted)] == 2)
+			continue
+		var owner: int = game.s.who[site]
+		assert(owner >= 0 and owner < players and targets[owner] == -1)
+		targets[owner] = site
 	for f in players:
 		var site: int = targets[f]
-		assert(game.s.who[site] == f)
-		if site == game.capital(f):
-			assert(game.s.build[site] == 1)
-		else:
-			assert(game.s.villages[site].born > 0)
-			var idx: int = game.frontier.grid.index_of(game.map_data.sites[site])
-			assert(game.s.land[idx] == f + 1)
+		var home: int = game.capital(f)
+		assert(site >= 0 and game.s.who[site] == f and game.s.villages[site].born > 0)
+		var position: Vector2 = game.positions[site]
+		assert(position not in game.map_data.sites and (me != f or position == requested))
+		assert(game.s.plots[site] == [position, home])
+		assert(home in game.adj[site] and site in game.adj[home] and site in game.connected(f))
+		assert(game.s.land[game.frontier.grid.index_of(position)] == f + 1)
+		assert(game.country(f) == nick(f))
 	if not test_host:
 		for f in game.seats:
 			if f != me:
 				var rival = game.s.f[f]
 				assert(rival.hand.is_empty() and rival.w == 0 and rival.g == 0)
 				assert(rival.u == 0 and rival.draft == 0 and rival.auto == -1)
+				assert(not rival.has("guard"))
 		assert(game.s.offers.size() == int(me == 1 and game.seats >= 3))
 	var mine = game.s.f[me]
 	assert(mine.hand.size() == 3)
+	assert(mine.guard == (me == 1))
+	if me == 1:
+		assert(net.play(Game.GUARD, 0, 0))
+	if geometry:
+		geometry.record(game)
 	picked = true
-	assert(net.play(Game.PICK, mine.hand[1], mine.draft))
+	var card: int = 7 if geometry and me == 1 else mine.hand[1]
+	assert(net.play(Game.PICK, card, mine.draft))
+
+
+func check_move() -> bool:
+	if moved:
+		return true
+	var old: int = targets[1]
+	if game.s.t == Game.FIRST:
+		if not test_host:
+			if not move_sent:
+				assert(game.s.f[1].move == 1)
+				requested = free_point(old)
+				assert(net.play_found(requested, old))
+				move_sent = true
+			return false
+		if game.s.jobs.is_empty():
+			return false
+		var job: Dictionary = game.s.jobs[0]
+		assert(job.kind == Game.MOVE and job.a == old and job.f == 1)
+		for t in range(game.s.t, job.end):
+			game.tick([])
+		net.sync()
+	assert(game.s.who[old] == -1 and not game.s.plots.has(old))
+	assert(game.positions[old] == game.map_data.sites[old])
+	assert(game.s.plots.size() == 2 and game.s.f[1].move == 0)
+	# The chosen card, including the guest's relocation card, is now public.
+	# Details of the draft and the other player's balance remain private.
+	assert(game.s.f[1].cards[7] == 1 and game.s.f[0].cards.count(1) == 1)
+	if not test_host:
+		assert(game.s.f[0].hand.is_empty() and game.s.f[0].w == 0 and game.s.f[0].draft == 0)
+	for site in game.s.plots:
+		if site != targets[0]:
+			assert(game.s.who[site] == 1 and game.positions[site] not in game.map_data.sites)
+			assert(test_host or game.positions[site] == requested)
+			assert(game.s.plots[site][1] in game.adj[site])
+	geometry.record(game)
+	moved = true
+	return true
 
 
 func _process(_dt):
@@ -256,19 +405,25 @@ func _process(_dt):
 		assert(net.bots().size() == bots and not net.start_game())
 	if not running:
 		return false
+	if move_capital and me == 1 and not game.s.plots.has(game.capital(me)):
+		if not capital_sent:
+			var home: int = game.capital(me)
+			assert(net.play_found(game.positions[home] + Vector2(12, -6), home))
+			capital_sent = true
+		return false
 	if not sent:
-		var site: int = targets[me]
-		if site == game.capital(me):
-			assert(net.play(Game.BUILD, site, 1))
-		else:
-			assert(net.play(Game.SETTLE, site))
-		sent = true
+		send_found()
 	if test_host and game.s.jobs.size() == players and game.s.t == 0:
-		for f in players:
-			assert(game.job_at(targets[f]).f == f)
+		assert(game.s.f[1].guard)
+		for job in game.s.jobs:
+			assert(job.kind == Game.SETTLE and job.a == game.capital(job.f))
+			assert(job.b in game.s.plots and game.positions[job.b] not in game.map_data.sites)
 		if not stress:
 			for t in game.s.next:
 				game.tick([])
+			# Guarantee a real relocation card in the guest's opening draft.
+			if geometry and 7 not in game.s.f[1].hand:
+				game.s.f[1].hand[2] = 7
 			if game.seats >= 3:
 				assert(game.act(0, Game.TREATY, 1, 3))
 			net.sync()
@@ -279,6 +434,7 @@ func _process(_dt):
 	if game.s.deal == 1 and not picked:
 		check_first_deal()
 	if picked and not game.s.f[me].hand and not seen_all:
+		assert(not game.s.f[me].guard)
 		seen_all = true
 		print("PASS seat ", me, " settled and picked ", game.s.f[me].cards)
 		if me > 1:
@@ -290,10 +446,16 @@ func _process(_dt):
 	# This makes the host wait for confirmation without a timing-based grace period.
 	if seen_all and net.humans == 2:
 		assert(net.bot_count == game.seats - 2)
+		if geometry and not check_move():
+			return false
 		if me == 1 and not confirmed:
 			assert(net.play(Game.PIN, game.s.f[me].last))
 			confirmed = true
 		if test_host and game.s.f[1].pin >= 0:
+			assert(not game.s.f[1].guard)
+			if geometry:
+				assert(geometry.expected.size() == 2 and geometry.expected == geometry.received)
+				print("PASS exact positions, roads and ferries before and after relocation")
 			assert(net.bots().size() == game.seats - 2)
 			for f in players:
 				assert(game.s.f[f].hand.is_empty())

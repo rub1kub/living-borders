@@ -60,7 +60,8 @@ func visit(point: Vector2, id: int, description: String):
 
 func visit_markers():
 	var ids = app.game.map_data.capitals.duplicate()
-	ids.append(app.game.BEACON)
+	if app.game.s.beacon:
+		ids.append(app.game.BEACON)
 	var area := Rect2(Vector2.ZERO, app.size)
 	check(
 		area.encloses(
@@ -78,8 +79,8 @@ func visit_markers():
 	var targets: Array = app.overview.targets.duplicate()
 	var boxes: Array = app.overview.boxes.duplicate()
 	check(
-		app.game.BEACON in targets and app.game.capital(app.me) in targets,
-		"Подписаны столица игрока и Маяк, всего подписей %d" % targets.size()
+		(app.game.BEACON in targets) == app.game.s.beacon and app.game.capital(app.me) in targets,
+		"Подписи соответствуют цели партии, всего подписей %d" % targets.size()
 	)
 	for i in targets.size():
 		var box: Rect2 = boxes[i]
@@ -116,7 +117,7 @@ func edges_and_touch():
 			"Прыжок к краю карты %s, цель %s, перекрытие «%s»" % [edge, exact, app.hit(exact)]
 		)
 		await key(KEY_0)
-	var site: int = app.game.BEACON
+	var site: int = app.game.BEACON if app.game.s.beacon else app.game.capital(1)
 	var point = (
 		root.get_final_transform() * app.get_global_transform_with_canvas() * sea.screen(sea.sites[site])
 	)
@@ -127,7 +128,7 @@ func edges_and_touch():
 		touch.pressed = pressed
 		Input.parse_input_event(touch)
 		await frame()
-	check(selected_in_detail(site) and app.fingers.is_empty(), "Касание Маяка без мыши")
+	check(selected_in_detail(site) and app.fingers.is_empty(), "Касание цели без мыши")
 
 
 func repeated_visits():
@@ -150,14 +151,14 @@ func repeated_visits():
 	if app.selected >= 0:
 		await key(KEY_ESCAPE)
 	await key(KEY_0)
-	await button("focus")
+	await button("focus" if app.game.s.beacon else "home")
 	for step in 8:
 		if app.sea.overview:
 			break
 		await button("minus")
-	var beacon: int = app.game.BEACON
+	var beacon: int = app.game.BEACON if app.game.s.beacon else home
 	await click(app.sea.screen(app.game.map_data.sites[beacon]))
-	check(selected_in_detail(beacon), "После отдаления кнопкой минус можно снова приблизить Маяк")
+	check(selected_in_detail(beacon), "После отдаления кнопкой минус можно снова приблизить цель")
 	if app.selected >= 0:
 		await key(KEY_ESCAPE)
 	await key(KEY_0)
@@ -204,8 +205,13 @@ func navigate():
 		return
 	controls_fit("Обзор")
 	await visit_markers()
-	await button("focus")
-	check(selected_in_detail(app.game.BEACON), "Переход к Маяку из обзора верхней кнопкой")
+	if app.game.s.beacon:
+		await button("focus")
+		check(selected_in_detail(app.game.BEACON), "Переход к Маяку из обзора верхней кнопкой")
+	else:
+		check(not app.buttons.any(func(b): return b[1] == "focus"), "В обычном матче нет перехода к Маяку")
+		await button("home")
+		check(selected_in_detail(app.game.capital(app.me)), "Переход к столице из обзора")
 	await right_mouse(center, center)
 	check(app.selected == -1 and app.page == "" and app.paused, "ПКМ закрывает сведения")
 	var before: Vector2 = app.sea.focus
@@ -261,7 +267,9 @@ func run():
 	await button("esc")
 	check(app.page == "title" and not app.running, "Выход из настроек сетевой игры до запуска")
 	await button("solo")
+	check(not app.room.beacon, "По умолчанию побеждает последняя столица")
 	if full:
+		await button("goal_beacon")
 		for i in 8:
 			await button("bots_more")
 	controls_fit("Подготовка")

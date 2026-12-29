@@ -1,6 +1,7 @@
 extends SceneTree
 ## godot --headless --path prototype --script ../tools/places_check.gd
 
+const Fonts = preload("res://fonts/typefaces.gd")
 const L = preload("res://i18n/catalog.gd")
 const Places = preload("res://i18n/places.gd")
 var errors := 0
@@ -10,13 +11,6 @@ func check(ok: bool, message: String):
 	if not ok:
 		errors += 1
 		printerr("FAIL places: ", message)
-
-
-func font(file: Font, weight: int) -> FontVariation:
-	var result := FontVariation.new()
-	result.base_font = file
-	result.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("weight"): weight}
-	return result
 
 
 func normalized(value: String) -> String:
@@ -32,8 +26,8 @@ func verify(locale: String):
 	check(seen.size() == 61, locale + " original names")
 	var pattern := RegEx.new()
 	pattern.compile("^[А-ЯЁ][А-Яа-яЁё -]+$" if locale == "ru" else "^[A-Z][a-zA-Z’ -]+$")
-	var label := font(preload("res://fonts/GolosText.ttf"), 600)
-	var heading := font(preload("res://fonts/Vollkorn.ttf"), 650)
+	var label := Fonts.bold
+	var heading := Fonts.head
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(Places.DIR + locale + ".json"))
 	check(raw is Dictionary and raw.size() == 480, locale + " catalog size")
 	if not raw is Dictionary:

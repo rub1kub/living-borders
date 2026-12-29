@@ -45,6 +45,11 @@ const Landscape = preload("res://maps/landscape.gd")
 const DARKEST = Color("172e2b")
 const WHITE = Color("fff1cd")
 var app
+var structures = preload("res://structures_view.gd").new()
+var battle = preload("res://battle_view.gd").new()
+var card_style = preload("res://card_style.gd").new()
+var _plot_revision := -1
+var _match_id := 0
 var parish = preload("res://parish.gd").new()
 var wild = preload("res://wild.gd").new()
 var day = preload("res://day.gd").new()
@@ -129,6 +134,8 @@ func set_world(data, ready_image: Image = null):
 	classic = data.classic
 	sites = data.sites
 	edges = data.edges
+	_plot_revision = -1
+	_match_id = 0
 	world_scale = data.scale
 	cell_size = 3 * world_scale
 	world_size = Vector2(GRID * cell_size)
@@ -182,6 +189,28 @@ func set_world(data, ready_image: Image = null):
 	parish.setup(self)
 	day.setup(self)
 	reset_camera()
+
+
+func sync_plots(game):
+	if game == null or game.map_data != map_data:
+		return
+	if _plot_revision == game.plot_revision and _match_id == game.get_instance_id():
+		return
+	_plot_revision = game.plot_revision
+	_match_id = game.get_instance_id()
+	if sites == game.positions and edges.size() == map_data.edges.size() + game.new_roads.size():
+		return
+	sites = game.positions
+	edges = map_data.edges + game.new_roads
+	paths.clear()
+	_crossings.clear()
+	_water_routes.clear()
+	for n in edges.size():
+		var e = edges[n]
+		if e[1] in game.adj[e[0]]:
+			cache_path(n)
+	parish.setup(self)
+	change()
 
 
 func region_at(p: Vector2) -> int:
@@ -393,6 +422,8 @@ func cache_path(n: int):
 	}
 	paths[key] = route
 	var crossing = n >= LANE_START if classic else map_data.waterways.has(key)
+	if app.game.map_data == map_data and not app.game.s.plots.is_empty():
+		crossing = app.game.cross(e[0], e[1])
 	if crossing:
 		_water_routes.append(route)
 		if not classic:
@@ -400,7 +431,7 @@ func cache_path(n: int):
 
 
 func _path_point(r, u: float) -> Vector2:
-	if not classic or r.index < LANE_START:
+	if not classic or r.index < LANE_START or r.index - LANE_START >= LANES.size():
 		return Landscape.path_point(r.a, r.b, r.index, u, world_scale).round()
 	var p: Vector2 = r.a.lerp(r.b, u)
 	var side: Vector2 = r.a.direction_to(r.b).orthogonal()
@@ -520,6 +551,10 @@ func at(p):
 	var best = -1
 	var score = maxf(23, 42 / factor) ** 2
 	for i in visible_sites:
+		if i == Game.BEACON and not app.game.s.beacon:
+			continue
+		if i != Game.BEACON and app.game.s.who[i] < 0 and not app.game.job_at(i):
+			continue
 		var v = q - sites[i]
 		if v.x * v.x >= score:
 			continue
@@ -528,9 +563,7 @@ func at(p):
 		if d < score:
 			best = i
 			score = d
-	if best != -1:
-		return best
-	return region_at(q)
+	return best
 
 
 func line(a, b, col, w = 1.):
@@ -544,9 +577,13 @@ func dash(a, b, col, density = 6):
 		line(pt, pt + (b - a).normalized() * 2, col)
 
 
-func sprite(k, pos, tint = Color.WHITE):
-	var tex = sprites[k]
-	draw_texture(tex, (pos - Vector2(floor(tex.get_width() / 2.), tex.get_height())).round(), tint)
+func sprite(k, pos, tint = Color.WHITE, left := false):
+	var tex: Texture2D = sprites[k]
+	var origin: Vector2 = (pos - Vector2(floor(tex.get_width() * .5), tex.get_height())).round()
+	if left:
+		draw_texture_rect(tex, Rect2(origin, Vector2(-tex.get_width(), tex.get_height())), false, tint)
+	else:
+		draw_texture(tex, origin, tint)
 
 
 func shade(p, w):
@@ -693,9 +730,57 @@ func walking_town(p, j, u):
 	flag(deck - Vector2(7, 22), j.f, false)
 
 
+# The road is pixel-snapped. Record only sustained turns, halfway through any
+# vertical stretch. Reversing a trip then follows exactly the same bends.
+# All four sprites face right in the art. A turn at 0 means start facing left.
+func _road_turns(r) -> PackedFloat32Array:
+	var turns := PackedFloat32Array()
+	var steps := mini(r.steps, 64)
+	var extreme := _path_point(r, 0.).x
+	var first := 0
+	var last := 0
+	var heading := 0.
+	for i in range(1, steps + 1):
+		var x := _path_point(r, float(i) / steps).x
+		var dx := x - extreme
+		if dx == 0.:
+			last = i
+			continue
+		if signf(dx) != heading:
+			if absf(dx) < 2.:
+				continue
+			if heading != 0.:
+				turns.append((first + last) * .5 / steps)
+			elif dx < 0.:
+				turns.append(0.)
+			heading = signf(dx)
+		first = i
+		last = i
+		extreme = x
+	if heading == 0. and (r.b.x < r.a.x or (r.b.x == r.a.x and r.b.y < r.a.y)):
+		turns.append(0.)
+	return turns
+
+
+func _faces_left(r, start: int, u: float) -> bool:
+	if not r.has("turns"):
+		r.turns = _road_turns(r)
+	var left: bool = start != r.from
+	var t := 1. - u if left else u
+	for turn in r.turns:
+		if t < turn:
+			break
+		left = not left
+	return left
+
+
 func convoy(j):
 	var r = paths[path_id(j.a, j.b)]
-	var u = clampf((app.now() - j.start) / (j.end - j.start), 0, 1)
+	var clash: int = j.get("clash", j.end)
+	var stop: int = clash if j.kind == Game.ATTACK else j.end
+	var u = clampf((app.now() - j.start) / maxf(1., stop - j.start), 0, 1)
+	if j.kind == Game.ATTACK:
+		u *= maxf(.15, 1.0 - 26.0 / r.steps)
 	if not visible_world.intersects(r.bounds):
 		return
 	var p = point_on(r, j.a, u)
@@ -709,18 +794,42 @@ func convoy(j):
 	if j.kind == Game.MOVE:
 		walking_town(p, j, u)
 		return
+	var left := _faces_left(r, j.a, u)
 	var at_sea = _water(Vector2i(p)) and not model.iced(j.a, j.b)
 	if at_sea:
 		line(p - Vector2(9, 0), p + Vector2(9, 0), Color("b5e7de"))
-		sprite("boat", p + Vector2(0, 1))
-		flag(p - Vector2(3, 15), j.f, false)
+		sprite("boat", p + Vector2(0, 1), Color.WHITE, left)
+		flag(p + Vector2(1 if left else -1, -15), j.f, false)
 	elif j.kind == Game.ATTACK:
 		for n in 3:
-			sprite("person" + str((int(app.now() * 7) + n) % 2), p + Vector2((n - 1) * 4, n % 2 * 3))
-		flag(p + Vector2(1, -7), j.f, false)
+			var frame = "person" + str((int(app.now() * 7) + n) % 2)
+			sprite(frame, p + Vector2((n - 1) * 4, n % 2 * 3), Color.WHITE, left)
+		flag(p + Vector2(-1 if left else 1, -7), j.f, false)
 	else:
-		sprite("cart", p)
-		flag(p - Vector2(3, 7), j.f, false)
+		sprite("cart", p, Color.WHITE, left)
+		flag(p + Vector2(4 if left else -3, -7), j.f, false)
+
+
+func _shuttle(i: int, home: int):
+	# A 15-second leg includes a short stop to unload at either end.
+	var trip := fposmod(app.now() + i * .41, 30.)
+	var travel := fposmod(trip, 15.) / 15.
+	if travel >= .93:
+		return
+	var r = paths[path_id(i, home)]
+	var start := i if trip < 15. else home
+	var u := travel / .93
+	var q = point_on(r, start, u)
+	var afloat = not classic and _water(Vector2i(q)) and not model.iced(i, home)
+	sprite("boat" if afloat else "cart", q, Color.WHITE, _faces_left(r, start, u))
+
+
+func _moored_boat(a: Vector2):
+	var t: float = app.now()
+	var phase := fposmod(t * .19 + a.x, TAU)
+	var q := a + Vector2(cos(phase) * 9, sin(t * 2 + a.y))
+	line(q - Vector2(9, 0), q + Vector2(10, 0), Color("acd8ce90"))
+	sprite("boat", q, Color.WHITE, phase < PI)
 
 
 func _draw_overview(s):
@@ -738,7 +847,7 @@ func _draw_overview(s):
 		var i = model.capital(f)
 		if s.who[i] == f and visible_world.has_point(sites[i]):
 			_draw_marker(i, f, 1)
-	if visible_world.has_point(sites[Game.BEACON]):
+	if s.beacon and visible_world.has_point(sites[Game.BEACON]):
 		_draw_marker(Game.BEACON, s.who[Game.BEACON] if s.t >= model.open_at else -2, 2)
 
 
@@ -754,6 +863,28 @@ func _draw_marker(i: int, f: int, kind: int) -> void:
 		draw_rect(Rect2(pos + Vector2(-3, 9), Vector2(7, 3)), DARKEST)
 		draw_rect(Rect2(pos + Vector2(-2, 10), Vector2(5, 1)), WHITE)
 	draw_texture(tex, rect.position)
+
+
+func _plot_roads(s):
+	if s.plots.is_empty():
+		return
+	for i in visible_sites:
+		if s.who[i] < 0 or i == Game.BEACON:
+			continue
+		for j in model.adj[i]:
+			if j <= i or s.who[j] != s.who[i] or j == Game.BEACON:
+				continue
+			if not (s.plots.has(i) or s.plots.has(j)) or model.cross(i, j):
+				continue
+			var route = paths[path_id(i, j)]
+			if not route.has("trail"):
+				var trail := PackedVector2Array()
+				var steps := maxi(3, ceili(route.steps / 8.))
+				for n in steps + 1:
+					trail.append(_path_point(route, float(n) / steps))
+				route.trail = trail
+			draw_polyline(route.trail, Color("604e3888"), 3.)
+			draw_polyline(route.trail, Color("cfad77d5"), 1.8)
 
 
 func _draw():
@@ -780,7 +911,11 @@ func _draw():
 	if app.options.life and detail >= .6 and not overview:
 		wild.paint(self)
 	parish.begin(self)
+	if not overview:
+		_plot_roads(s)
 	for path in visible_lanes if active >= 0 or detail >= .8 else []:
+		if s.who[path.from] < 0 or s.who[path.to] < 0:
+			continue
 		var emph = active == path.from or active == path.to
 		if not emph and detail < .8:
 			continue
@@ -790,9 +925,7 @@ func _draw():
 	for a in moorings if detail >= .55 and not overview else []:
 		if not visible_world.has_point(a):
 			continue
-		var q = a + Vector2(cos(clock * .19 + a.x) * 9, sin(clock * 2 + a.y))
-		line(q - Vector2(9, 0), q + Vector2(10, 0), Color("acd8ce90"))
-		sprite("boat", q)
+		_moored_boat(a)
 	if active >= 0:
 		var origin = model.route(app.me, active)
 		if origin >= 0 and s.who[active] != app.me:
@@ -806,6 +939,8 @@ func _draw():
 	for i in visible_sites if not overview else []:
 		var p = sites[i]
 		var f = s.who[i]
+		if (not s.beacon and i == Game.BEACON) or (i != Game.BEACON and f < 0 and not model.job_at(i)):
+			continue
 		if i == hover or i == active:
 			site_ring(i, f, p)
 		if i in moving:
@@ -817,11 +952,13 @@ func _draw():
 			if f >= 0:
 				flag(p + Vector2(14, -6), f, true)
 		elif f >= 0:
+			card_style.ground(self, i, f, p)
 			if detail >= .62:
 				parish.yard(self, i, true)
 			building(i, f, p)
 			if detail >= .62:
 				parish.yard(self, i, false)
+			card_style.crown(self, i, f, p)
 		else:
 			var j = model.job_at(i)
 			if j and j.kind == 0 and app.now() > j.start + 4:
@@ -839,15 +976,16 @@ func _draw():
 			and i in model.adj[home]
 			and model.alive(f)
 		):
-			var travel = fposmod(app.now() + i * .41, 15.) / 15.
-			if travel < .93:
-				var q = point_on(paths[path_id(i, home)], i, travel / .93)
-				var afloat = not classic and _water(Vector2i(q)) and not model.iced(i, home)
-				sprite("boat" if afloat else "cart", q)
+			_shuttle(i, home)
 	parish.finish(self)
+	structures.paint(self)
 	for j in s.jobs:
-		if j.a != j.b:
+		if j.kind == Game.ATTACK and app.now() >= j.get("clash", j.end):
+			battle.paint(self, j)
+		elif j.a != j.b:
 			convoy(j)
+	if app.page == "":
+		app.builder.preview(self)
 	if app.options.day:
 		day.paint(self)
 	if overview:

@@ -10,6 +10,7 @@ func _initialize():
 func snap(k):
 	await process_frame
 	await process_frame
+	await process_frame
 	await RenderingServer.frame_post_draw
 	var folder = OS.get_environment("TEMP") if OS.has_environment("TEMP") else OS.get_user_data_dir()
 	folder = folder.path_join("Godot_Isles")
@@ -39,6 +40,11 @@ func loaded():
 func rooms():
 	app.tap("online", Vector2.ZERO)
 	await snap("room_create")
+	app.tap("team_1", Vector2.ZERO)
+	await snap("room_teams")
+	app.tap("team_2", Vector2.ZERO)
+	await snap("room_coop")
+	app.tap("team_0", Vector2.ZERO)
 	app.tap("world_size_1", Vector2.ZERO)
 	await snap("room_small")
 	app.tap("world_size_9", Vector2.ZERO)
@@ -67,10 +73,13 @@ func rooms():
 	app.tap("close", Vector2.ZERO)
 	for i in 176:
 		app.game.tick(range(16))
+	if not app.game.alive(0):
+		app.me = app.game.s.winner if app.game.s.winner >= 0 else range(16).filter(func(f): return app.game.alive(f))[0]
+		app.last_result = true
 	app.notice = ""
 	await snap("giant_late")
 	app.sea.zoom = 7.2
-	app.sea.focus = app.game.map_data.sites[app.game.capital(0)]
+	app.sea.focus = app.game.positions[app.game.capital(app.me)]
 	app.sea.change()
 	await snap("giant_near")
 	app.hidden_hud = true
@@ -79,6 +88,9 @@ func rooms():
 
 
 func begin():
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(960, 540) if "--small-window" in OS.get_cmdline_user_args() else Vector2i(1440, 840)
+	await process_frame
 	app = load("res://main.tscn").instantiate()
 	root.add_child(app)
 	app.options = app.DEFAULTS.duplicate()
@@ -89,13 +101,16 @@ func begin():
 		app.options.text = 115
 		app.apply_options()
 	await snap("title")
+	if "--district" in OS.get_cmdline_user_args():
+		await district()
+		return
 	if "--watch" in OS.get_cmdline_user_args():
-		app.tap("watch", Vector2.ZERO)
+		app.tap("watch_map", app.size * Vector2(.77, .48))
 		await snap("watch")
-		app.tap("", app.sea.screen(app.game.map_data.sites[app.game.capital(1)]))
+		app.tap("", app.sea.screen(app.game.positions[app.game.capital(1)]))
 		await snap("watch_city")
 		app.tap("watch_pause", Vector2.ZERO)
-		app.sea.rescale(app.sea.screen(app.game.map_data.sites[app.game.capital(1)]), 2.1)
+		app.sea.rescale(app.sea.screen(app.game.positions[app.game.capital(1)]), 2.1)
 		await snap("watch_zoom")
 		app.tap("watch_back", Vector2.ZERO)
 		await snap("watch_back")
@@ -147,6 +162,10 @@ func begin():
 	app.end_input(app.sea.screen(shape[-1]))
 	await snap("order")
 	app.tap("claim_ok", Vector2.ZERO)
+	app.tap("construct", Vector2.ZERO)
+	app.tap("", app.sea.screen(Vector2(237, 110)))
+	await snap("building")
+	app.tap("plan_ok", Vector2.ZERO)
 	for i in 18:
 		app.game.tick([1, 2, 3])
 	app.tap("talk1", Vector2.ZERO)
@@ -164,6 +183,8 @@ func begin():
 	app.open_menu("pause")
 	app.menu.handle("settings")
 	await snap("settings")
+	app.tap("settings_audio", Vector2.ZERO)
+	await snap("audio")
 	app.close_menu()
 	app.paused = true
 	app.game.s.t = 102
@@ -204,4 +225,92 @@ func begin():
 	for i in 130:
 		app.game.tick([0, 1, 2, 3])
 	await snap("late")
+	quit()
+
+
+func district():
+	app.tap("atlas", Vector2.ZERO)
+	app.tap("map_classic", Vector2.ZERO)
+	app.tap("play_map", Vector2.ZERO)
+	if not await loaded():
+		return
+	var g = app.game
+	g.s.beacon = false
+	g.set_nick(0, "Лазурь" if locale == "ru" else "Azure")
+	g.set_nick(1, "Север" if locale == "ru" else "North")
+	g.s.t = 34
+	g.s.next = 120
+	g.timers.fill(10000)
+	for p in g.s.f:
+		p.g = 40
+		p.w = 40
+	app.paused = true
+	for order in [[0, 1], [0, 2], [0, 4], [1, 7], [1, 8], [3, 16], [3, 19]]:
+		assert(g.act(order[0], g.SETTLE, order[1]))
+	for i in 12:
+		g.tick([])
+	assert(g.act(1, g.SETTLE, 3))
+	for i in 15:
+		g.tick([])
+	for f in g.seats:
+		g.s.f[f].u = g.cap(f)
+	app.sea.zoom = 2.1
+	var home: Vector2 = g.positions[g.capital(0)]
+	app.sea.focus = home + Vector2(24, 19)
+	app.sea.change()
+	app.notice = ""
+	app.tap("construct", Vector2.ZERO)
+	app.tap("plan_tool_3", Vector2.ZERO)
+	app.tap("", app.sea.screen(g.Works.suggest(g, 0, g.capital(0), g.Works.FORT)))
+	await snap("fort")
+	app.tap("plan_cancel", Vector2.ZERO)
+	assert(g.act(1, g.ATTACK, 0))
+	var j = g.job_at(0)
+	app.tap("army", Vector2.ZERO)
+	await snap("troops")
+	app.tap("alert0", Vector2.ZERO)
+	app.sea.zoom = 2.65
+	app.sea.focus = home + Vector2(5, 18)
+	app.sea.change()
+	await snap("warning")
+	app.tap("close", Vector2.ZERO)
+	while g.s.t < j.clash + 2:
+		g.tick([])
+	app.frac = .55
+	await snap("battle")
+	app.tap("rally0", Vector2.ZERO)
+	await snap("rally")
+	while g.s.t < 180:
+		g.tick([])
+	g.s.f[0].cards = [1, 1, 2, 1, 1, 1, 0, 1, 2]
+	app.notice = ""
+	app.sea.zoom = 3.35
+	app.sea.change()
+	await snap("city")
+	app.tap("home", Vector2.ZERO)
+	await snap("city_inspector")
+	app.tap("close", Vector2.ZERO)
+	g.s.f[0].hand = [6, 0, 4]
+	g.s.f[0].auto = 6
+	app.tap("cards", Vector2.ZERO)
+	await snap("new_draft")
+	app.tap("book", Vector2.ZERO)
+	await snap("new_set")
+	app.popup = ""
+	app.paused = false
+	app.net.mode = app.net.HOST
+	app.net._seats = {1: 0, 2: 1, 3: 2, 4: 3}
+	app.net.player_limit = 4
+	app.net._active = true
+	g.s.teams = true
+	g.s.sides = [0,1,0,1]
+	app.options.mic = true
+	app.notice = ""
+	await snap("battle_online")
+	app.net.comms._receive(2, true, "На северном берегу есть место для верфи." if locale == "ru" else "There is room for a shipyard on the north shore.")
+	app.tap("chat_open", Vector2.ZERO)
+	await snap("team_chat")
+	app.net._seats.clear()
+	app.net._active = false
+	app.net.mode = app.net.SOLO
 	quit()

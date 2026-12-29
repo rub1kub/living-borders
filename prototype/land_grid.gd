@@ -1,6 +1,7 @@
 extends RefCounted
 ## Ownership is mutable per cell. The coast and underlying site are shared
 ## across all matches and sampled once at the same centres as the drawing tool.
+enum Gesture { EMPTY, STROKE, LOOP }
 const M = preload("res://basin.gd")
 const BASE_W := 280
 const BASE_H := 160
@@ -148,6 +149,119 @@ func polygon(points: PackedVector2Array) -> PackedInt32Array:
 			for idx in range(y * W + x0, y * W + x1):
 				if _sites[idx]:
 					out.append(idx)
+	return out
+
+
+func outline(points: PackedVector2Array, radius: float) -> PackedInt32Array:
+	var path := _gesture_path(points, radius)
+	match _gesture(path, radius):
+		Gesture.STROKE:
+			return _stroke_cells(path, radius)
+		Gesture.LOOP:
+			return polygon(path)
+	return PackedInt32Array()
+
+
+func is_stroke(points: PackedVector2Array, radius: float) -> bool:
+	return _gesture(_gesture_path(points, radius), radius) == Gesture.STROKE
+
+
+func _gesture_path(points: PackedVector2Array, radius: float) -> PackedVector2Array:
+	if points.size() < 2 or points.size() > 192 or not (radius > 0. and radius <= 96.):
+		return PackedVector2Array()
+	var margin := Vector2(160, 160)
+	var limit := Vector2(W * STEP, H * STEP) + margin
+	for p in points:
+		if not p.is_finite() or p.clamp(-margin, limit) != p:
+			return PackedVector2Array()
+	# Drop collinear samples, allowing for float32 interpolation at map scale.
+	return NavigationServer2D.simplify_path(points, .002)
+
+
+func _gesture(points: PackedVector2Array, radius: float) -> Gesture:
+	if points.size() < 2:
+		return Gesture.EMPTY
+	var origin := points[0] if points[0] < points[-1] else points[-1]
+	var previous := points[0]
+	var axis := Vector2.ZERO
+	var length := 0.
+	for p in points:
+		length += previous.distance_to(p)
+		previous = p
+		if p.distance_squared_to(origin) > axis.length_squared():
+			axis = p - origin
+	# Ignore pointer jitter. Bound work if a malformed path zigzags across
+	# the whole map at every sample.
+	if axis.length() < HALF or length > 4 * (W + H) * STEP:
+		return Gesture.EMPTY
+	# A missing side of a square is still a loop. A sweep, even if curved,
+	# keeps its round tip. Use travelled distance, never the number of samples.
+	if points[0].distance_to(points[-1]) * 3. > length + minf(radius, length * .1):
+		return Gesture.STROKE
+	# Retracing a straight line back to its origin encloses no usable area.
+	var width := axis.length() * HALF
+	for p in points:
+		if absf((p - origin).cross(axis)) >= width:
+			return Gesture.LOOP
+	return Gesture.STROKE
+
+
+func _stroke_cells(points: PackedVector2Array, radius: float) -> PackedInt32Array:
+	# A moving round brush sweeps out a capsule per segment. Compute one
+	# interval per intersected row, so a long diagonal costs no more than
+	# a vertical line. The round caps meet even with sparse touch events.
+	var rows: Array[Array] = []
+	var limits := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		limits = limits.expand(point)
+	var first := maxi(0, ceili((limits.position.y - radius - HALF) / STEP))
+	var end := mini(H, floori((limits.end.y + radius - HALF) / STEP) + 1)
+	var out := PackedInt32Array()
+	if first >= end:
+		return out
+	rows.resize(end - first)
+	var r2 := radius * radius
+	for n in range(1, points.size()):
+		var a := points[n - 1]
+		var b := points[n]
+		if a == b:
+			continue
+		if a.y > b.y or (a.y == b.y and a.x > b.x):
+			a = points[n]
+			b = points[n - 1]
+		var dx := b.x - a.x
+		var dy := b.y - a.y
+		var tilt := radius * dx / sqrt(dx * dx + dy * dy)
+		var top := maxi(first, ceili((a.y - radius - HALF) / STEP))
+		var bottom := mini(end - 1, floori((b.y + radius - HALF) / STEP))
+		for y in range(top, bottom + 1):
+			var h := y * STEP + HALF - a.y
+			# The left and right tangent points lie on opposite sides of
+			# the line. Clamping to the segment selects an end disc instead.
+			var u := clampf((h - tilt) / dy, 0., 1.) if dy > 0. else 0.
+			var v := clampf((h + tilt) / dy, 0., 1.) if dy > 0. else 1.
+			var left := a.x + u * dx - sqrt(maxf(0., r2 - (h - u * dy) ** 2))
+			var right := a.x + v * dx + sqrt(maxf(0., r2 - (h - v * dy) ** 2))
+			# Preserve exact tangencies after evaluating the circle roots.
+			var x0 := maxi(0, ceili((left - HALF - 1e-8) / STEP))
+			var x1 := mini(W - 1, floori((right - HALF + 1e-8) / STEP))
+			if x0 <= x1:
+				rows[y - first].append(x0 * W + x1)
+	# Merge overlaps in scanline order before testing land. Every cell costs
+	# exactly once and the result is independent of drawing direction.
+	for y in range(first, end):
+		var row := rows[y - first]
+		row.sort()
+		var next := 0
+		for span: int in row:
+			var start := maxi(next, span / W)
+			var stop := span % W + 1
+			if start >= stop:
+				continue
+			for idx in range(y * W + start, y * W + stop):
+				if _sites[idx]:
+					out.append(idx)
+			next = stop
 	return out
 
 

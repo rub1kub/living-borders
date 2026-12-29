@@ -26,15 +26,17 @@ const PONDS = [
 	[395., 339., 15., 28.],
 	[783., 90., 8., 16.]
 ]
-const RIPPLES = [
-	Vector2(51, 254),
-	Vector2(277, 249),
-	Vector2(422, 115),
-	Vector2(721, 212),
-	Vector2(392, 338),
-	Vector2(793, 248),
-	Vector2(531, 243),
-	Vector2(451, 91)
+# Each surface disturbance stays within 13 × 7 pixels of its centre.
+# These coves have room for the full splash, clear of the duck families.
+const SHOALS = [
+	Vector2(54, 256),
+	Vector2(270, 257),
+	Vector2(420, 113),
+	Vector2(716, 212),
+	Vector2(434, 302),
+	Vector2(815, 234),
+	Vector2(499, 239),
+	Vector2(165, 61)
 ]
 const COLORS = {
 	"#": "332920",
@@ -52,13 +54,16 @@ const COLORS = {
 	"d": "2c514d",
 	"n": "316070",
 	"j": "77b9ba",
-	"g": "e5774d"
+	"g": "e5774d",
+	"s": "abc8ca",
+	"l": "83a448"
 }
 const SHADOW = Color("16251f7d")
 const FOAM = Color("b4dbcd96")
 const GREEN_WAKE = Color("0f3e4994")
+const WING_BEATS = ["up", "glide", "down", "glide"]
 var sprites = {}
-var shallow = []
+var rings: Array[Texture2D] = []
 var meadows = []
 var hares = []
 var ponds = []
@@ -84,32 +89,13 @@ func _art(key: String, rows: Array):
 func setup(sea):
 	if sprites.is_empty():
 		_make_sprites()
-	shallow.clear()
-	if not sea.classic:
+	if sea.classic:
+		meadows = MEADOWS
+		hares = HARES
+		ponds = PONDS
+		ripples = SHOALS
+	else:
 		_place_animals(sea)
-		_index_animals(sea)
-		return
-	meadows = MEADOWS
-	hares = HARES
-	ponds = PONDS
-	ripples = RIPPLES
-	# A family changes its routes only within measured channels. Keep a
-	# second shallow-water test to avoid drawing fish over narrow capes.
-	var image = sea.terrain.get_image()
-	for site in RIPPLES:
-		var width = 2
-		for test in range(3, 24):
-			var ok = true
-			for side in [-1, 1]:
-				for h in range(-4, 5):
-					var color = image.get_pixelv(Vector2i(site) + Vector2i(150 + test * side, 150 + h))
-					if color.b < color.r + .15:
-						ok = false
-						break
-			if not ok:
-				break
-			width = test
-		shallow.append(width)
 	_index_animals(sea)
 
 
@@ -132,15 +118,65 @@ func _place_animals(sea):
 			hares.append([p.x - dx, p.x + dx, p.y])
 	for i in PONDS.size() * sea.world_scale:
 		var dx = rng.randi_range(8, 15)
-		var p = sea.find_patch(rng, Vector2i(dx + 7, 10), false)
+		var p = sea.find_patch(rng, Vector2i(dx + 9, 12), false)
 		if p.is_finite():
 			ponds.append([p.x, p.y, dx, rng.randf_range(0., 24.)])
-	for i in RIPPLES.size() * sea.world_scale:
-		var dx = rng.randi_range(12, 23)
-		var p = sea.find_patch(rng, Vector2i(dx, 12), false)
+	_place_edges(sea, rng)
+	# Open sea or custom maps with very little accessible shoreline.
+	for i in range(ripples.size(), SHOALS.size() * sea.world_scale):
+		var p = sea.find_patch(rng, Vector2i(18, 12), false)
 		if p.is_finite():
 			ripples.append(p)
-			shallow.append(dx)
+
+
+# Sample the boundary of two habitats at setup only. On large maps the
+# original linear population alone leaves most close-ups empty.
+func _place_edges(sea, rng: RandomNumberGenerator):
+	var scale: int = sea.world_scale
+	var target := 4 * scale * (scale + 1)
+	var limit := Vector2i(sea.world_size) - Vector2i.ONE
+	var tiles: PackedByteArray = sea.map_data.tiles
+	var step: int = sea.cell_size
+	for attempt in 120 * scale * scale:
+		if hares.size() >= target and ripples.size() >= target:
+			break
+		var p := Vector2i(rng.randi_range(28, limit.x - 28), rng.randi_range(20, limit.y - 20))
+		var tile := p / step
+		var kind := tiles[tile.y * sea.GRID.x + tile.x]
+		var dry: bool = kind == sea.Landscape.GRASS
+		if dry:
+			if hares.size() >= target:
+				continue
+			var near_forest := false
+			for delta in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var edge: Vector2i = (p + delta * 18) / step
+				if tiles[edge.y * sea.GRID.x + edge.x] == sea.Landscape.FOREST:
+					near_forest = true
+					break
+			if not near_forest:
+				continue
+		elif kind != sea.Landscape.WATER or ripples.size() >= target:
+			continue
+		elif sea._clear_patch(p, Vector2i(60, 45), false):
+			continue
+		var extent := Vector2i(18, 12)
+		if not sea._clear_patch(p, extent, dry):
+			continue
+		var area := Rect2i(p - extent, extent * 2 + Vector2i.ONE)
+		if not dry and sea._overlaps_crossing(area):
+			continue
+		var free := true
+		var margin := area.grow(12)
+		for other in sea._reserved.get(p / sea.BLOCK, []):
+			if margin.intersects(other):
+				free = false
+				break
+		if free:
+			sea._reserve(area)
+			if dry:
+				hares.append([p.x - 11., p.x + 11., float(p.y)])
+			else:
+				ripples.append(Vector2(p))
 
 
 func _make_sprites():
@@ -198,12 +234,31 @@ func _make_sprites():
 	_art("kid0", ["......o.", ".....raf", "....orkf", "oraafro.", "crafro..", ".o..o...", ".#..#..."])
 	_art("kid1", ["......o.", ".....raf", "....orkf", "oraafro.", "crafro..", ".o..o...", "#....#.."])
 	_art("hare", ["..h.b.", "..h.b.", ".bbhh.", ".hhb#h", "chbbb.", ".#..#."])
+	_art("nibble", [".hbb..", ".bbhh.", "chbb#h", ".#..#h"])
 	_art("leap", ["..bb..", "...hh.", ".hhb#h", "whbb..", "#...#."])
+	_art("clover", ["..f....", ".cgw..c", "l.d..lg", ".udllud", "..dudu."])
+	_art("open", ["#g.g#", "cy#yc", ".g#g.", ".f.f."])
+	_art("fold", [".c.", ".gy", ".#."])
 	_art("duck", ["......kk.", ".....kuk.", ".....kuky", "k....cw..", ".oohbbo..", "..wcck..."])
 	_art("dive", [".k....", "..kbo.", "...bco", "..b#ko"])
 	_art("chick", ["..o.", ".yyg", "byb."])
 	_art("jump", ["....kkj.", "k..jjjnk", ".njgccc.", "k..c...."])
-	_art("school", ["....j..", "n.jjjnn", ".nnnn..", "n......"])
+	_art("school", ["j..jj..", ".jswskj", "n.kkkn."])
+	# Every unflipped profile travels right. Keep the bill and tail in the
+	# same place through the wing strokes, including the level glide.
+	var body = ["w..sssswwkgga", ".sswwwwws....", "s..nnss......"]
+	_art("up", ["..k", "...ns", "....sw", "....sww", ".....swwkk"] + body + ["", "", ""])
+	_art("glide", ["", "", "", ".knsss", "...swwwwkk"] + body + ["", "", ""])
+	_art("down", ["", "", "", "", "........kk"] + body + ["...sww", "..ns", ".k"])
+	_art("plunge", ["s..k...", ".ssw...", ".swww..", ".snswk.", "..kswkg", "...n.g."])
+	_art("catch", ["..ks", ".sj.", "j..j"])
+	for radius in range(2, 10):
+		var h := roundi(radius * .35)
+		var img := Image.create(2 * radius + 1, 2 * h + 1, false, Image.FORMAT_RGBA8)
+		for i in 64:
+			var offset := Vector2.from_angle(i * TAU / 64.) * Vector2(radius, h)
+			img.set_pixelv(Vector2i(radius, h) + Vector2i(offset.round()), Color.WHITE)
+		rings.append(ImageTexture.create_from_image(img))
 
 
 func _blit(sea, key: String, pos: Vector2, left: bool, tint = Color.WHITE):
@@ -228,87 +283,184 @@ func _graze(sea, animal, idx: int, t: float):
 	)
 	var walking = local < travel
 	var step = int(t * 5.5) % 2
-	var grazer = idx != 1 and idx != 3
+	var family := idx % MEADOWS.size()
+	var grazer = family != 1 and family != 3
 	var pose = "stag" if not grazer else "doe"
 	pose += str(1 + step if walking else 0)
 	if not walking and grazer and local > travel + .7 and local < 14.2:
 		pose = "eat"
 	_ground(sea, pos, 4.)
 	_blit(sea, pose, pos + Vector2(0, -step if walking else 0), reverse)
-	if idx in [0, 1, 2]:
+	if family in [0, 1, 2]:
 		var behind = smoothstep(0., travel, local - .55)
 		var x = lerpf(animal[0], animal[1], 1. - behind if reverse else behind)
 		# The fawn circles its mother while she grazes and follows her
 		# departure, rather than teleporting to the other side on each turn.
 		var around = smoothstep(11., 14., local)
 		var offset = lerpf(-5., 5., around) * (-1. if reverse else 1.)
-		var q = Vector2(x + offset, animal[2] + 3 + cos(t * 1.3) + 2. * sin(around * PI))
+		var q = Vector2(x + offset, animal[2] + 3 + 2. * sin(around * PI))
 		var jump = sin(PI * fposmod(t * 2.7, 1.)) if local < travel + .8 else 0.
 		_ground(sea, q, 2.)
-		_blit(sea, "kid1" if jump > .5 else "kid0", q + Vector2.UP * jump, reverse)
+		var looks_back: bool = local >= 14.1
+		_blit(sea, "kid1" if jump > .5 else "kid0", q + Vector2.UP * jump, reverse != looks_back)
 
 
-func _bunnies(sea, patch, idx: int, t: float):
-	var cycle = fposmod(t + 2.718 * idx, 15.)
-	var left = cycle >= 7.5
+func _bunnies(sea, patch, idx: int, t: float, close: float, night: float):
+	var leg := 6.6 + fposmod(idx * 1.71, 3.8)
+	var cycle := fposmod(t + 2.718 * idx, 2. * leg)
+	var left := cycle >= leg
+	var local := fmod(cycle, leg)
 	var leaps = clampi(roundi((patch[1] - patch[0]) / 8.), 2, 5)
-	var stage = minf(leaps, fmod(cycle, 7.5) * 1.8)
+	var stage = minf(leaps, local * 1.8)
 	var u = fmod(stage, 1.)
 	var h = sin(PI * minf(1., u * 1.5))
 	var pct = (floor(stage) + smoothstep(0, .67, u)) / leaps
 	var pos = Vector2(lerpf(patch[0], patch[1], 1. - pct if left else pct), patch[2] + sin(pct * PI) * 2)
+	if close > 0.:
+		var clover := Vector2((patch[0] + patch[1]) * .5, patch[2] + 4)
+		_blit(sea, "clover", clover, idx % 2 == 0, Color(Color.WHITE, close))
+		# The middle bound flushes the butterfly. It settles again before the next pass.
+		var age: float = local - (leaps * .5 - .55) / 1.8
+		if night < 1.:
+			var flight := clampf(age / (2.8 + .17 * (idx % 5)), 0., 1.)
+			var lift := sin(flight * PI)
+			var dx := lift * (7. + 3. * sin(flight * TAU)) * (-1. if left else 1.)
+			var dy := lift * (-11. + 1.5 * sin(flight * TAU * 3.))
+			var spread := flight > 0. and flight < 1. and fmod(age * 3.2, 1.) < .59
+			_blit(
+				sea, "open" if spread else "fold", clover + Vector2(dx, dy - 4),
+				left, Color(Color.WHITE, close * (1. - night))
+			)
+		if night > 0.:
+			_fireflies(sea, clover, t + idx * 5.2, close * night)
 	_ground(sea, pos, 1.7)
-	_blit(sea, "leap" if h > .2 else "hare", pos + Vector2.UP * (h * 3), left)
+	var eating: bool = stage == leaps and local > 3. and local < leg - .85 and fmod(local, 2.3) > .6
+	_blit(sea, "leap" if h > .2 else ("nibble" if eating else "hare"), pos + Vector2.UP * (h * 3), left)
 
 
-func _float(sea, pt: Vector2, dir: int, w: float):
+func _fireflies(sea, base: Vector2, t: float, opacity: float):
+	for i in 3:
+		var u := fposmod(t * .19 + i / 3. + .08 * sin(t * .41 + i), 1.)
+		var glow := opacity * smoothstep(.04, .31, u) * (1. - smoothstep(.34, .67, u))
+		if glow < .02:
+			continue
+		var p := base + Vector2(8 * (i - 1) + 3 * sin(t * .85 + i), -6. - u * 13.)
+		sea.draw_rect(Rect2(p.round() - Vector2.ONE, Vector2(3, 3)), Color(1., .93, .29, .29 * glow))
+		sea.draw_rect(Rect2(p.round(), Vector2.ONE), Color(.98, 1., .52, glow))
+
+
+func _float(sea, pt: Vector2, velocity: float, w: float):
 	sea.line(pt + Vector2(-w, 0), pt + Vector2(w, 0), GREEN_WAKE)
+	if absf(velocity) < .24:
+		return
+	var dir := signf(velocity)
+	var foam := Color(FOAM, FOAM.a * absf(velocity))
 	for j in [-1, 1]:
-		sea.line(pt + Vector2(-dir * w * .8, j), pt + Vector2(-dir * w * 1.8, 2 * j), FOAM)
+		sea.line(pt + Vector2(-dir * w * .8, j), pt + Vector2(-dir * w * 1.8, 2 * j), foam)
 
 
-func _flock(sea, pond, t: float):
-	var a = (t + pond[3]) * .26
+func _flock(sea, pond, t: float, close: float):
+	var pace: float = .21 + pond[2] * .004
+	var a: float = (t + pond[3]) * pace
 	var center = Vector2(pond[0], pond[1])
-	var pos = center + Vector2(pond[2] * sin(a), cos(a) * 2.5)
+	var pos = center + Vector2(pond[2] * sin(a), cos(a) * 3.5)
 	var left = cos(a) < 0.
-	var dive = cos(a) > .27 and cos(a) < .62 and sin(a) > 0.
-	_float(sea, pos, -1 if left else 1, 3.)
-	_blit(sea, "dive" if dive else "duck", pos, left)
-	# Ducklings trace the parent's previous positions, taking more than
-	# one stride to catch up after the turn.
+	var dip := (fposmod(a, TAU) - .86) / pace
+	if close > 0. and dip >= 0. and dip < 1.6:
+		_ring(sea, center + Vector2(pond[2] * sin(.86) + 3, 2), dip / 1.6, close * .55)
+	_float(sea, pos, cos(a), 3.)
+	_blit(sea, "dive" if dip >= 0. and dip < 1.1 else "duck", pos, left)
+	# Spread the chicks around the bend so their bills don't stack on the adult.
 	for i in range(1, 4):
-		var b = a - i * .44
-		var q = center + Vector2(pond[2] * sin(b), cos(b) * 3.3 + sin(t * 1.9 + i) * .8)
-		_float(sea, q, -1 if cos(b) < 0 else 1, 1.3)
+		var b := a - i * .57
+		var q = center + Vector2(pond[2] * sin(b), cos(b) * 4.3)
+		_float(sea, q, cos(b), 1.3)
 		_blit(sea, "chick", q, cos(b) < 0)
 
 
-func _pool(sea, q: Vector2, idx: int, t: float):
-	if shallow[idx] < 8:
+func _ring(sea, pos: Vector2, age: float, strength: float):
+	if age < 0. or age >= 1. or strength <= 0.:
 		return
-	var a = t * .37 + idx * 1.62
+	var tex := rings[floori(age * rings.size())]
+	var tone := Color("b6e7dd", strength * (1. - age) * .78)
+	sea.draw_texture(tex, pos.round() - (tex.get_size() * .5).floor(), tone)
+
+
+func _splash(sea, q: Vector2, age: float, strength: float):
+	if age < 0. or age >= 1.85 or strength <= 0.:
+		return
+	_ring(sea, q, age / 1.5, strength)
+	_ring(sea, q, (age - .35) / 1.5, strength * .53)
+	if age < .4:
+		var u := age / .4
+		for side in [-1., 1.]:
+			var p := q + Vector2(side * (1. + 4. * u), -4. * sin(PI * u))
+			sea.draw_rect(Rect2(p.round(), Vector2.ONE), Color(.81, .98, .91, strength))
+
+
+# A short glide, a folded-wing dive, then several strokes to lift the catch.
+# The tip of the bill meets the water at age zero in both directions.
+func _tern(sea, q: Vector2, age: float, dir: float, strength: float):
+	if age <= -3.4 or age >= 3.1 or strength <= 0.:
+		return
+	var fade := smoothstep(-3.4, -2.6, age) * (1. - smoothstep(2.2, 3.1, age))
+	var tint := Color(Color.WHITE, strength * fade)
+	var beat: String = WING_BEATS[floori((age + 4.) * 10.) % 4]
+	var pos: Vector2
+	if age < -.6:
+		var approach := (-age - .6) / 2.8
+		pos = q + Vector2(-dir * (10. + 40. * approach), -17. + 6. * approach * approach)
+		if age > -1.6:
+			beat = "glide"
+	elif age < .1:
+		var dive := clampf(1. + age / .6, 0., 1.)
+		pos = q + Vector2(-dir * (10. - 8. * dive), -17. + 18. * dive * dive)
+		beat = "plunge"
+	else:
+		var rise := (age - .1) / 3.
+		pos = q + Vector2(dir * (-2. + 9. * rise + 44. * rise * rise), 1. - 23. * (1. - (1. - rise) ** 3))
+		if age > 1.8:
+			beat = "glide"
+		_blit(sea, "catch", pos + Vector2(5. * dir, -2), dir < 0, tint)
+	_blit(sea, beat, pos, dir < 0, tint)
+
+
+func _scatter(age: float) -> float:
+	return smoothstep(-.08, .38, age) * (1. - smoothstep(.65, 2.8, age))
+
+
+func _pool(sea, q: Vector2, idx: int, t: float, close: float, night: float):
+	var interval := 13. + fposmod(idx * 3.23, 6.)
+	var local := t + idx * 7.37 - 4.
+	var pass_id := roundi(local / interval)
+	var age := local - pass_id * interval
+	var hunt := (pass_id + idx) % 2 == 0
+	var dir := 1. if (pass_id + idx) & 2 else -1.
+	var activity := close * (1. - night)
+	var scatter := activity * _scatter(age) if hunt else 0.
+	# Compare two samples of the same path, including the escape, so the fish
+	# never swim tail first. Works on the first frame after panning or pausing.
+	var previous := activity * _scatter(age - .03) if hunt else 0.
 	for k in 4:
-		var b = a + k * .29
-		var pos = q + Vector2((shallow[idx] - 5) * sin(b), cos(a) * 2.3 + sin(t * 1.45 + k * 2) * 1.25)
-		_blit(sea, "school", pos, cos(b) < 0, Color(1., 1., .9, .33 + .22 * cos(k + t * 1.3)))
-	var p = fposmod(t + idx * 6., 48.)
-	if p < .74:
-		var u = p / .74
-		var fish = q + Vector2((u - .5) * 11, -sin(PI * u) * 7)
-		_blit(sea, "jump", fish, false)
-	if p < 1.7:
-		var wave = (p - .74) if p >= .74 else p
-		var crest = q + Vector2(5 if p >= .74 else -5, 0)
-		var x = wave * 5 + 1
-		for z in [-1, 1]:
-			sea.line(
-				crest + Vector2(z * x, -1),
-				crest + Vector2(z * x * .85, 1),
-				Color(.9, 1., .92, (1. - wave) * .9)
-			)
-			if wave < .32:
-				sea.line(crest, crest + Vector2(z * 2, -sin(wave * 9) * 3), FOAM)
+		var b := local * TAU / interval - k * .54
+		var side := 1. if k % 2 else -1.
+		var radius := 7. if k % 2 else 3.8
+		var x := lerpf(radius * sin(b), side * 9., scatter)
+		var y := (k - 1.5) * (1.7 + .45 * scatter) + .55 * cos(b * 2.)
+		var before := lerpf(radius * sin(b - .03 * TAU / interval), side * 9., previous)
+		var left := x < before if x != before else side < 0.
+		var alpha := .32 + .17 * close + .1 * sin(b + k) - .13 * night
+		_blit(sea, "school", q + Vector2(x, y), left, Color(1., 1., .92, alpha))
+	if hunt:
+		_tern(sea, q, age, dir, activity)
+		_splash(sea, q, age, activity)
+	elif absf(age) < 2.3:
+		var u := (age + .36) / .72
+		if u >= 0. and u < 1.:
+			var fish := q + Vector2(dir * (u - .5) * 8., -sin(PI * u) * 6.)
+			_blit(sea, "jump", fish, dir < 0, Color(Color.WHITE, 1. - night))
+		_splash(sea, q - Vector2(4. * dir, 0), age + .36, activity * .54)
+		_splash(sea, q + Vector2(4. * dir, 0), age - .36, activity)
 
 
 func _index_animals(sea):
@@ -325,7 +477,13 @@ func _index_animals(sea):
 
 
 func paint(sea):
-	var t = sea.clock
+	# Game time also freezes on pause and follows the host or spectator speed.
+	var t: float = sea.app.now()
+	var close := smoothstep(1., 1.8, sea.detail)
+	var night := 0.
+	if sea.app.options.day and (sea.app.running or sea.app.page == "watch"):
+		var hour := fposmod(t, sea.day.CYCLE)
+		night = smoothstep(74., 99., hour) * (1. - smoothstep(113., sea.day.CYCLE, hour))
 	var lo = Vector2i(sea.visible_world.position) / sea.BLOCK
 	var hi = Vector2i(sea.visible_world.end) / sea.BLOCK
 	for y in range(lo.y, hi.y + 1):
@@ -341,8 +499,8 @@ func paint(sea):
 					0:
 						_graze(sea, meadows[i], i, t)
 					1:
-						_bunnies(sea, hares[i], i, t)
+						_bunnies(sea, hares[i], i, t, close, night)
 					2:
-						_flock(sea, ponds[i], t)
+						_flock(sea, ponds[i], t, close)
 					3:
-						_pool(sea, ripples[i], i, t)
+						_pool(sea, ripples[i], i, t, close, night)

@@ -1,0 +1,409 @@
+extends SceneTree
+## godot --headless --path prototype --script ../tools/bot_check.gd
+## Append -- --conquest to include full last-capital matches.
+## Append -- --works for 20/540-site matches with both victory rules.
+## See also frontier_balance.gd -- --extended for 24 full 240/540-site games.
+const Game = preload("res://game.gd")
+const World = preload("res://maps/world.gd")
+const AI = preload("res://bots.gd")
+const T = preload("res://treaties.gd")
+const Works = Game.Works
+var checks := 0
+var failures := 0
+
+
+class TrackedCouncil:
+	extends AI
+	var work_us := 0
+
+	func _commission(g, f: int, style: int) -> bool:
+		var start := Time.get_ticks_usec()
+		var placed := super._commission(g, f, style)
+		work_us += Time.get_ticks_usec() - start
+		return placed
+
+
+class TrackedGame:
+	extends Game
+	var orders := [0, 0, 0, 0, 0]
+	var last_order := {}
+	var projects := {}
+	var invalid := 0
+
+	func work(f: int, kind: int, point: Vector2) -> bool:
+		var p = s.f[f]
+		var wood: int = p.w
+		var food: int = p.g
+		var squads: int = p.u
+		var q = Works.quote(self, f, kind, point)
+		if q.err or not super.work(f, kind, point):
+			invalid += 1
+			return false
+		var b = s.works.back()
+		projects[f] = projects.get(f, 0) + 1
+		for i in positions.size():
+			if i != BEACON and point.distance_to(positions[i]) < 36.:
+				invalid += 1
+		if (wood - p.w != q.w or food != p.g or squads != p.u or p.w < 10 or p.g < 8
+				or b.home != q.a or b.end != s.t + q.time or b.launch != q.launch
+				or projects[f] > (2 if map_data.scale == 1 else 4)
+				or s.t < last_order.get(f, -100) + AI.WORK_DELAY[planner.styles[f]] or s.t < 60):
+			invalid += 1
+		last_order[f] = s.t
+		orders[kind] += 1
+		return true
+
+
+func check(ok: bool, label: String) -> bool:
+	checks += 1
+	if not ok:
+		failures += 1
+		printerr("FAIL bots: ", label)
+	return ok
+
+
+func openings():
+	var delays := {}
+	var farms := 0
+	for value in range(1, 9):
+		var g = Game.new(value)
+		g.s.beacon = true
+		var first := {}
+		var choices := {}
+		for tick in 36:
+			g.tick([0, 1, 2, 3])
+			for j in g.s.jobs:
+				if not first.has(j.f):
+					first[j.f] = j
+			if g.s.t < Game.FIRST:
+				continue
+			for f in 4:
+				if not choices.has(f) and not g.s.f[f].hand:
+					choices[f] = g.s.t - Game.FIRST
+					delays[choices[f]] = true
+		if not check(first.size() == 4 and choices.size() == 4, "all four seats started and picked"):
+			continue
+		for f in 4:
+			check(choices[f] >= 2 and choices[f] < Game.INTERVAL, "deliberate before drafting")
+			var j = first[f]
+			match g.planner.styles[f]:
+				AI.PIONEER:
+					check(j.kind == Game.SETTLE, "pioneer expands")
+					farms += int(g.is_crop(j.b))
+				AI.STEWARD:
+					check(j.kind == Game.BUILD and j.opt in [1, 2], "steward invests early")
+				AI.WARDEN:
+					check(j.kind == Game.BUILD and j.opt == 3, "warden protects the capital")
+				AI.PILOT:
+					check(j.b in g.adj[Game.BEACON], "pilot opens a landing")
+	check(farms >= 4 and delays.size() >= 3, "different openings and decision times")
+	print("First draft delays ", delays.keys(), ", pioneers opening on fields ", farms, "/8")
+
+
+func last_route():
+	# Rotate through all four seats, including both ports with two foreign roads.
+	var response := {}
+	for f in 4:
+		var g = Game.new(42 + f)
+		g.s.beacon = true
+		var rival := f ^ 1
+		var port: int = g.capital(f) + 3
+		g.s.t = Game.OPEN + 40
+		g.s.who[port] = f
+		g.s.who[g.capital(rival) + 3] = rival
+		g.s.who[Game.BEACON] = f
+		g.s.held = 40
+		g.s.f[f].u = 2
+		check(g.act(rival, Game.ATTACK, port), "raid the only landing")
+		var defend := -1
+		for tick in 20:
+			g.tick([f])
+			if defend < 0 and g.job_at(port).get("militia", false):
+				defend = tick + 1
+				response[defend] = true
+		check(defend >= 2 and defend < 15, "timely militia at port %d" % port)
+		check(g.s.who[port] == f and g.s.winner == f, "supply survives through victory")
+	check(response.size() > 1, "defenders do not all react on the same second")
+	print("Last-landing militia delays ", response.keys())
+
+
+func repelled(supplied: bool = false):
+	var g = Game.new(79)
+	g.s.t = 175
+	g.s.who[3] = 0
+	g.s.who[8] = 0
+	g.s.who[7] = 1
+	if supplied:
+		for town in [1, 2, 4]:
+			g.s.who[town] = 0
+		g.s.f[0].g = 25
+	g.s.f[0].u = g.cap(0)
+	g.timers[0] = 180
+	for tick in 5:
+		g.tick([0])
+	var siege = g.job_at(5)
+	if not check(siege.get("kind", -1) == Game.ATTACK, "opportunity to take an exposed capital"):
+		return
+	check(g.act(1, Game.MILITIA, 5), "repel the assault")
+	g.timers[0] = siege.end
+	while g.s.t < siege.end:
+		g.tick([0])
+	if supplied:
+		var retry = g.job_at(5)
+		check(retry.get("opt", 0) == 2 and retry.power > g.defence(5) + 2 and g.s.f[0].u >= 2,
+			"pay for a stronger second attack while preserving militia")
+		return
+	check(g.s.who[5] == 1 and not g.rate(0, 5, Game.ATTACK).err, "same attack remains legal")
+	check(not g.job_at(5) and (g.s.jobs or g.s.claims), "change plans after a repulse")
+
+
+func retaliation():
+	var g = Game.new(62)
+	g.s.t = 50
+	g.s.who[2] = 0
+	g.s.who[3] = 0
+	g.s.who[7] = 1
+	g.s.f[0].u = 0
+	check(g.act(1, Game.ATTACK, 2), "neighbor attacks the fields")
+	var reply: int = g.job_at(2).end + 2
+	g.timers[0] = reply
+	while g.s.t < reply - 1:
+		g.tick([0])
+	check(g.s.who[2] == 1 and not g.job_at(2), "fields lost before reinforcements arrive")
+	g.s.f[0].u = g.cap(0)
+	g.tick([0])
+	var counter = g.job_at(2)
+	check(counter.get("kind", -1) == Game.ATTACK and counter.f == 0, "return to the lost fields")
+
+
+func roads():
+	var g = Game.new(63)
+	g.s.who[3] = 0
+	var original = g.planner._distances(g, Game.BEACON)
+	# Find a legal founding site where the new local road reaches the Beacon.
+	for x in range(290, 390, 5):
+		for y in range(110, 260, 5):
+			var point := Vector2(x, y)
+			if point.distance_to(g.positions[Game.BEACON]) >= g.Plots.radius(g) * 0.78:
+				continue
+			var q = g.plot(0, point)
+			if q.err or original[q.b] <= 1:
+				continue
+			if not check(g.found(0, point), "found on the new road"):
+				return
+			check(g.planner._distances(g, Game.BEACON)[q.b] == 1, "new landing shortens the route")
+			g.cancel(g.job_at(q.b))
+			check(g.planner._distances(g, Game.BEACON) == original, "remove a cancelled road")
+			return
+	check(false, "no suitable coastal plot in the bay")
+
+
+func common_threat():
+	var g = Game.new(41)
+	g.s.beacon = true
+	g.s.t = 121
+	g.s.who[3] = 0
+	g.s.who[15] = -1
+	g.timers[1] = 300
+	g.timers[2] = 300
+	var pair = g.edge(1, 2)
+	g.s.relations[pair] = -30
+	var offered := -1
+	while g.s.t < 175 and not g.peace(1, 2):
+		g.tick([1, 2])
+		if offered < 0 and g.s.offers.has(pair):
+			offered = g.s.t
+	check(offered > 121 and g.s.t >= offered + 2, "take time to consider a truce")
+	check(g.peace(1, 2) and not g.peace(1, 0), "rivals cooperate against the sole port owner")
+	while g.s.t < g.open_at:
+		g.tick([1, 2])
+	check(not g.peace(1, 2), "no special bot truce after opening")
+
+
+func aid():
+	var g = Game.new(171)
+	g.s.beacon = true
+	g.s.t = 240
+	g.s.who[3] = 0
+	g.s.who[8] = 1
+	g.s.who[Game.BEACON] = 0
+	g.s.who[15] = -1
+	g.s.f[2].g = 15
+	g.s.f[2].w = 15
+	check(g.act(0, Game.ATTACK, 8), "holder raids another port")
+	for tick in 3:
+		g.tick([])
+	g.treaties._initiative(g, [2])
+	var offer = g.s.offers.get(g.edge(1, 2), [])
+	if not check(offer and offer[3] == T.GIFT, "aid the country resisting the holder"):
+		return
+	var food = g.s.f[1].g
+	check(g.act(1, Game.TREATY, 2, T.ACCEPT) and g.s.f[1].g == food + 3, "normal gift terms")
+	g.s.f[2].w = 40
+	for tick in 59:
+		g.tick([])
+		g.treaties._initiative(g, [2])
+		if g.s.offers:
+			break
+	check(g.s.offers.is_empty(), "no burst of follow-up offers")
+
+
+func privacy():
+	var a = Game.new(281)
+	var b = Game.new(281)
+	# A host also has the opponents' private data. Change only what would be
+	# redacted for this seat and check that the same public board gets the same orders.
+	for g in [a, b]:
+		g.s.next = 300
+		g.s.who[8] = 1
+	b.s.f[1].u = 0
+	b.s.f[1].g = 500
+	b.s.f[1].w = 200
+	b.s.f[1].hand = [0, 3, 6]
+	b.s.f[1].cards[6] = 15
+	for tick in 140:
+		a.tick([0])
+		b.tick([0])
+		if not check(a.s.jobs == b.s.jobs and a.s.offers == b.s.offers and a.s.works == b.s.works,
+				"private inputs at %d" % tick):
+			break
+	check(a.s.who == b.s.who and a.s.f[0] == b.s.f[0], "same orders and costs")
+
+
+func coastal_projects():
+	# Two human seats issue normal settlement orders. Two bots inherit
+	# matching ports, with ordinary campaigns held until after the exercise.
+	var g = TrackedGame.new(123)
+	g.s.beacon = true
+	g.s.next = 300
+	g.planner._setup(g)
+	g.planner.styles[0] = AI.PILOT
+	g.planner.styles[2] = AI.WARDEN
+	for f in 4:
+		g.s.f[f].w = 60
+		g.s.f[f].g = 60
+		g.timers[f] = 300
+		check(g.act(f, Game.SETTLE, g.capital(f) + 3), "settle on the coast")
+	while g.s.t < 12:
+		g.tick([0, 2])
+	var port: Vector2 = g.positions[3]
+	var coast := PackedVector2Array()
+	for offset in [Vector2(-42, -55), Vector2(60, -55), Vector2(60, 55), Vector2(-42, 55), Vector2(-42, -55)]:
+		coast.append(port + offset)
+	check(g.claim(0, coast), "secure enough coast for a shipyard clear of the port")
+	while g.s.t < 59:
+		g.tick([0, 2])
+	var before = g.rate(0, 8, Game.ATTACK)
+	var defence: int = g.defence(13)
+	check(g.s.works.is_empty(), "no rush before the first minute")
+	while g.s.t < 74:
+		g.tick([0, 2])
+	if not check(g.invalid == 0 and g.s.works.size() == 2 and g.projects == {0: 1, 2: 1},
+			"only bots buy world buildings using player rules"):
+		return
+	var after = g.rate(0, 8, Game.ATTACK)
+	check(Works.active(g, 3, Works.SHIPYARD) and not before.err and not after.err
+		and before.w - after.w == 2 and before.time - after.time == 3, "pilot saves a crossing")
+	check(Works.assigned(g, 2, 13, Works.FORT) and g.defence(13) == defence, "fort still under construction")
+	if not check(g.act(1, Game.ATTACK, 13), "player raids before the fort opens"):
+		return
+	var raid = g.job_at(13)
+	while g.s.t < raid.end:
+		g.tick([0, 2])
+	check(not raid.get("militia", false) and g.s.who[13] == 2 and g.defence(13) == defence + 2,
+		"a fort ready before arrival saves the militia")
+	check(g.s.works.size() == 2, "no burst of secondary purchases")
+
+
+func budget():
+	var g = TrackedGame.new(445)
+	g.s.beacon = false
+	g.planner._setup(g)
+	g.s.next = 300
+	g.planner.styles[0] = AI.STEWARD
+	check(g.act(0, Game.SETTLE, 3), "second town for the steward")
+	for tick in 60:
+		g.tick([])
+	var p = g.s.f[0]
+	p.w = 14
+	p.g = 20
+	check(not g.planner._commission(g, 0, AI.STEWARD) and p.w == 14, "preserve wood for settlers")
+	p.w = 30
+	p.g = 7
+	check(not g.planner._commission(g, 0, AI.STEWARD) and p.w == 30, "food shortage postpones investment")
+	p.g = 20
+	p.cards[0] = 1
+	p.cards[1] = 1
+	p.cards[2] = 1
+	check(not g.planner._commission(g, 0, AI.PILOT), "winter roads already cover the ferry")
+	check(g.planner._commission(g, 0, AI.STEWARD) and g.invalid == 0
+		and g.orders[Works.STORE] + g.orders[Works.MILL] == 1, "steward invests the surplus")
+
+
+func match_check(scale: int, seats: int, kind: String, value: int, beacon: bool = false):
+	var world := World.new(seats) if scale == 1 else World.new()
+	if scale > 1:
+		var tiles := World.make_tiles(kind, value, 55)
+		if not check(world.configure(kind, value, "", tiles, [], scale, seats), "prepare " + kind):
+			return
+	var g = TrackedGame.new(value, world)
+	g.planner = TrackedCouncil.new()
+	g.s.beacon = beacon
+	var bots := range(seats)
+	var falls := []
+	var sieges := 0
+	var limit := 3600 if scale >= 6 else 1800
+	var start := Time.get_ticks_msec()
+	while g.s.winner < 0 and g.s.t < limit:
+		g.tick(bots)
+		if not beacon and (g.s.who[Game.BEACON] != -1 or g.job_at(Game.BEACON)):
+			check(false, "inactive Beacon targeted")
+			return
+		for order in g.s.jobs:
+			if order.start == g.s.t and order.kind == Game.ATTACK and order.b == g.capital(g.s.who[order.b]):
+				sieges += 1
+		while falls.size() < seats - g.countries():
+			falls.append(g.s.t)
+	print("BEACON " if beacon else "CONQUEST ", kind, " ", world.sites.size() - 1, "/", seats, " seed=", value,
+		" falls=", falls, " sieges=", sieges, " winner=", g.s.winner,
+		" t=", g.s.t, " ms=", Time.get_ticks_msec() - start, " works=", g.orders.slice(1),
+		" work_us=", g.planner.work_us, " ", g.s.reason)
+	check(g.invalid == 0 and g.orders.reduce(func(a, b): return a + b) == g.s.works.size(),
+		"legal orders, price, reserve and cadence")
+	check(not g.s.works.is_empty(), "world construction during a full match")
+	if beacon and g.s.reason == "event.beacon_held":
+		check(g.s.who[g.BEACON] == g.s.winner and g.s.held >= g.HOLD, "Beacon held")
+		return
+	check(g.s.reason == "event.last_capital" and g.countries() == 1 and g.alive(g.s.winner),
+		"last capital on " + kind + " " + str(value))
+
+
+func _initialize():
+	ProjectSettings.set_setting("application/config/name", "bot_check_%d" % OS.get_process_id())
+	openings()
+	last_route()
+	repelled()
+	repelled(true)
+	retaliation()
+	roads()
+	common_threat()
+	aid()
+	privacy()
+	coastal_projects()
+	budget()
+	var conquest := "--conquest" in OS.get_cmdline_user_args()
+	var works := "--works" in OS.get_cmdline_user_args()
+	if conquest:
+		for seed_value in [42, 623, 12071]:
+			match_check(3, 2, "random", seed_value)
+		for kind in ["islands", "wall"]:
+			match_check(9, 8, kind, 12071)
+	if conquest or works:
+		for beacon in [false, true] if works else [false]:
+			for seed_value in [42, 623, 12071]:
+				match_check(1, 2, "classic", seed_value, beacon)
+			if works:
+				match_check(9, 2, "random", 12071, beacon)
+			match_check(9, 8, "random", 12071, beacon)
+	print("Bots: %d checks, %d failures" % [checks, failures])
+	quit(int(failures > 0))

@@ -51,6 +51,9 @@ const GIVEN = [
 const JOB = ["jobs.farmer", "jobs.woodcutter", "jobs.artisan", "jobs.trader", "jobs.child", "jobs.beekeeper"]
 const CYCLE = [15, 18, 13, 21, 11, 16]
 const PRODUCERS = [0, 1, 5]
+const STAGE_DELIVERIES := [1, 8, 16]
+const EXTRA_HOMES := [0, 4, 7, 9]
+const BUILD_COST := 2
 const GO = [
 	"people.heading_to_the_fields",
 	"people.fetching_firewood",
@@ -100,8 +103,26 @@ static func town(i, capital, tick):
 		"paused": 0,
 		"idle": 0,
 		"prosper": 0,
-		"saved": 0
+		"saved": 0,
+		"received": [0, 0],
+		"auto_build": 0
 	}
+
+
+static func stage(v: Dictionary) -> int:
+	if v.is_empty():
+		return 0
+	if v.saved >= STAGE_DELIVERIES[2]:
+		return 3
+	if v.saved >= STAGE_DELIVERIES[1]:
+		return 2
+	# Capitals already have homes for thirteen residents when the match opens.
+	return int(v.saved >= STAGE_DELIVERIES[0] or v.n >= 13)
+
+
+static func next_growth(v: Dictionary) -> int:
+	var level := stage(v)
+	return 0 if v.is_empty() or level == 3 else STAGE_DELIVERIES[level] - v.saved
 
 
 static func name_for(v, h):
@@ -116,7 +137,11 @@ static func name_for(v, h):
 static func role(v, h):
 	if h > 4 and h == v.n - 1 and v.prosper > 0:
 		return 4
-	if h % 6 == 4 and v.prosper > 1 and h == 4:
+	# The founding beekeeper helps fill the first food parcel in 30s. Once the
+	# next beekeeper grows up (h == 5), the founder switches to a local trade.
+	if h == 4 and v.n <= 6:
+		return 5
+	if h == 4 and v.prosper > 1:
 		return v.origin % 2
 	return h % 6
 
@@ -171,23 +196,75 @@ static func _schedule(v: Dictionary) -> Array:
 	return shifts
 
 
+static func _specialization(game, i: int, f: int) -> int:
+	for neighbor in game.adj[i]:
+		var owner: int = game.s.who[neighbor]
+		if owner >= 0 and owner != f and not game.peace(f, owner):
+			return 3
+	return 1 if game.is_crop(i) else 2
+
+
+static func _supply(game, i: int, f: int, v: Dictionary, dt: int, building: bool):
+	var food := mini(2, v.gifts[0])
+	var wood := mini(2, v.gifts[1])
+	var total := food + wood
+	if total == 0:
+		return
+	var s = game.s
+	var improve: bool = not building and s.build[i] == 0 and v.saved + total >= STAGE_DELIVERIES[1]
+	# Keep a single parcel in town until its partner arrives. No advance from the treasury.
+	if improve and total < BUILD_COST:
+		return
+	for k in 2:
+		var delivered := food if k == 0 else wood
+		v.gifts[k] -= delivered
+		v.received[k] += delivered
+		v.saved += delivered
+	# Count what arrived in town once. Only the surplus enters national stocks.
+	if improve:
+		v.auto_build = _specialization(game, i, f)
+		s.build[i] = v.auto_build
+		var timber := mini(wood, BUILD_COST)
+		wood -= timber
+		food -= BUILD_COST - timber
+	if (
+		(dt % 30 == 0 or game.family(f, 1) > 0)
+		and food + wood > 0
+		and (v.n < 13 or (v.n < 22 and i == game.capital(f)))
+		and v.prosper < EXTRA_HOMES[stage(v)]
+	):
+		if food:
+			food -= 1
+		else:
+			wood -= 1
+		v.n += 1
+		v.prosper += 1
+		v.last = s.t
+	var p = s.f[f]
+	p.g += food
+	p.w += wood
+
+
 static func tick(game):
 	var s = game.s
 	# Jobs do not change during a household tick. Build one lookup for all towns.
-	var under_attack = {}
+	var orders := {}
 	for order in s.jobs:
-		if order.kind == game.ATTACK:
-			under_attack[order.b] = true
+		orders[order.a if order.kind == game.MOVE else order.b] = order.kind
 	var routes := {}
 	var owners: Array = s.who
 	var villages: Array = s.villages
+	var buildings: Array = s.build
 	var t: int = s.t
 	for i in owners.size():
 		var f: int = owners[i]
 		if f < 0 or i == game.BEACON:
 			continue
 		var v: Dictionary = villages[i]
-		if under_attack.has(i):
+		if v.auto_build != buildings[i] and v.auto_build != 0:
+			v.auto_build = 0
+		var order: int = -1 if orders.is_empty() else orders.get(i, -1)
+		if order == game.ATTACK:
 			if v.alert == -1:
 				v.alert = t
 			v.paused += 1
@@ -212,24 +289,11 @@ static func tick(game):
 			while v.work[1] >= 4:
 				v.work[1] -= 4
 				v.gifts[1] += 1
-		if dt % 15 != 0:
+		if dt % 15 != 0 or order == game.MOVE:
 			continue
 		if not routes.has(f):
-			routes[f] = game.connected(f)
-		if i not in routes[f]:
+			routes[f] = game._network(f).linked
+		if not routes[f][i]:
 			v.idle += 15
 			continue
-		var p = s.f[f]
-		for k in 2:
-			var delivered = mini(2, v.gifts[k])
-			v.gifts[k] -= delivered
-			v.saved += delivered
-			if k == 0:
-				p.g += delivered
-			else:
-				p.w += delivered
-		if dt % 30 == 0 and v.n < (22 if i == game.capital(f) else 13) and p.g > 4:
-			p.g -= 1
-			v.n += 1
-			v.prosper += 1
-			v.last = t
+		_supply(game, i, f, v, dt, order == game.BUILD)

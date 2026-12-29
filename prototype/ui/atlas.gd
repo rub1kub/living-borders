@@ -422,7 +422,7 @@ func draw_browser(x, y):
 			a.center(x + 804, bottom + 36, str(density) + "%", 17, a.BONE, a.bold)
 			a.btn(Rect2(x + 837, bottom + 10, 40, 40), "den_plus", "+", false, 20, density >= 80)
 	else:
-		a.wrap_text(x + 311, bottom + 24, L.t("atlas.legend"), 536, 17, a.LOW, 22)
+		a.wrap_text(x + 311, bottom + 24, L.t("atlas.legend" if a.room.beacon else "room.solo_detail"), 536, 17, a.LOW, 22)
 	if back in ["network", "setup"]:
 		a.btn(Rect2(x + 891, bottom, 259, 56), "use_map", L.t("atlas.choose"), true, 19)
 	else:
@@ -433,7 +433,7 @@ func draw_browser(x, y):
 static func draw_starts(a, rect: Rect2, sites: Array, homes: Array, scale_value: int, radius: int):
 	if sites.size() <= 20 or homes.is_empty():
 		return
-	for f in range(homes.size() + 1):
+	for f in range(homes.size() + int(a.room.beacon)):
 		var goal = f == homes.size()
 		var site = 20 if goal else homes[f]
 		var pt = rect.position + sites[site] * rect.size / (Vector2(840, 480) * scale_value)

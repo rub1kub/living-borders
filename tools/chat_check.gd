@@ -1,0 +1,176 @@
+extends "first_input.gd"
+## godot --headless --path prototype --script ../tools/chat_check.gd
+## Use the real HUD, input path and fonts without starting a game or loading preferences.
+
+
+class Hud extends "res://main.gd":
+	var chat
+	var commands := []
+
+	func _ready():
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sea.hide()
+		sea.add_child(sea.frontier)
+		add_child(sea)
+		add_child(soft_light)
+		add_child(music)
+		game = Game.new()
+		net = preload("res://net.gd").new()
+		net.app = self
+		add_child(net)
+		chat = net.comms
+		net.mode = net.HOST
+		net._active = true
+		net.player_limit = 4
+		net._seats = {1: 0}
+		page = ""
+		running = true
+		game.s.jobs = [{"f": 1, "kind": Game.ATTACK, "b": game.capital(0), "power": 6, "end": 10}]
+
+	func _process(delta):
+		time += delta
+		queue_redraw()
+
+	func _draw():
+		buttons.clear()
+		chat.draw(self)
+		draw_threat()
+
+	func tap(id, point):
+		if id.begins_with("chat_"):
+			super.tap(id, point)
+		elif not chat.handle(self, id):
+			commands.append(id)
+
+
+func visible(id: String) -> bool:
+	return app.buttons.any(func(b): return b[1] == id and app.hit(b[0].get_center()) == id)
+
+
+func type_keys(value: String):
+	for i in value.length():
+		for pressed in [true, false]:
+			var e := InputEventKey.new()
+			e.pressed = pressed
+			e.unicode = value.unicode_at(i)
+			e.keycode = value[i].to_upper().unicode_at(0)
+			e.physical_keycode = e.keycode
+			Input.parse_input_event(e)
+		await process_frame
+	await frame()
+
+
+func touch(id: String):
+	for b in app.buttons:
+		if b[1] == id:
+			var point: Vector2 = root.get_final_transform() * b[0].get_center()
+			for down in [true, false]:
+				var e := InputEventScreenTouch.new()
+				e.position = point
+				e.pressed = down
+				Input.parse_input_event(e)
+				await frame()
+			return
+	check(false, "Missing touch target " + id)
+
+
+func run():
+	root.size = Vector2i(960, 540)
+	app = Hud.new()
+	root.add_child(app)
+	await frame()
+	var chat = app.chat
+	check(app.hit(Vector2(30, 140)) == "chat_open", "Chat at 22,130")
+	app.builder.active = true
+	await key(KEY_ENTER)
+	app.builder.active = false
+	app.quote = {"err": ""}
+	await key(KEY_ENTER)
+	app.quote = {}
+	check(not chat.opened and app.commands == ["plan_ok", "claim_ok"], "Keep both confirmation shortcuts")
+	app.commands.clear()
+	await key(KEY_ENTER)
+	if not check(chat.opened and chat._field.has_focus(), "Enter opens native editor"):
+		return finish()
+	check(not visible("chat_team"), "Free-for-all has no team button")
+	await type_keys("Ёж abc 12")
+	check(chat._field.text == "Ёж abc 12" and app.commands.is_empty(), "Typing never orders units or opens cards")
+	await key(KEY_ENTER)
+	check(chat._messages.size() == 1 and chat._field.text.is_empty(), "Enter sends once")
+	await type_keys("xyz")
+	check(chat._field.text == "xyz", "Keep editing after Enter")
+	await key(KEY_ENTER)
+	check(chat._messages.size() == 1 and chat._field.text == "xyz", "Cooldown preserves draft")
+	chat._next.clear()
+	chat._send_after = 0
+	await frame()
+	await button("chat_send")
+	check(chat._messages.size() == 2 and chat._field.text.is_empty(), "Mouse sends")
+	await key(KEY_ESCAPE)
+	check(not chat.opened and not chat._field.visible and app.commands.is_empty(), "Esc closes only chat")
+	app.net._seats = {1: 0, 12: 1, 13: 2, 14: 3}
+	app.game.set_teams(app.Game.TWO_TEAMS, 4)
+	chat.clear()
+	for scale in [[65, 90], [110, 115]]:
+		app.options.text = scale[1]
+		root.content_scale_size = Vector2i((Vector2(1440, 840) * 100. / scale[0]).round())
+		await frame()
+		await button("chat_open")
+		check(visible("chat_team") and chat._team, "Team channel selected on first open")
+		chat._receive(2, true, "W".repeat(chat.LIMIT))
+		await frame()
+		check("".join(chat._messages[0].lines).ends_with("W".repeat(chat.LIMIT)), "Full long message")
+		controls_fit("chat %d" % scale[0])
+		check(chat._field.get_rect().end.x < app.size.x * .5 and chat._field.position.y > 82, "Outside centre and warning")
+		await button("chat_all")
+		check(not chat._team and chat._field.has_focus(), "Switch to public")
+		await button("chat_team")
+		await button("chat_players")
+		await button("chat_mute_2")
+		chat._receive(2, true, "x")
+		chat._receive(1, false, "x")
+		check(chat._messages.size() == 1 and chat._messages[0].seat == 1, "Selective mute and history removal")
+		await button("chat_mute_2")
+		chat._receive(2, true, "x")
+		check(chat._messages.size() == 2, "Unmute")
+		await button("chat_players")
+		await button("chat_close")
+		check(not chat.opened and not chat._field.visible, "Close button")
+		chat.clear()
+	await key(KEY_ENTER)
+	chat._field.text = "x"
+	app.net._seats.erase(13)
+	await frame()
+	check(not chat.opened and chat._field.text.is_empty(), "Discard team draft after last ally leaves")
+	await key(KEY_ENTER)
+	check(not visible("chat_team") and chat._field.text.is_empty(), "No stale draft in public channel")
+	app.page = "result"
+	await frame()
+	check(not chat.opened and not chat._field.visible, "Hide editor on defeat")
+	app.page = ""
+	app.net._seats[13] = 2
+	chat.clear()
+	await frame()
+	await touch("chat_open")
+	await touch("chat_all")
+	check(chat.opened and not chat._team, "Touch opens and switches")
+	app.net._seats = {1: 0}
+	chat._field.text = "x"
+	await touch("chat_send")
+	check(chat._messages.size() == 1, "Touch sends")
+	await touch("alert" + str(app.game.capital(0)))
+	check(not chat.opened and app.commands.back().begins_with("alert"), "Attack warning remains actionable")
+	for i in 8:
+		chat._receive(1, false, str(i))
+	await frame()
+	check(chat._messages.size() == 4 and chat._messages[0].text == "7", "Four recent entries only")
+	for msg in chat._messages:
+		msg.time -= chat.PREVIEW_MS
+	await frame()
+	check(app.hit(Vector2(45, 190)) == "", "Expired preview releases the map")
+	chat.clear()
+	app.net.mode = app.net.SOLO
+	await key(KEY_ENTER)
+	check(not visible("chat_open") and not chat.opened and chat._messages.is_empty(), "No chat in solo")
+	finish()

@@ -23,6 +23,7 @@ func setup(app):
 func _warm_start(app):
 	# The first frame already shows real travellers. Advance the same rules
 	# as normal gameplay instead of assigning arbitrary ownership.
+	match_game.s.beacon = false
 	for tick in 47:
 		match_game.tick(BOTS)
 	_finished = 0.
@@ -78,17 +79,8 @@ func open_water(p: Vector2) -> bool:
 	return p.x >= _right_edge
 
 
-func invitation(app, menu_center: float):
+func set_menu_edge(menu_center: float):
 	_right_edge = menu_center + 205
-	var b := Rect2(app.size.x - 300, app.size.y - 78, 276, 53)
-	var hover = app.target(b, "watch")
-	app.panel(b, Color("0d222bf0"), app.GOLD if hover else app.LINE, 7, false)
-	var mid = b.position.y + 27
-	app.diamond(Vector2(b.position.x + 23, mid), 6, app.MINT)
-	app.text_at(
-		b.position.x + 40, mid + 6, L.t("watch.open"), 18, app.GOLD if hover else app.BONE, app.bold, 153
-	)
-	app.text_at(b.end.x - 17, mid + 6, app.fmt(match_game.s.t), 17, app.LOW, app.body, 2, 61)
 
 
 func enter(app, p: Vector2, inspect: bool):
@@ -97,7 +89,7 @@ func enter(app, p: Vector2, inspect: bool):
 	speed_index = 0
 	site = app.site_at(p) if inspect else -1
 	if site >= 0:
-		app.sea.focus = match_game.map_data.sites[site]
+		app.sea.focus = match_game.positions[site]
 		app.sea.zoom = 1.65
 		app.sea.change()
 
@@ -139,7 +131,7 @@ func draw(app):
 	var mid: float = app.size.x * .5
 	var title := L.t("watch.title") + "   ·   " + str(app.fmt(s.t))
 	if s.winner >= 0:
-		title = L.t("watch.winner") % match_game.title(match_game.capital(s.winner))
+		title = L.t("watch.winner") % match_game.country(s.winner)
 	var b := Rect2(mid - 200, 20, 400, 53)
 	app.panel(b, Color("0d222bee"), app.LINE, 6, false)
 	app.center(mid, 54, title, 21, app.GOLD if s.winner >= 0 else app.BONE, app.head, 378)
@@ -156,7 +148,7 @@ func draw(app):
 			app.draw_rect(Rect2(c + Vector2(x, -8), Vector2(4, 16)), app.BONE)
 	app.btn(Rect2(app.size.x - 80, 20, 58, 53), "watch_speed", "×" + str(SPEEDS[speed_index]), false, 19)
 	if site >= 0:
-		_inspect(app)
+		inspect(app, match_game, site, "watch_close")
 		return
 	var text := ""
 	if s.log and s.t - s.log[0][0] <= 6 and app.options.notices:
@@ -173,26 +165,26 @@ func draw(app):
 		app.center(mid, app.size.y - 40, text, 17, app.BONE, app.body, width - 26)
 
 
-func _inspect(app):
-	var s = match_game.s
-	var f: int = s.who[site]
+func inspect(app, game, i: int, close_key: String):
+	var s = game.s
+	var f: int = s.who[i]
 	var color = app.C[f] if f >= 0 else app.GOLD
 	var centre: float = app.size.x * .5
 	var b := Rect2(centre - 271, app.size.y - 116, 542, 94)
 	var detail := L.t("watch.neutral")
 	if f >= 0:
-		detail = match_game.title(match_game.capital(f))
-	if site == Game.BEACON:
-		if s.t < match_game.open_at:
-			detail = L.t("watch.beacon") % app.fmt(match_game.open_at - s.t)
+		detail = game.country(f)
+	if i == Game.BEACON:
+		if s.t < game.open_at:
+			detail = L.t("watch.beacon") % app.fmt(game.open_at - s.t)
 		elif f >= 0:
 			detail += "   ·   " + str(s.held) + " / " + str(Game.HOLD) + L.t("hud.s")
 	elif f >= 0:
-		detail = L.t("hud.capital") if site == match_game.capital(f) else detail + "   ·   "
-		detail += L.t("hud.villagers_deliveries") % [s.villages[site].n, s.villages[site].saved]
+		detail += "   ·   "
+		detail += L.t("hud.villagers_deliveries") % [s.villages[i].n, s.villages[i].saved]
 	app.panel(b, Color("0d222bf5"), color, 8)
 	app.target(b, "block")
 	app.diamond(b.position + Vector2(25, 30), 8, color)
-	app.text_at(b.position.x + 45, b.position.y + 38, match_game.title(site), 24, color, app.head, 0, 413)
+	app.text_at(b.position.x + 45, b.position.y + 38, game.title(i), 24, color, app.head, 0, 413)
 	app.text_at(b.position.x + 25, b.position.y + 72, detail, 17, app.BONE, app.body, 0, 434)
-	app.btn(Rect2(b.end.x - 61, b.position.y + 23, 44, 46), "watch_close", "×", false, 23)
+	app.btn(Rect2(b.end.x - 61, b.position.y + 23, 44, 46), close_key, "×", false, 23)

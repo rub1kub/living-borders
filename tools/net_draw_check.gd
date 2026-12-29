@@ -14,6 +14,11 @@ const STEP := 3
 const LAST_SITE := 60
 const DEADLINE_MS := 30000
 const MIN_TICKS := 15
+# Owned cells along the outer edge of the original four capitals.
+const WORK_POINTS := [
+	Vector2(163.5, 112.5), Vector2(649.5, 94.5), Vector2(664.5, 304.5), Vector2(154.5, 313.5)
+]
+const WORK_KINDS := [3, 4, 1, 2]
 
 
 # A test-only channel reports actual received bytes. No land or expected result
@@ -23,9 +28,9 @@ class Receipts:
 	var reports := {}
 
 	@rpc("any_peer", "call_remote", "reliable")
-	func report(seat: int, tick: int, rev: int, cells: PackedByteArray, world: Dictionary):
+	func report(seat: int, tick: int, rev: int, cells: PackedByteArray, world: Dictionary, works: Array):
 		if multiplayer.is_server():
-			reports[multiplayer.get_remote_sender_id()] = [seat, tick, rev, cells, world]
+			reports[multiplayer.get_remote_sender_id()] = [seat, tick, rev, cells, world, works]
 
 
 var net = MatchLink.new()
@@ -42,6 +47,8 @@ var checked := false
 var done := false
 var initial := PackedByteArray()
 var first_rev := -1
+var first_plot_rev := -1
+var quoted_cells := PackedInt32Array()
 var observed_claims := 0
 var custom := false
 var loaded := false
@@ -153,15 +160,20 @@ func close_menu():
 	if game.s.who.size() != count or game.s.build.size() != count:
 		fail("snapshot does not cover all settlements")
 		return
+	# This fixture deliberately has no nickname property.
+	if game.s.names.count("") != game.seats or game.country(me) != game.title(game.capital(me)):
+		fail("unnamed players must use localised capital names")
+		return
 	if custom and (world.classic or world.kind != "wall" or world.seed != 123 or world.name != "Test"):
 		fail("host world metadata missing or incorrect")
 		return
 	first_rev = game.s.land_rev
+	first_plot_rev = game.plot_revision
 	initial = game.s.land.duplicate()
 
 
 func extension(seat: int) -> Rect2:
-	var capital: Vector2 = game.map_data.sites[game.capital(seat)]
+	var capital: Vector2 = game.positions[game.capital(seat)]
 	if custom:
 		# The 49.5-unit radius ends between the centres at +48 and +51.
 		# Include the last owned cell and only one cell of the next tile.
@@ -181,6 +193,31 @@ func send_claim():
 		]
 	)
 	submitted = true
+	# In the duel the guest draws a two-point line inside the same strip.
+	# The other fixtures retain closed contours, including a one-cell claim.
+	var line := not custom and seats == 2 and me == 1
+	if line:
+		points = PackedVector2Array([rect.get_center() - Vector2(8, 0), rect.get_center() + Vector2(8, 0)])
+	if net.play_claim(points.slice(0, 1)):
+		fail("single point accepted as a border")
+		return
+	var preview: Dictionary = game.frontier.preview(game, me, points)
+	if preview.err or preview.stroke != line:
+		fail("expected a valid line or closed border preview")
+		return
+	quoted_cells = preview.cells
+	if not custom:
+		var point: Vector2 = WORK_POINTS[me]
+		if net.play_work(0, point) or net.play_work(5, point) or net.play_work(1, Vector2(NAN, 0)):
+			fail("invalid work order accepted")
+			return
+		if me == 1:
+			net._work.rpc_id(1, 5, point)
+			net._work.rpc_id(1, 4, Vector2.INF)
+			net._work.rpc_id(1, "4", point)
+		if not net.play_work(WORK_KINDS[me], point):
+			fail("could not place worksite")
+			return
 	if custom and me == 1 and not net.play(Game.BUILD, LAST_SITE, 1):
 		fail("could not send building order to last village")
 		return
@@ -205,9 +242,27 @@ func simulate():
 
 
 func verify_land():
+	if game.plot_revision != first_plot_rev or not game.s.plots.is_empty():
+		fail("a border update rebuilt town roads")
+		return
 	if custom and (game.s.who[LAST_SITE] != 1 or game.s.build[LAST_SITE] != 1):
 		fail("last-village building or owner did not synchronise")
 		return
+	if not custom:
+		var seen := []
+		for work in game.s.works:
+			var f: int = work.f
+			if (
+				f < 0 or f >= seats or f in seen or work.kind != WORK_KINDS[f]
+				or work.pos != WORK_POINTS[f] or work.home != game.capital(f) or work.end > game.s.t
+				or (work.kind == 4 and work.launch == work.pos)
+			):
+				fail("worksite, owner, launch or completion mismatch")
+				return
+			seen.append(f)
+		if seen.size() != seats:
+			fail("missing worksite")
+			return
 	var suffix = " переходит под управление бота" if host_side else ""
 	var prefix = "" if host_side else "A bot now controls "
 	if not game.s.log or game.event_text(game.s.log[0]) != prefix + game.title(game.capital(0)) + suffix:
@@ -231,11 +286,18 @@ func verify_land():
 			fail("changed cell outside seat %d's outline: %s" % [f, center])
 			return
 		growth[f] += 1
+	if growth[me] != quoted_cells.size():
+		fail("claim differs from its preview")
+		return
+	for idx in quoted_cells:
+		if cells[idx] != me + 1:
+			fail("missing previewed cell %d" % idx)
+			return
 	for seat in seats:
 		if growth[seat] <= 0:
 			fail("no new land for seat %d" % seat)
 			return
-		var capital: Vector2 = game.map_data.sites[game.capital(seat)]
+		var capital: Vector2 = game.positions[game.capital(seat)]
 		if custom:
 			var tile := Vector2i(floori(capital.x / 9) + 6, floori(capital.y / 9))
 			if not game.map_data.tiles[tile.y * W + tile.x] or growth[seat] != 1:
@@ -257,7 +319,7 @@ func verify_land():
 	print("PASS %s seat %d t=%d rev=%d growth=%s" % [marker, me, game.s.t, game.s.land_rev, growth])
 	checked = true
 	if not host_side:
-		receipts.report.rpc_id(1, me, game.s.t, game.s.land_rev, cells, game.map_data.to_wire())
+		receipts.report.rpc_id(1, me, game.s.t, game.s.land_rev, cells, game.map_data.to_wire(), game.s.works)
 
 
 func compare_reports():
@@ -275,6 +337,9 @@ func compare_reports():
 			return
 		if report[4] != game.map_data.to_wire():
 			fail("seat %d diverged from host terrain, sites or metadata" % seat)
+			return
+		if report[5] != game.s.works:
+			fail("seat %d diverged from host worksites" % seat)
 			return
 	print("PASS %s server %d: identical map and %d land bytes" % [marker, seats, game.s.land.size()])
 	done = true

@@ -1,44 +1,39 @@
 extends RefCounted
-## Farms are grown around a central yard. Endpoints are placed once on local dry ground.
+## The first six work sites match Hearth.role. The housing lots fill outwards.
 const H = preload("res://hearth.gd")
-const M = preload("res://basin.gd")
+const WORK = ["stack", "logs", "wagon", "market", "fire", "hive", "well"]
+const OUTBOUND = [0, 5, 5, 1, 2, 0]
+const RETURNING = [3, 4, 5, 1, 2, 0]
+const LAYOUT = [
+	Vector2(-39, 18),
+	Vector2(40, 13),
+	Vector2(20, 24),
+	Vector2(-17, 26),
+	Vector2(2, 16),
+	Vector2(40, 29),
+	Vector2(-23, 10)
+]
+const WIDTHS = [8, 7, 8, 10, 4, 6, 6]
+# Reserve the actual bends of the roads and the lanes walked by residents.
+# Each bit is one possible centre of a house, expanded for half its footprint.
+const SIDE := 84
+const AREA := Rect2i(0, 0, SIDE * 2 + 1, SIDE * 2 + 1)
+const LOT := Vector2i(6, 5)
+const LIMIT := 21
+const SHIFTS := [Vector2i.ZERO, Vector2i(0, -4), Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4)]
+
 var art = {}
 var spots = []
 var _offsets: Array[Vector2] = []
+var _extra: Array[Vector2] = []
+var _blocks: Array[Vector2i] = []
+var _routes := {}
+var _revision := -1
+var _works := 0
+var _bay: Image
+var _dry_bay := BitMap.new()
 var actors = []
-var tick = 0.
-const DETAILS = [
-	"stack",
-	"logs",
-	"wagon",
-	"market",
-	"fire",
-	"hive",
-	"well",
-	"hut0",
-	"hut1",
-	"hut2",
-	"hut3",
-	"hut0",
-	"hut3",
-	"hut1"
-]
-const LAYOUT = [
-	[-29, 15],
-	[32, -10],
-	[23, 15],
-	[-13, 19],
-	[7, 12],
-	[35, 19],
-	[-17, 10],
-	[-33, -4],
-	[29, 5],
-	[-24, -18],
-	[19, 25],
-	[-4, 29],
-	[13, -24],
-	[-31, 24]
-]
+var tick := 0.
 
 
 func _load_art():
@@ -55,7 +50,6 @@ func _load_art():
 		"wagon",
 		"scaff",
 		"hive",
-		"net",
 		"well",
 		"stack"
 	]:
@@ -72,66 +66,315 @@ func setup(sea):
 	if art.is_empty():
 		_load_art()
 	spots.resize(sea.sites.size())
+	_routes.clear()
+	_revision = -1
+	_works = 0
+	if sea.classic and not _bay:
+		_bay = sea.terrain.get_image()
+		_dry_bay.create_from_image_alpha(sea._coast, 0.)
 	if _offsets.is_empty():
-		for a in range(-16, 17, 3):
-			for b in range(-16, 17, 3):
+		for a in range(-16, 17, 4):
+			for b in range(-16, 17, 4):
 				_offsets.append(Vector2(a, b))
 		_offsets.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+		# Coastal fallback sites on the flanks or further inland.
+		for y in [12, 24, 36, 48, 0, -12]:
+			for x in [0, -14, 14, -28, 28, -42, 42, -56, 56]:
+				_extra.append(Vector2(x, y))
+		for row in range(-6, 7):
+			for col in range(-5, 6):
+				var q := Vector2i(col * 14 + posmod(row * 5, 9) - 4, row * 12)
+				if q.length_squared() < 76 * 76:
+					_blocks.append(q)
+		_blocks.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
 
 
-# Place only occupied settlements as they enter the detailed view. Nearby
-# candidates come first, so clear terrain usually needs just a few tests.
-func _place(sea, i):
-	var row = []
-	var p = sea.sites[i]
-	var big = i in sea.map_data.capitals
-	var mirror = 1 if i % 3 == 0 or i % 3 == 1 else -1
-	for j in LAYOUT.size():
-		var wanted = p + Vector2(LAYOUT[j][0] * mirror, LAYOUT[j][1]) * (1.13 if big else .89)
-		var best = wanted
-		var grade = INF
-		for offset in _offsets:
-			if offset.length_squared() >= (grade + .71) * (grade + .71):
-				break
-			var q = (wanted + offset).round()
-			var score = wanted.distance_to(q)
-			if score >= grade:
-				continue
-			if not solid(sea, i, q):
-				continue
-			if not solid(sea, i, q + Vector2(4, -3)) or not solid(sea, i, q + Vector2(-4, 1)):
-				continue
-			var delta = q - p
-			if abs(delta.x) < (28 if big else 18) and delta.y < 7 and delta.y > -25:
-				score += 70.
-			if abs(delta.x - (31 if big else 17)) < 11 and absf(delta.y) < 14:
-				score += 50.
-			for other in row:
-				if score >= grade:
-					break
-				score += (maxf(0., 13. - Vector2(q.x - other.x, (q.y - other.y) * 1.3).length()) * 4.)
-			if score < grade:
-				grade = score
-				best = q
-		if grade == INF:
-			for l in 15:
-				best = best.lerp(p, .16)
-				if solid(sea, i, best.round()):
-					break
-			if not sea.classic and not solid(sea, i, best.round()):
-				best = p
-		row.append(best.round())
-	spots[i] = row
+# A freely placed village can straddle several of the original map regions.
+func solid(sea, _i, p: Vector2) -> bool:
+	return (
+		p.is_finite()
+		and p.x >= 0
+		and p.y >= 0
+		and p.x < sea.world_size.x
+		and p.y < sea.world_size.y
+		and not sea._water(Vector2i(p))
+	)
 
 
-func solid(sea, i, p):
+# Keep both neighbours on their own side of the bisector, even when the other
+# yard has never entered the view. Reserve the other town's actual core too.
+func _room(q: Vector2, half: Vector2, borders: Array) -> bool:
+	for border in borders:
+		var normal: Vector2 = border[0]
+		if q.dot(normal) + half.dot(normal.abs()) >= border[1]:
+			return false
+		if border[2].intersects(Rect2(q - half, half * 2)):
+			return false
+	return true
+
+
+func _dry(sea, q: Vector2, half: Vector2i) -> bool:
 	if not sea.classic:
-		return sea.region_at(p) == i
-	var q = Vector2i(p - M.BOUNDS[i])
-	var img = sea.masks[i]
-	if q.x < 0 or q.y < 0 or q.x >= img.get_width() or q.y >= img.get_height():
+		return sea._clear_patch(Vector2i(q), half, true)
+	var a := Vector2i(q) - half
+	var b := Vector2i(q) + half
+	if a.x < 0 or a.y < 0 or b.x >= sea.world_size.x or b.y >= sea.world_size.y:
 		return false
-	return img.get_pixelv(q).a > .05
+	a += sea.Landscape.MARGIN
+	b += sea.Landscape.MARGIN
+	for y in range(a.y, b.y + 1):
+		for x in range(a.x, b.x + 1):
+			if not _dry_bay.get_bit(x, y):
+				return false
+	return true
+
+
+# Cache the walked path together with the building. The bend joins the lane
+# in front of the doors. Test the whole lane, including concave shorelines.
+func _lane(sea, i, start: Vector2, stop: Vector2, outer: bool) -> PackedVector2Array:
+	var bend := start.lerp(stop, .5)
+	if outer:
+		bend = Vector2(stop.x, start.y + 9)
+	else:
+		bend.y = minf(bend.y, start.y + 6)
+	for mid in [bend.round(), start.lerp(stop, .5).round()]:
+		var route := PackedVector2Array([start, mid, stop])
+		var dry := true
+		for k in 2:
+			var a := route[k]
+			var b := route[k + 1]
+			var steps := maxi(1, ceili(a.distance_to(b)))
+			for j in range(1, steps + 1):
+				if not solid(sea, i, a.lerp(b, float(j) / steps).round()):
+					dry = false
+					break
+			if not dry:
+				break
+		if dry:
+			return route
+	return PackedVector2Array()
+
+
+func _block(mask: BitMap, box: Rect2i):
+	if AREA.intersects(box):
+		mask.set_bit_rect(AREA.intersection(box), true)
+
+
+# Use the same spatial bins as Sea. Baking an entire map-sized collision
+# buffer or scanning every road once per town stalls the largest worlds.
+func _route_index(sea):
+	_routes.clear()
+	_revision = sea.model.plot_revision
+	for route in sea.paths.values():
+		sea._index_area(_routes, Rect2i(route.bounds.grow(SIDE)), route)
+		# A newly founded settlement can move one end of a painted atlas road.
+		if route.index >= sea.map_data.edges.size():
+			continue
+		var a: Vector2 = sea.map_data.sites[route.from]
+		var b: Vector2 = sea.map_data.sites[route.to]
+		if a == route.a and b == route.b:
+			continue
+		var bounds := Rect2(a, b - a).abs().grow(28)
+		var original := {
+			"a": a, "b": b, "index": route.index, "bounds": bounds, "steps": maxi(1, roundi(a.distance_to(b)))
+		}
+		sea._index_area(_routes, Rect2i(bounds.grow(SIDE)), original)
+
+
+func _streets(sea, p: Vector2, roads: Array, occupied: Array) -> BitMap:
+	var mask := BitMap.new()
+	mask.create(AREA.size)
+	var origin := Vector2i(p) - Vector2i(SIDE, SIDE)
+	for box in occupied:
+		_block(mask, Rect2i(box.position - Vector2(origin + LOT), box.size + Vector2(LOT * 2)))
+	for way in roads:
+		for k in range(1, way.size()):
+			var a: Vector2 = way[k - 1]
+			var b: Vector2 = way[k]
+			var steps := maxi(1, ceili(a.distance_to(b) / 4.))
+			for n in steps + 1:
+				var xy := Vector2i(a.lerp(b, float(n) / steps).round()) - origin
+				_block(mask, Rect2i(xy - Vector2i(9, 8), Vector2i(19, 17)))
+	var area := Rect2(origin, AREA.size)
+	if _revision != sea.model.plot_revision:
+		_route_index(sea)
+	for route in _routes.get(Vector2i(p) / sea.BLOCK, []):
+		if not route.bounds.intersects(area):
+			continue
+		var near := Geometry2D.get_closest_point_to_segment(p, route.a, route.b)
+		if p.distance_squared_to(near) > 145. * 145.:
+			continue
+		var at := roundi(near.distance_to(route.a))
+		var length: int = route.steps
+		for k in range(maxi(0, at - 136), mini(length, at + 136) + 1, 4):
+			var point: Vector2 = sea._path_point(route, float(k) / length)
+			_block(mask, Rect2i(Vector2i(point) - origin - Vector2i(9, 8), Vector2i(19, 17)))
+	return mask
+
+
+# Nearest rows fill first. Vary the setbacks a little, leaving a strip of dirt
+# below every door. A smaller town can keep growing on the inland side.
+func _lots(sea, i, p: Vector2, plan, occupied, borders):
+	var mask := _streets(sea, p, plan.roads, occupied)
+	var homes := PackedVector2Array()
+	var paths := PackedVector2Array()
+	for step in _blocks:
+		var center := step + Vector2i(0, posmod(step.x + i, 3) - 1)
+		for shift in SHIFTS:
+			var index: Vector2i = center + shift + Vector2i(SIDE, SIDE)
+			if mask.get_bitv(index):
+				continue
+			var q: Vector2 = p + Vector2(center + shift)
+			if not _room(q, Vector2(LOT), borders) or not _dry(sea, q, LOT):
+				continue
+			if sea.classic:
+				# Painted rock faces are grey or snow-white, unlike grass and sand.
+				var c := _bay.get_pixelv(Vector2i(q) + sea.Landscape.MARGIN)
+				if c.b > c.g * .8 or (c.r > c.g and c.b > c.g * .73):
+					continue
+			elif (
+				sea._tiles[int(q.y) / sea.cell_size * sea.GRID.x + int(q.x) / sea.cell_size]
+				== sea.Landscape.ROCK
+			):
+				continue
+			var door := q + Vector2(0, 6)
+			var next := p + Vector2.DOWN * 4
+			for point in homes:
+				if door.distance_squared_to(point) < door.distance_squared_to(next):
+					next = point
+			var lane := door
+			if door.distance_squared_to(next) < 33 * 33:
+				lane = next
+				var length := ceili(door.distance_to(next))
+				for n in range(length + 1):
+					if not solid(sea, i, door.lerp(next, float(n) / maxi(1, length)).round()):
+						lane = door
+						break
+			paths.append(lane)
+			homes.append(door)
+			_block(mask, Rect2i(index - Vector2i(12, 10), Vector2i(25, 21)))
+			break
+		if homes.size() >= LIMIT:
+			break
+	plan.homes = homes
+	plan.paths = paths
+
+
+func _borders(sea, i, p: Vector2) -> Array:
+	var borders := []
+	var plots: Dictionary = sea.model.s.plots
+	for other in sea.sites.size():
+		if i == other:
+			continue
+		if sea.model.s.who[other] < 0 and other != sea.model.BEACON and not plots.has(other):
+			continue
+		var center: Vector2 = sea.sites[other]
+		if p.distance_squared_to(center) > 210. * 210.:
+			continue
+		var normal: Vector2 = sea.sites[i].direction_to(center)
+		var core := Rect2(-21, -28, 51, 32)
+		if other in sea.map_data.capitals:
+			core = Rect2(-33, -39, 77, 46)
+		elif other == sea.model.BEACON:
+			core = Rect2(-15, -42, 30, 43)
+		core.position += center
+		borders.append([normal, normal.dot((sea.sites[i] + center) * .5), core])
+	return borders
+
+
+func _place(sea, i):
+	var p: Vector2 = sea.sites[i].round()
+	if not solid(sea, i, p):
+		p = sea.sites[i].floor()
+	var home: bool = i in sea.map_data.capitals
+	var mirror := -1 if i % 3 == 2 else 1
+	var borders := _borders(sea, i, p)
+	var gate := p + Vector2.DOWN * (6 if home else 4)
+	while gate.y > p.y and not solid(sea, i, gate):
+		gate.y -= 1
+	var marks := PackedVector2Array()
+	var roads := []
+	var order := []
+	var space := []
+	var occupied := []
+	for work in sea.model.s.get("works", []):
+		if p.distance_squared_to(work.pos) < 110. * 110.:
+			occupied.append(Rect2(work.pos - Vector2(14, 26), Vector2(28, 29)))
+	for j in WORK.size():
+		var offset: Vector2 = LAYOUT[j]
+		offset.x *= mirror
+		if home:
+			offset *= Vector2(1.19, 1.1)
+		var target := (p + offset).round()
+		var width: int = WIDTHS[j]
+		var height: int = [11, 7, 9, 14, 8, 9, 13][j]
+		var placed := Vector2.INF
+		var road := PackedVector2Array()
+		for attempt in _offsets.size() + _extra.size():
+			var fallback := attempt >= _offsets.size()
+			var q := p + _extra[attempt - _offsets.size()] if fallback else target + _offsets[attempt]
+			var d := q - p
+			if d.y < (12 if home else 8) and absf(d.x) < (52 if home else 40):
+				continue
+			if not solid(sea, i, q) or not _room(q - Vector2(0, 3), Vector2(width, 9), borders):
+				continue
+			var box := Rect2(q - Vector2(width, height), Vector2(width * 2, height + (9 if j == 0 else 1)))
+			var free := true
+			for area in occupied:
+				if area.intersects(box):
+					free = false
+					break
+			if not free:
+				continue
+			var ground := q + Vector2.DOWN * (3 if j == 0 else 0)
+			if not _dry(sea, ground, Vector2i(width, 6 if j == 0 else 3)):
+				continue
+			if j < 6:
+				var start := gate + Vector2(signf(d.x) * (9 if j in [0, 1, 5] else 3), 0)
+				if not solid(sea, i, start) or not _room(start, Vector2(3, 3), borders):
+					start = gate
+				var stop := q + Vector2(-signf(d.x) * (6 if j in [1, 2, 5] else 0), 4)
+				if j == 4:
+					start = q
+					stop = q + Vector2(0, 11)
+				if not _room(stop, Vector2(4, 4), borders) or not solid(sea, i, stop):
+					continue
+				road = _lane(sea, i, start, stop, j == 5 or d.y <= 0)
+				if road.is_empty():
+					continue
+			placed = q
+			occupied.append(box)
+			order.append(j)
+			break
+		marks.append(placed)
+		if j < 6:
+			# On a narrow coast a workshop may fit only inside the town.
+			# Keep its resident visible along a short dry walk to the porch.
+			if road.is_empty():
+				for sign_x in [-1 if j % 2 else 1, 1 if j % 2 else -1]:
+					var end := gate + Vector2(sign_x * (7 + j), 2 + j)
+					if not _room(end, Vector2(4, 4), borders):
+						continue
+					road = _lane(sea, i, gate, end, false)
+					if not road.is_empty():
+						break
+			roads.append(road)
+			var roomy := false
+			if not road.is_empty() and placed.is_finite():
+				var mid := (road[1] + road[2]) * .5
+				var half := Vector2i(((road[1] - road[2]) * .5).abs().ceil()) + Vector2i(7, 5)
+				roomy = _room(mid, Vector2(half), borders) and _dry(sea, mid.round(), half)
+			space.append(roomy)
+	order.sort_custom(func(a, b): return marks[a].y < marks[b].y)
+	var plan := {
+		"marks": marks, "roads": roads, "order": order, "space": space, "target": -1, "built": 0, "since": 0.
+	}
+	occupied.append(
+		Rect2(p - Vector2(34, 43), Vector2(79, 50)) if home else Rect2(p - Vector2(21, 30), Vector2(52, 34))
+	)
+	occupied.append(Rect2(p - Vector2(9, 54 if home else 35), Vector2(20, 25)))
+	_lots(sea, i, p, plan, occupied, borders)
+	spots[i] = plan
 
 
 func img(sea, key, pt, flip = false, tint = Color.WHITE):
@@ -145,110 +388,264 @@ func img(sea, key, pt, flip = false, tint = Color.WHITE):
 
 func begin(sea):
 	actors.clear()
+	if spots.size() != sea.sites.size():
+		spots.resize(sea.sites.size())
+	var works: Array = sea.model.s.get("works", [])
+	if _works != works.size():
+		for k in range(_works, works.size()):
+			for i in spots.size():
+				if spots[i] != null and sea.sites[i].distance_squared_to(works[k].pos) < 110. * 110.:
+					spots[i] = null
+		_works = works.size()
 	tick = sea.app.now() if sea.app.running or sea.app.page in ["title", "watch"] else sea.clock
+
+
+# Each strip is cut as the first farmer reaches it. New shoots mature before
+# the next visit. The same paused clock drives both the crop and the worker.
+func _field(sea, q: Vector2, phase: float):
+	for row in 5:
+		var base := q + Vector2(row * 3 - 8, 5 - row)
+		var age := fposmod(phase - (.32 + row * .05), 1.)
+		var height := 0 if age < .24 else 1 if age < .55 else 2
+		var tip := Color("f6cd65") if age > .72 else Color("b7c85d")
+		sea.line(base, base + Vector2(5, 4), Color("785534af"), 2)
+		if height == 0:
+			continue
+		for k in 3:
+			var foot := base + Vector2(2 * k, 2 * k)
+			sea.line(foot, foot + Vector2.UP * height, Color("879144"))
+			sea.draw_rect(Rect2(foot + Vector2.UP * height, Vector2(2, 1)), tip)
+
+
+# Loose sheaves and split timber fill a parcel. Finished loads remain visible
+# until Hearth actually sends them, including during a break in the route.
+func _stock(sea, v, q: Vector2, k: int):
+	var count: int = v.work[k]
+	var full: int = mini(v.gifts[k], 2)
+	var base := q + Vector2(-5, 0)
+	for n in count:
+		var a := base + Vector2(0, -n * 2)
+		sea.draw_rect(Rect2(a, Vector2(6, 2)), Color("5e3829") if k else Color("946229"))
+		sea.line(a, a + Vector2(5, 0), Color("c08b53") if k else Color("f5cb65"))
+		sea.draw_rect(
+			Rect2(a + Vector2(4 if k else 2, 0), Vector2(1, 2)), Color("f5d797") if k else Color("86572e")
+		)
+	for n in full:
+		var a := base + Vector2(6, -4 - 4 * n)
+		sea.draw_rect(Rect2(a, Vector2(5, 5)), Color("482e23"))
+		sea.draw_rect(Rect2(a + Vector2.ONE, Vector2(3, 3)), Color("ac7347") if k else Color("e0b564"))
+		sea.draw_rect(Rect2(a + Vector2(1, 1), Vector2(3, 1)), Color("f0d690"))
+		sea.draw_rect(Rect2(a + Vector2(2, 1), Vector2(1, 3)), Color("806039"))
+
+
+func _yard_ground(sea, i, plan, stage, v):
+	var worn: bool = stage >= 2
+	var time: float = floorf(tick) if v.alert >= 0 else tick
+	for j in 6:
+		var road: PackedVector2Array = plan.roads[j]
+		if road.is_empty() or j == 4 or not plan.marks[j].is_finite():
+			continue
+		if j < 2 or stage > 0:
+			sea.draw_polyline(road, Color("9b723f70"), 3. if worn else 2.)
+			sea.draw_polyline(road, Color("e5c78c9e") if worn else Color("dbad6b80"), 1.)
+		if j == 0 and sea.detail >= 1.05:
+			_field(sea, plan.marks[0], H.phase(v, 0, time))
+	var job = sea.model.job_at(i)
+	if job and job.kind == sea.model.BUILD:
+		var annex: Vector2 = sea.sites[i] + Vector2(31 if i in sea.map_data.capitals else 17, 2)
+		if solid(sea, i, annex):
+			img(sea, "scaff", annex)
+
+
+# The order of lots is stable. Only new homes go through framing, and work
+# stops on the very same clock as production when the town is under attack.
+func _grow(plan, stage: int, v, elapsed: float):
+	var supplies: int = maxi(0, v.saved - H.STAGE_DELIVERIES[maxi(0, stage - 1)])
+	var need: int = [0, 1, 7, 14][stage] + (v.n - 5) / 3 + supplies / 2
+	var count := mini(plan.homes.size(), mini([0, 6, 13, LIMIT][stage], need))
+	if count == plan.target:
+		return
+	if plan.target < 0:
+		plan.built = count
+		if v.prosper > 0 and tick - v.last < 8.:
+			plan.built = maxi(0, count - 1)
+	else:
+		plan.built = mini(count, plan.target)
+	plan.since = floorf(elapsed / 15.) * 15.
+	plan.target = count
+
+
+func _houses(sea, i, plan, stage, back, elapsed):
+	var f: int = sea.model.s.who[i]
+	var owner: Texture2D = sea.sprites["house" + str(f)]
+	var quiet: bool = sea.model.s.villages[i].alert < 0
+	if back:
+		for lot in plan.target:
+			if lot >= plan.built and elapsed - plan.since < (lot - plan.built) * 1.45:
+				break
+			var door: Vector2 = plan.homes[lot]
+			if door != plan.paths[lot]:
+				sea.line(door, plan.paths[lot], Color("cb9c60ad"), 2.)
+	for lot in plan.target:
+		var q: Vector2 = plan.homes[lot] - Vector2.DOWN
+		if (q.y < sea.sites[i].y) != back:
+			continue
+		var age: float = elapsed - plan.since - (lot - plan.built) * 1.45
+		var building: bool = lot >= plan.built and age < 5.
+		if building and age < 0.:
+			continue
+		sea.line(q + Vector2(-5, 1), q + Vector2(6, 1), Color("bb8c55ab"), 2)
+		sea.line(q + Vector2(-5, 0), q + Vector2(5, 0), Color("2834288a"), 2)
+		var rect := Rect2(q - Vector2(6, 10), Vector2(12, 10))
+		if building:
+			var rows := mini(17, 5 + int(age * 6))
+			var height := roundi(rows * 10. / 17.)
+			sea.draw_texture_rect_region(
+				art.scaff, Rect2(q - Vector2(6, height), Vector2(12, height)), Rect2(0, 17 - rows, 19, rows)
+			)
+			continue
+		var chimney := Vector2.ZERO
+		if stage >= 2 and (lot % 4 == 0 or (stage == 3 and lot % 4 == 1)):
+			sea.draw_texture_rect(owner, rect, false)
+			chimney = Vector2(2, -9)
+		else:
+			var kind: int = (lot * 3 + i + lot / 4) % 4
+			sea.draw_texture_rect(art["hut" + str(kind)], rect, false)
+			if kind in [0, 2]:
+				chimney = Vector2(2 if kind == 0 else -1, -9)
+		if quiet and sea.detail >= 1.6 and chimney != Vector2.ZERO and lot % 5 == 0:
+			sea.smoke(q + chimney)
 
 
 func yard(sea, i, back):
 	var v = sea.model.s.villages[i]
-	var home = i == sea.model.capital(sea.model.s.who[i])
+	var stage := H.stage(v)
 	if spots[i] == null:
 		_place(sea, i)
-	var p = sea.sites[i]
-	var mark = spots[i]
-	var q
-	var n = mini(14, (10 if home else 7) + int(v.prosper * .65))
+	var plan: Dictionary = spots[i]
+	var elapsed: float = (floorf(tick) if v.alert >= 0 else tick) - v.born - v.paused
 	if back:
-		for j in range(n):
-			if j in [0, 1, 3, 5, 7, 9, 10, 11, 12, 13]:
-				sea.line(p + Vector2(0, 3), mark[j], Color("af814ba3"), 2)
-				sea.line(p + Vector2(0, 3), mark[j], Color("e0b363b5"))
-		# Ripe, cut, newly growing crops alternate in strips.
-		q = mark[0]
-		for j in 9 if sea.classic or sea.model.is_crop(i) else 0:
-			var pos = q + Vector2(j - 6, 3 - floor(j * .3))
-			var gold = fposmod((tick - v.born - v.paused) + j * .7 + i * 2, 15.)
-			var height = 0 if gold < 4. else 1 if gold < 8. else 2
-			var c = Color("e7b348") if gold > 9. else Color("9bb649")
-			sea.line(pos, pos + Vector2(4, 4), Color("876131"))
-			if height > 0 and j % 2 == 0:
-				for k in 4:
-					var foot = pos + Vector2(k, k)
-					sea.line(foot, foot + Vector2(0, -height), c)
-		var j = sea.model.job_at(i)
-		if j and j.kind == 1:
-			img(sea, "scaff", p + Vector2(31 if home else 17, 2))
-	for j in range(n):
-		q = mark[j]
-		if (q.y < p.y) != back:
+		_grow(plan, stage, v, elapsed)
+		_yard_ground(sea, i, plan, stage, v)
+	_houses(sea, i, plan, stage, back, elapsed)
+	for j in plan.order:
+		var q: Vector2 = plan.marks[j]
+		if (q.y < sea.sites[i].y) != back:
 			continue
-		var kind = DETAILS[j]
-		if j == 4:
-			kind = "fire" + str(int(tick * 5 + i) % 3)
-		if j == 3 and not home and v.prosper < 1:
-			kind = "well"
-		if j == 6 and not home and v.prosper < 1:
+		if j == 6 and stage == 0:
 			continue
-		if j >= 7:
-			kind = "hut" + str((j + i) % 4)
-		if j > 7 and j == n - 1 and v.prosper > 0 and tick - v.last < 8.:
-			kind = "scaff"
-		if sea.detail < 1.18 and not home and j in [2, 5, 6]:
+		if sea.detail < 1.05 and j in [2, 5, 6]:
 			continue
 		sea.line(q - Vector2(3, 0), q + Vector2(5, 0), Color("1d302988"), 2.)
-		img(sea, kind, q)
 		if j == 4:
-			var spark = fposmod(tick * 1.6 + i, 1.)
-			sea.draw_rect(
-				Rect2((q + Vector2(sin(spark * 6), -6 - 6 * spark)).round(), Vector2.ONE),
-				Color(1., .78, .3, 1. - spark)
+			img(
+				sea,
+				"fire" + str(int(tick * 5 + i) % 3),
+				q,
+				false,
+				Color.WHITE if v.alert < 0 else Color("9b8070")
 			)
-		if j >= 7 and j % 2 == 1 and sea.detail > 1.4:
-			sea.smoke(q - Vector2(-3, 10))
-	if back:
+		elif j == 3 and (stage == 0 or v.alert >= 0):
+			# An open counter before the first deliveries, or a folded stall in an alarm.
+			sea.draw_texture_rect_region(
+				art.market, Rect2(q - Vector2(9, 6), Vector2(19, 6)), Rect2(0, 8, 19, 6)
+			)
+		else:
+			img(sea, WORK[j], q)
+		if sea.detail >= 1.5 and j < 2:
+			_stock(sea, v, q + Vector2(0, 2), j)
+	if not back:
+		_residents(sea, i, plan, v)
+
+
+func _residents(sea, i, plan, v):
+	var alarm: bool = v.alert >= 0
+	var elapsed: float = tick - (v.alert if alarm else v.safe)
+	if alarm and elapsed >= 2.:
 		return
+	var leaving: bool = not alarm and v.safe >= 0 and elapsed < 1.8
+	var work_time: float = floorf(tick) if alarm else tick
 	for h in v.n:
-		var role = H.role(v, h)
-		var a = H.phase(v, h, tick)
-		var source = p + Vector2((h % 3 - 1) * 6, 6)
-		if h >= 7 and n > 7:
-			source = mark[7 + (h - 7) % (n - 7)] + Vector2(0, 1)
-		var destination = mark[role] + Vector2(2 * ((h / 6) % 3 - 1), 3)
-		if role == 4:
-			destination = mark[4] + Vector2(4 * sin(tick * .91 + h), 3 * cos(tick * 1.04 + h))
-		var skin = [0, 5, 5, 1, 2, 0][role]
-		var load_skin = [3, 4, 5, 1, 2, 1][role]
-		var u = minf(1., a / .32) if a < .57 else clampf(1. - (a - .57) / .37, 0., 1.)
-		var active = a < .32 or a >= .57 and a < .94
-		var face_left = (destination.x < source.x) != (a > .57)
-		if a >= .57:
-			skin = load_skin
-		var pt = source.lerp(destination, u)
-		pt.y += sin(PI * u) * (2.0 + 1.4 * (h % 4))
-		if v.alert >= 0:
-			var delay = tick - v.alert
-			pt = pt.lerp(p + Vector2(0, 4), smoothstep(0., 2., delay))
-			if delay > 2. and h > 1:
-				continue
-			active = delay < 2.
-		elif v.safe >= 0 and tick - v.safe < 1.5:
-			pt = (p + Vector2(0, 4)).lerp(pt, smoothstep(0., 1.5, tick - v.safe))
-		var step = int(tick * 5 + h) % 2 if active else 0
-		if active:
-			pt.y += step * .7
-		elif a < .57:
-			pt.y += round(sin(tick * 5 + h) * .8)
-		if h >= 5 and sea.detail < 1.3:
+		var chosen: bool = not sea.app.citizen.is_empty() and sea.app.citizen == [i, h]
+		if not chosen and (sea.detail < 1. and h >= 3 or sea.detail < 1.45 and h >= 6):
 			continue
-		if not solid(sea, i, pt if sea.classic else pt.round()):
-			pt = source if sea.classic or solid(sea, i, source.round()) else p
-		actors.append([pt.round(), skin, step, face_left, i, h])
+		var role: int = H.role(v, h)
+		var road: PackedVector2Array = plan.roads[role]
+		if road.is_empty():
+			continue
+		var a: float = H.phase(v, h, work_time)
+		var returning := a >= .57
+		var busy := a >= .32 and not returning and not alarm and not leaving
+		var u := clampf((.94 - a) / .37 if returning else a / .32, 0., 1.)
+		var spread := float(h % 5) * .09
+		if alarm:
+			u *= 1. - smoothstep(0., 1.6 + spread, elapsed)
+			if u < .01:
+				continue
+		elif leaving:
+			u *= smoothstep(spread, 1.8, elapsed)
+		var moving := u > 0 and u < 1.
+		var k := 0 if u < .5 else 1
+		var inward := alarm or returning and not leaving
+		var delta := Vector2(0, h / 6 % 3 * 2)
+		if role == 0:
+			delta.x = lerpf(-5., 5., smoothstep(.32, .57, a))
+		elif role == 4:
+			var side := -1 if h % 4 < 2 else 1
+			var angle := TAU * clampf((a - .32) / .25, 0., 1.)
+			delta = Vector2(side * 6 * cos(angle), 3 * sin(angle))
+			moving = moving or busy
+		if not plan.space[role]:
+			delta = Vector2.ZERO
+		var end := road[k + 1] + (delta if k == 1 else Vector2.ZERO)
+		var pt := road[k].lerp(end, u * 2. - k).round()
+		var face_left := (end.x < road[k].x) != inward
+		if end.x == road[k].x:
+			face_left = (road[2].x < road[0].x) != inward
+		if busy and plan.marks[role].is_finite():
+			if role == 4:
+				face_left = delta.y * (-1 if h % 4 < 2 else 1) > 0
+			else:
+				face_left = role != 0 and plan.marks[role].x < pt.x
+		if not solid(sea, i, pt):
+			continue
+		var loaded := returning and a < .94 and not alarm
+		var skin: int = RETURNING[role] if loaded else OUTBOUND[role]
+		var step := int(tick * (8 if alarm or role == 4 else 5) + h) % 2 if moving else 0
+		var action := role if busy else 6 if loaded and role == 5 else -1
+		actors.append([pt, skin, step, face_left, i, h, action])
+
+
+func _hands(sea, unit):
+	var action: int = unit[6]
+	var side := -1 if unit[3] else 1
+	var beat: float = fposmod(tick * 1.3 + unit[5] * .17, 1.)
+	var hand: Vector2 = unit[0] + Vector2(side * 3, -3)
+	match action:
+		0, 1, 2, 3:
+			var end := hand + Vector2(side * 2, roundf(2. * sin(beat * TAU)))
+			var joint := hand - Vector2(side, 0)
+			sea.draw_rect(Rect2(joint, Vector2(2, 1)), Color("d59a62"))
+			sea.draw_rect(Rect2(hand, Vector2(1, 2)), Color("f6c08a"))
+			sea.draw_rect(Rect2((hand + end) * .5, Vector2(2, 2)), Color("f6c08a"))
+			if action in [1, 2]:
+				sea.line(end, end + Vector2(side, -2), Color("52362b"))
+				sea.line(end + Vector2(-1, -2), end + Vector2(2, -2), Color("a6b3a7"))
+		5:
+			var bee := hand + Vector2(4 * sin(beat * PI * 2), -6 + cos(beat * TAU)).round()
+			sea.draw_rect(Rect2(bee, Vector2(2, 1)), Color("4a3424"))
+			sea.draw_rect(Rect2(bee, Vector2.ONE), Color("f6d15a"))
+		6:
+			sea.draw_rect(Rect2(hand - Vector2.ONE, Vector2(3, 3)), Color("8b4b26"))
+			sea.draw_rect(Rect2(hand - Vector2.ONE, Vector2(2, 2)), Color("ffbd30"))
+			sea.line(hand + Vector2(-1, -2), hand + Vector2(2, -2), Color("ffe3a3"))
 
 
 func finish(sea):
 	actors.sort_custom(func(a, b): return a[0].y < b[0].y)
 	for unit in actors:
 		var p = unit[0]
-		var chosen = sea.app.citizen == [unit[4], unit[5]]
+		var chosen = not sea.app.citizen.is_empty() and sea.app.citizen == [unit[4], unit[5]]
 		if chosen:
 			sea.line(p - Vector2(4, -1), p + Vector2(4, 1), Color("ffde74"), 2)
 			sea.line(p - Vector2(2, 15), p - Vector2(0, 13), Color("ffdf91"), 2)
@@ -256,6 +653,8 @@ func finish(sea):
 		else:
 			sea.line(p - Vector2(2, 0), p + Vector2(3, 0), Color("253c2f98"), 2)
 		img(sea, "villager%d_%d" % [unit[1], unit[2]], p, unit[3])
+		if unit[6] >= 0 and sea.detail >= 1.5:
+			_hands(sea, unit)
 
 
 func nearby(q):

@@ -12,7 +12,7 @@ const ACTIONS = [T.PEACE, T.FOOD, T.GIFT, T.WOOD]
 
 
 func _name(g, f):
-	var title = g.title(g.capital(f))
+	var title = g.country(f)
 	return title if title else L.t("hud.rival") + " " + str(f + 1)
 
 
@@ -28,7 +28,7 @@ func _contacts(g, me):
 	for i in g.reach(me):
 		if i != g.BEACON:
 			nearby[g.s.who[i]] = true
-	var sites = g.map_data.sites
+	var sites = g.positions
 	var home = sites[g.capital(me)]
 	var contacts = []
 	for f in g.seats:
@@ -48,7 +48,7 @@ func _contacts(g, me):
 func _remaining(g, offer):
 	if not offer:
 		return 0
-	var deadline = mini(offer[2], g.open_at) if offer[3] == T.PEACE else offer[2]
+	var deadline = mini(offer[2], g.open_at) if g.s.beacon and offer[3] == T.PEACE else offer[2]
 	return maxi(0, deadline - g.s.t)
 
 
@@ -67,6 +67,9 @@ func _contact(app, rect, contact, selected):
 			status = "←  " + L.t(OFFER_NAMES[offer[3]])
 			tint = app.GOLD
 		status += "  ·  " + str(remaining) + L.t("hud.s")
+	elif g.allied(app.me, f):
+		status = L.t("teams.ally")
+		tint = app.MINT
 	elif g.peace(app.me, f):
 		status = L.t("hud.truce") + "  " + app.fmt(g.s.truce[id] - g.s.t)
 		tint = app.MINT
@@ -167,13 +170,15 @@ func draw(app, other):
 	var id = g.edge(me, other)
 	var truce = g.peace(me, other)
 	var mood = _mood(g.s.relations.get(id, 0))
-	if truce:
+	if g.allied(me, other):
+		mood = L.t("teams.ally")
+	elif truce:
 		mood += L.t("diplomacy.truce_ends_in") + app.fmt(g.s.truce[id] - g.s.t)
 	app.text_at(x - HALF, y + 34, _name(g, other), 25, app.BONE, app.head, 0, HALF - 20)
 	app.text_at(x + HALF, y + 32, mood, 18, app.MINT if truce else app.LOW, app.bold, 2, HALF + 10)
 	var offer = g.s.offers.get(id, [])
 	var remaining = _remaining(g, offer)
-	var left = mini(60, g.open_at - g.s.t)
+	var left = mini(60, g.open_at - g.s.t) if g.s.beacon else 60
 	if remaining > 0:
 		_pending(app, x, y + 54, offer, remaining, left)
 	else:

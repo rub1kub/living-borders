@@ -16,6 +16,9 @@ var tiles := PackedByteArray()
 var spots := []
 var capitals := []
 var _preview: ImageTexture
+var beacon := false
+var team_choice := 0
+const MODES := ["teams.ffa", "teams.two", "teams.coop"]
 var online := false
 var bind_ip := "*"
 var players := 2
@@ -95,6 +98,12 @@ func _resize(new_scale: int, places: Array = [], planned = null):
 	_starts()
 
 
+func team_mode() -> int:
+	if total() < 3 or (team_choice == 2 and (not online or bots == 0)):
+		return 0
+	return team_choice
+
+
 func _starts():
 	capitals = plan.pick(total())
 	_failure = "" if capitals.size() == total() else "atlas.need_land"
@@ -114,6 +123,14 @@ func handle(app, key: String):
 			_resize(value)
 		return
 	match key:
+		"team_0", "team_1", "team_2":
+			var mode := int(key.right(1))
+			if mode == 0 or (total() >= 3 and (mode == 1 or (online and bots > 0))):
+				team_choice = mode
+			return
+		"goal_capitals", "goal_beacon":
+			beacon = key == "goal_beacon"
+			return
 		"players_less", "players_more":
 			players = clampi(players + (1 if key == "players_more" else -1), 2, maximum - bots)
 			_preferred_players = players
@@ -145,6 +162,7 @@ func _key() -> Array:
 
 
 func launch(app, hosting: bool):
+	app.profile.commit(app)
 	if worker != null and (not _cancelled or _draft_key != _key()):
 		return
 	online = hosting
@@ -242,6 +260,8 @@ func _start(app, world, ready_image):
 	_last_key = _draft_key
 	_last_world = weakref(world)
 	app.reset(ready_image)
+	app.game.s.beacon = beacon
+	app.game.set_teams(team_mode(), humans())
 	if online:
 		if app.net.host(players, bots, bind_ip):
 			app.open_menu("lobby")
@@ -261,12 +281,13 @@ func _stepper(a, x, y, key, title, count, minimum, maximum):
 
 
 func draw(a):
-	var frame = Rect2(((a.size - Vector2(962, 574)) * .5).round(), Vector2(962, 574))
+	var frame = Rect2(((a.size - Vector2(962, 706)) * .5).round(), Vector2(962, 706))
 	var x = frame.position.x
 	var y = frame.position.y
 	a.draw_rect(Rect2(Vector2.ZERO, a.size), Color("06141c9c"))
 	a.panel(frame, a.INK, a.LINE, 10)
-	a.text_at(x + 34, y + 57, L.t("menu.multiplayer" if online else "room.solo"), 36, a.BONE, a.head, 0, 650)
+	a.text_at(x + 34, y + 55, L.t("menu.multiplayer" if online else "room.solo"), 36, a.BONE, a.head, 0, 268)
+	a.profile.draw(a, Rect2(x + 576, y + 20, 282, 44))
 	a.btn(Rect2(x + 879, y + 20, 48, 44), "esc", "×", false, 25)
 	a.draw_line(frame.position + Vector2(31, 82), frame.position + Vector2(930, 82), a.LINE)
 	var preview = Rect2(x + 35, y + 111, 476, 272)
@@ -298,20 +319,41 @@ func draw(a):
 		_stepper(a, rx, y + 385, "bots", L.t("room.bots"), bots, 0, limit - players)
 	else:
 		_stepper(a, rx, y + 321, "bots", L.t("room.opponents"), solo_bots, 1, limit - 1)
-		a.wrap_text(rx, y + 403, L.t("room.solo_detail"), 372, 17, a.LOW, 22)
-	a.draw_line(frame.position + Vector2(31, 468), frame.position + Vector2(930, 468), a.LINE)
+		a.wrap_text(rx, y + 403, L.t("atlas.legend" if beacon else "room.solo_detail"), 372, 17, a.LOW, 22)
+	a.draw_line(frame.position + Vector2(31, 456), frame.position + Vector2(930, 456), a.LINE)
+	a.text_at(x + 35, y + 499, L.t("room.goal"), 19, a.BONE, a.bold, 0, 116)
+	a.btn(Rect2(x + 158, y + 469, 202, 45), "goal_capitals", L.t("room.capitals"), not beacon, 17)
+	a.btn(Rect2(x + 371, y + 469, 143, 45), "goal_beacon", L.t("hud.beacon"), beacon, 17)
+	var mode := team_mode()
+	var goal := "room.beacon_hint" if beacon else "teams.capital_hint" if mode else "room.capital_hint"
+	a.wrap_text(rx, y + 485, L.t(goal), 374, 16, a.LOW, 21)
+	a.text_at(x + 35, y + 566, L.t("teams.format"), 19, a.BONE, a.bold, 0, 116)
+	for n in (3 if online else 2):
+		var slot := 171 if online else 201
+		var disabled := n > 0 and (total() <= 2 or (n == 2 and bots == 0))
+		a.btn(Rect2(x + 158 + n * slot, y + 536, slot - 9, 45),
+			"team_" + str(n), L.t(MODES[n]), n == mode, 17, disabled)
+	var note = L.t("teams.desc" + str(mode))
+	if total() == 2:
+		note = L.t("teams.duel")
+	elif mode == 1:
+		note = L.t("teams.split") % [ceili(total() * .5), floori(total() * .5)]
+	var info_x: float = x + 680 if online else x + 585
+	a.wrap_text(info_x, y + 550, note, x + 926 - info_x, 16, a.LOW, 21)
+	a.draw_line(frame.position + Vector2(31, 596), frame.position + Vector2(930, 596), a.LINE)
+	a.draw_line(frame.position + Vector2(31, 528), frame.position + Vector2(930, 528), a.LINE)
 	if _failure:
-		a.wrap_text(x + 35, y + 510, L.t(_failure), 498, 17, a.RED, 21)
+		a.wrap_text(x + 35, y + 638, L.t(_failure), 498, 17, a.RED, 21)
 	elif online:
-		a.btn(Rect2(x + 33, y + 493, 284, 55), "join_page", L.t("menu.join_by_ip"), false, 18)
+		a.btn(Rect2(x + 33, y + 621, 284, 55), "join_page", L.t("menu.join_by_ip"), false, 18)
 	else:
-		a.btn(Rect2(x + 33, y + 493, 164, 55), "esc", L.t("menu.back"), false, 18)
+		a.btn(Rect2(x + 33, y + 621, 164, 55), "esc", L.t("menu.back"), false, 18)
 	var finishing := worker != null and (not _cancelled or _draft_key != _key())
 	var caption := (
 		L.t("room.cancelling") if finishing else L.t("menu.host_a_lobby" if online else "menu.start_match")
 	)
 	a.btn(
-		Rect2(rx, y + 493, 375, 55),
+		Rect2(rx, y + 621, 375, 55),
 		"host" if online else "play_solo",
 		caption,
 		true,

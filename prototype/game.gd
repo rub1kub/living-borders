@@ -6,13 +6,25 @@ const World = preload("res://maps/world.gd")
 var map_data
 var seats: int
 const Hearth = preload("res://hearth.gd")
+const Plots = preload("res://plots.gd")
+const Works = preload("res://works.gd")
+var land_planner = preload("res://bot_land.gd").new()
+# The map in the atlas is a reusable template. The positions in play belong to this match.
+var positions: Array
+var new_roads: Array = []
+var new_ferries := {}
+var plot_revision := 0
 var frontier = preload("res://frontier.gd").new()
+const FREE_FOR_ALL := 0
+const TWO_TEAMS := 1
+const COOP := 2
 const SETTLE = 0
 const BUILD = 1
 const ATTACK = 2
 const PICK = 3
 const PIN = 4
 const TREATY = 9
+const GUARD = 5
 const MOVE = 6
 const FIELD_BONUS = 1
 const MILITIA = 8
@@ -125,6 +137,7 @@ static func cumulative_time(size_scale: int) -> int:
 func _init(seed_value = 0, world = null):
 	map_data = world if world != null else World.new()
 	seats = map_data.capitals.size()
+	positions = map_data.sites.duplicate()
 	# Larger layouts need more road links before armies can reach the centre.
 	open_at = opening_time(map_data.scale)
 	cumulative_at = cumulative_time(map_data.scale)
@@ -135,6 +148,14 @@ func _init(seed_value = 0, world = null):
 	s = {
 		"t": 0,
 		"who": [],
+		"plots": {},
+		"works": [],
+		"beacon": true,
+		"teams": false,
+		"team_mode": FREE_FOR_ALL,
+		"sides": range(seats),
+		"names": [],
+		"defeats": {},
 		"build": [],
 		"f": [],
 		"jobs": [],
@@ -154,6 +175,7 @@ func _init(seed_value = 0, world = null):
 		s.who.append(-1)
 		s.build.append(0)
 	for f in seats:
+		s.names.append("")
 		s.who[capital(f)] = f
 		s.totals.append(0)
 	Hearth.setup(s, BEACON)
@@ -172,6 +194,8 @@ func _init(seed_value = 0, world = null):
 				"auto": -1,
 				"last": -1,
 				"move": 0,
+				"guard": false,
+				"settled": false,
 				"draft": 0
 			}
 		)
@@ -196,15 +220,105 @@ func alive(f):
 	return home >= 0 and s.who[home] == f
 
 
+func set_teams(mode: int, players: int) -> bool:
+	if s.t > 0 or mode < FREE_FOR_ALL or mode > COOP or players < 1 or players > seats:
+		return false
+	if mode == COOP and (players >= seats or players < 2):
+		return false
+	s.teams = mode != FREE_FOR_ALL
+	s.team_mode = mode
+	for f in seats:
+		s.sides[f] = (f % 2 if mode == TWO_TEAMS else int(f >= players)) if s.teams else f
+	return true
+
+
+func allied(f: int, o: int) -> bool:
+	return f >= 0 and o >= 0 and f < seats and o < seats and s.sides[f] == s.sides[o]
+
+
+func won(f: int) -> bool:
+	return s.winner >= 0 and allied(f, s.winner)
+
+
+func side_alive(f: int) -> int:
+	var count := 0
+	for seat in seats:
+		if allied(f, seat) and alive(seat):
+			count += 1
+	return count
+
+
+func surviving_side() -> int:
+	var survivor := -1
+	for f in seats:
+		if not alive(f):
+			continue
+		if survivor < 0:
+			survivor = f
+		elif not allied(survivor, f):
+			return -1
+	return survivor
+
+
 func title(i):
 	return L.t(NAMES[i]) if i < NAMES.size() else Places.title(i)
 
 
+static func clean_name(value: String) -> String:
+	var clean := ""
+	for index in mini(value.length(), 128):
+		var ch := value.unicode_at(index)
+		if ch < 32 or (ch >= 127 and ch <= 159) or ch in [0xad, 0x61c, 0xfeff]:
+			continue
+		if (ch >= 0x200b and ch <= 0x200f) or (ch >= 0x2028 and ch <= 0x202e) or (ch >= 0x2060 and ch <= 0x206f):
+			continue
+		clean += value[index]
+	return clean.strip_edges().left(16).strip_edges()
+
+
+func set_nick(f: int, value: String):
+	if f >= 0 and f < seats:
+		s.names[f] = clean_name(value)
+
+
+func country(f: int) -> String:
+	if f < 0 or f >= seats:
+		return ""
+	if s.names[f] == "":
+		return title(capital(f))
+	if s.names.count(s.names[f]) > 1:
+		return s.names[f] + " #" + str(f + 1)
+	return s.names[f]
+
+
+func plot(f: int, point: Vector2, from: int = -1) -> Dictionary:
+	return Plots.quote(self, f, point, from)
+
+
+func found(f: int, point: Vector2, from: int = -1) -> bool:
+	return Plots.commit(self, f, point, from)
+
+
+func work(f: int, kind: int, point: Vector2) -> bool:
+	return Works.commit(self, f, kind, point)
+
+
+func apply_plots():
+	Plots.rebuild(self)
+	for bridge in s.bridges.duplicate():
+		if bridge.b not in adj[bridge.a]:
+			s.bridges.erase(bridge)
+	plot_revision += 1
+	_networks.clear()
+
+
 func is_crop(i: int) -> bool:
+	if s.plots.has(i):
+		return frontier.yields[frontier.grid.index_of(positions[i])] == 0
 	if i <= BEACON:
 		return i in CROPS
 	# New villages produce the same resource as the ground at their centre.
-	return frontier.yields[frontier.grid.index_of(map_data.sites[i])] == 0
+	return frontier.yields[frontier.grid.index_of(positions[i])] == 0
 
 
 func count(f):
@@ -230,7 +344,10 @@ func event_text(event):
 		return template
 	var args = {}
 	for i in event[2].size():
-		args[str(i)] = title(event[2][i])
+		var site = event[2][i]
+		var f = map_data.capitals.find(site)
+		var nation = event[1] in ["event.truce", "event.bot", "event.beacon_taken", "event.fallen"]
+		args[str(i)] = country(f) if f >= 0 and (nation or (event[1] == "event.captured" and i == 1)) else title(site)
 	return template.format(args)
 
 
@@ -279,6 +396,8 @@ func reach(f):
 
 
 func cross(a, b):
+	if not s.plots.is_empty() and (s.plots.has(a) or s.plots.has(b)):
+		return new_ferries.has(edge(a, b))
 	if not map_data.classic:
 		return map_data.waterways.has(edge(a, b))
 	return int(a / 5) != int(b / 5)
@@ -413,9 +532,14 @@ func pick(f, id):
 	var p = s.f[f]
 	if id not in p.hand:
 		return false
+	var mobilize: bool = id >= 6 and upgrade(f, id)
 	if not p.cards[id]:
 		p.last = id
 	p.cards[id] += 1
+	if mobilize:
+		# Completing another whole set is another call to arms. Never
+		# reduce a reserve made temporarily oversized by loss of supply.
+		p.u = maxi(p.u, cap(f))
 	if id == 7:
 		p.move += 1
 	p.hand = []
@@ -439,10 +563,9 @@ func income(f):
 		if s.build[i]:
 			for j in 2:
 				v[j] += p.cards[8]
-		if s.build[i] == 1:
-			v[0] += 3
-		if s.build[i] == 2:
-			v[1] += 3
+		if s.build[i] in [Works.MILL, Works.STORE]:
+			v[s.build[i] - 1] += 1 if s.villages[i].get("auto_build", 0) else 3
+	Works.production(self, f, v)
 	return v
 
 
@@ -461,6 +584,8 @@ func defence(i):
 	if _network(f).linked[i]:
 		v += 1
 	if s.build[i] == 3:
+		v += 2
+	if Works.active(self, i, Works.FORT):
 		v += 2
 	if not is_crop(i) and i != capital(f):
 		v += s.f[f].cards[5]
@@ -489,7 +614,7 @@ func route(f, i):
 
 
 func peace(f, o):
-	return s.truce.get(edge(f, o), 0) > s.t
+	return allied(f, o) or s.truce.get(edge(f, o), 0) > s.t
 
 
 func rate(f, i, kind, opt = 0):
@@ -497,6 +622,9 @@ func rate(f, i, kind, opt = 0):
 	var p = s.f[f]
 	var owner = s.who[i]
 	var res = {"a": a, "time": 0, "g": 0, "w": 0, "u": 0, "err": "", "power": 0}
+	if i == BEACON and not s.beacon:
+		res.err = L.t("rules.unavailable")
+		return res
 	if kind == MILITIA:
 		var job = job_at(i)
 		res.a = i
@@ -512,7 +640,11 @@ func rate(f, i, kind, opt = 0):
 		res.a = i
 		res.time = 9
 		res.w = 6
-		if owner != f or i == BEACON or s.build[i] or opt not in [1, 2, 3]:
+		if (
+			owner != f or i == BEACON or opt not in [1, 2, 3]
+			or (s.build[i] == opt and opt == Works.FORT)
+			or (s.build[i] and not s.villages[i].get("auto_build", 0))
+		):
 			res.err = L.t("rules.site_occupied")
 	elif kind == MOVE:
 		res.a = opt
@@ -533,15 +665,18 @@ func rate(f, i, kind, opt = 0):
 	elif a == -1:
 		res.err = L.t("rules.no_route_to_the_capital")
 	elif kind == SETTLE and owner == -1 and i != BEACON:
+		# AI uses suggested sites, but no capital or colony may appear on
+		# a neighbour's claimed plot or displace a manually placed town.
+		res.err = Plots.site_error(self, f, i)
 		res.w = 4
 		res.g = 4
 		res.time = 12
 	elif kind == ATTACK and (i == BEACON or owner >= 0) and owner != f:
-		res.time = 14 if owner >= 0 and i == capital(owner) else 9
+		res.time = 25 if owner >= 0 and i == capital(owner) else 9 if i == BEACON else 15
 		if i == BEACON and s.t < open_at:
 			res.err = L.t("rules.beacon_still_closed")
 		if owner >= 0 and peace(f, owner):
-			res.err = L.t("rules.truce_in_effect")
+			res.err = L.t("teams.ally") if allied(f, owner) else L.t("rules.truce_in_effect")
 		if i != BEACON and s.t < 50:
 			res.err = L.t("rules.peace_until_00_50")
 		var extra = family(f, 2) + (p.cards[2] + family(f, 0) if cross(a, i) else 0)
@@ -553,9 +688,25 @@ func rate(f, i, kind, opt = 0):
 			res.w += 5
 			res.time += 6
 			res.power = res.u + extra + 3
+		elif res.u > cap(f) and p.u >= 3:
+			# A long siege consumes timber and leaves time to reinforce.
+			# High defence stacks must not make the last capital invulnerable.
+			var siege = resistance + 1 - (p.u + extra)
+			res.u = p.u
+			res.power = resistance + 1
+			res.w += 3 * siege
+			res.time += mini(25, 3 * siege)
 		elif res.u > cap(f):
 			res.err = L.t("rules.siege_or_troops_needed")
-		res.g = 2
+		if opt < 0 or opt > 2:
+			res.err = L.t("rules.unavailable")
+		else:
+			# A heavier expedition can overcome militia. It costs rations
+			# and spends longer on the road, giving the defender time to build.
+			res.u += opt
+			res.power += opt
+			res.g = 2 + opt
+			res.time += 2 * opt
 	else:
 		res.err = L.t("rules.unavailable")
 	if (
@@ -564,6 +715,7 @@ func rate(f, i, kind, opt = 0):
 		and cross(res.a, i)
 		and not iced(res.a, i)
 		and not family(f, 0)
+		and not Works.active(self, res.a, Works.SHIPYARD)
 	):
 		res.w += 2
 		res.time += 3
@@ -583,6 +735,11 @@ func act(f, kind, i, opt = 0):
 	if not alive(f) or s.winner >= 0:
 		return false
 	var p = s.f[f]
+	if kind == GUARD:
+		if opt not in [0, 1]:
+			return false
+		p.guard = bool(opt)
+		return true
 	if kind == PICK:
 		return opt == p.draft and pick(f, i)
 	if kind == PIN:
@@ -620,6 +777,7 @@ func start_job(f, kind, i, opt, offer, drawn = false):
 			"kind": kind,
 			"start": s.t,
 			"end": s.t + offer.time,
+			"clash": s.t + offer.time - 6 if kind == ATTACK else -1,
 			"units": offer.u,
 			"power": offer.power,
 			"drawn": drawn
@@ -633,6 +791,8 @@ func cancel(j):
 	if j.kind == MOVE:
 		p.move += 1
 	s.jobs.erase(j)
+	if j.kind in [SETTLE, MOVE] and s.plots.erase(j.b):
+		apply_plots()
 
 
 func freeze(a, b, dur):
@@ -652,10 +812,12 @@ func finish(j):
 		cancel(j)
 		return
 	# Read the defender's militia before removing the job to which it belongs.
-	var blocked = j.kind == ATTACK and j.power <= defence(i)
+	var resistance = defence(i) if j.kind == ATTACK else 0
+	var blocked = j.kind == ATTACK and j.power <= resistance
 	s.jobs.erase(j)
 	if j.kind == BUILD:
 		s.build[i] = j.opt
+		s.villages[i].auto_build = 0
 		return
 	if j.kind == MOVE:
 		s.who[j.a] = -1
@@ -674,6 +836,7 @@ func finish(j):
 			s.held = s.totals[f] if s.t >= cumulative_at else 0
 			note("event.beacon_taken", [capital(f)])
 		elif i == capital(old):
+			s.defeats[old] = {"f": f, "at": s.t, "from": j.a, "power": j.power, "defence": resistance}
 			frontier.fallen(s, old)
 			for b in s.who.size():
 				if s.who[b] == old:
@@ -684,13 +847,44 @@ func finish(j):
 		else:
 			note("event.captured", [i, capital(f)])
 	s.who[i] = f
-	frontier.settled(self, j)
+	frontier.settled(self, j, old)
+	if j.kind == MOVE and s.plots.erase(j.a):
+		apply_plots()
+	if j.kind == ATTACK and old >= 0 and i == capital(old):
+		var changed = false
+		for id in s.plots.keys():
+			if s.who[id] < 0 and not job_at(id):
+				s.plots.erase(id)
+				changed = true
+		if changed:
+			apply_plots()
 	if cross(j.a, i) and p.cards[0] > 0:
 		freeze(j.a, i, 15 * (p.cards[0] + 1))
 	if j.kind == SETTLE and p.cards[1]:
 		for b in adj[i]:
 			if cross(i, b):
 				freeze(i, b, 20 * p.cards[1])
+
+
+func _reinforce():
+	# The host uses the same standing order in solo and PvP. Only spend
+	# squads if two extra defenders can actually change this battle.
+	var threatened: Array = []
+	for job in s.jobs:
+		if job.kind != ATTACK or job.get("militia", false):
+			continue
+		var f: int = s.who[job.b]
+		if f < 0 or not s.f[f].guard or s.t < job.start + 2:
+			continue
+		var gap: int = job.power - defence(job.b)
+		if gap < 1 or gap > 2:
+			continue
+		if job.b == capital(f):
+			threatened.push_front(job)
+		else:
+			threatened.append(job)
+	for job in threatened:
+		act(s.who[job.b], MILITIA, job.b)
 
 
 func tick(bots):
@@ -702,6 +896,8 @@ func tick(bots):
 		if h.end <= s.t:
 			s.bridges.erase(h)
 	treaties.tick(self, bots)
+	if s.jobs:
+		_reinforce()
 	for j in s.jobs.duplicate():
 		if j.end <= s.t:
 			finish(j)
@@ -710,18 +906,19 @@ func tick(bots):
 			cancel(j)
 	if s.claims:
 		frontier.step(self)
-	if countries() == 1:
-		for f in seats:
-			if alive(f):
-				s.winner = f
-				s.reason = "event.last_capital"
+	if s.works:
+		Works.refresh(self)
+	var survivor = surviving_side()
+	if survivor >= 0:
+		s.winner = survivor
+		s.reason = "event.last_team" if s.teams else "event.last_capital"
 		return
-	if s.t == open_at:
+	if s.beacon and s.t == open_at:
 		note("event.beacon_open")
-	if s.t == cumulative_at:
+	if s.beacon and s.t == cumulative_at:
 		note("event.cumulative")
 	var holder = s.who[BEACON]
-	if holder < 0 or BEACON not in _network(holder).nearby:
+	if not s.beacon or holder < 0 or BEACON not in _network(holder).nearby:
 		s.who[BEACON] = -1
 		s.held = 0
 	elif holder == previous_holder:
@@ -761,3 +958,4 @@ func tick(bots):
 			p.move += p.cards[7]
 		if f in bots:
 			planner.turn(self, f)
+			land_planner.turn(self, f)

@@ -8,6 +8,7 @@ const CLIENT := 2
 const CONNECT_TIMEOUT_MS := 9000
 const LOAD_TIMEOUT_MS := 60000
 const COMMANDS_PER_SECOND := 15
+const Game = preload("res://game.gd")
 const World = preload("res://maps/world.gd")
 const Rules = preload("res://match_rules.gd")
 # Large worlds contain up to 3,628,800 ownership cells. Bound each decoded
@@ -24,6 +25,8 @@ var bot_count := 0
 var map_scale := 1
 var map_kind := ""
 var map_name := ""
+var beacon := false
+var team_mode := 0
 var local_ip := ""
 var _seats := {}
 var _active := false
@@ -33,10 +36,15 @@ var load_id := 0
 var _ready_peers := {}
 var _deadline := 0
 var _recent := {}
+var comms
+var voice
 var _peer: ENetMultiplayerPeer
 var _sent_land := PackedByteArray()
 var _sent_revision := -1
 var _sent_villages := []
+var _sent_plots := {}
+var _sent_names := []
+var _sent_works := []
 var _sent_claims := []
 var _sent_private := {}
 var _sequence := 0
@@ -48,6 +56,13 @@ func _init():
 
 
 func _ready():
+	comms = preload("res://comms.gd").new()
+	comms.name = "Comms"
+	comms.link = self
+	add_child(comms)
+	voice = preload("res://voice.gd").new()
+	voice.link = self
+	add_child(voice)
 	multiplayer.peer_connected.connect(_arrived)
 	multiplayer.peer_disconnected.connect(_departed)
 	multiplayer.connection_failed.connect(_failed)
@@ -105,6 +120,8 @@ func host(players: int, bots: int, bind_ip: String = "*") -> bool:
 	map_scale = world.scale
 	map_kind = world.kind
 	map_name = world.name
+	beacon = app.game.s.get("beacon", false)
+	team_mode = app.game.s.get("team_mode", 0)
 	_seats = {1: 0}
 	app.me = 0
 	app.running = false
@@ -142,6 +159,10 @@ func join(address: String) -> bool:
 
 
 func leave():
+	if comms:
+		comms.clear()
+	if voice:
+		voice.clear()
 	if mode == SOLO and _peer == null:
 		return
 	var retiring = _peer
@@ -158,9 +179,14 @@ func leave():
 	map_scale = 1
 	map_kind = ""
 	map_name = ""
+	beacon = false
+	team_mode = 0
 	_sent_land = PackedByteArray()
 	_sent_revision = -1
 	_sent_villages.clear()
+	_sent_plots.clear()
+	_sent_names.clear()
+	_sent_works.clear()
 	_sent_claims.clear()
 	_sent_private.clear()
 	_sequence = 0
@@ -230,11 +256,15 @@ func _broadcast_lobby():
 		status = local_ip + " · " + status
 	for id in _seats:
 		if id != 1:
-			_lobby.rpc_id(id, _seats[id], humans, player_limit, bot_count, map_scale, map_kind, map_name)
+			_lobby.rpc_id(
+				id, _seats[id], humans, player_limit, bot_count, map_scale, map_kind, map_name, beacon, team_mode
+			)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _lobby(seat: int, amount: int, players: int, bots: int, scale: int, kind: String, title: String):
+func _lobby(
+	seat: int, amount: int, players: int, bots: int, scale: int, kind: String, title: String, use_beacon: bool, format: int = 0
+):
 	if mode != CLIENT or _active:
 		return
 	if (
@@ -246,6 +276,7 @@ func _lobby(seat: int, amount: int, players: int, bots: int, scale: int, kind: S
 		or not Rules.valid(scale, players, bots)
 		or kind.length() > 64
 		or title.length() > 256
+		or format < Game.FREE_FOR_ALL or format > Game.COOP or (format == Game.COOP and bots == 0)
 	):
 		_reject_world()
 		return
@@ -260,6 +291,8 @@ func _lobby(seat: int, amount: int, players: int, bots: int, scale: int, kind: S
 	map_scale = scale
 	map_kind = kind
 	map_name = title
+	beacon = use_beacon
+	team_mode = format
 	status = L.t("network.client_lobby") % [seat + 1, humans, player_limit]
 
 
@@ -275,7 +308,7 @@ func start_game() -> bool:
 	# the same world, so slower hardware does not cost opening turns.
 	preparing = true
 	load_id += 1
-	_ready_peers = {1: true}
+	_ready_peers = {1: _local_nick()}
 	_deadline = Time.get_ticks_msec() + LOAD_TIMEOUT_MS
 	_peer.refuse_new_connections = true
 	for id in _seats:
@@ -290,14 +323,22 @@ func load_progress() -> String:
 	return L.t("room.wait_map" if _world_ready else "room.loading")
 
 
+func _local_nick() -> String:
+	var value = app.get("nickname")
+	return Game.clean_name(value) if value is String else ""
+
+
 @rpc("any_peer", "call_remote", "reliable")
-func _loaded(ticket: int):
+func _loaded(ticket: int, nickname: String):
 	var id := multiplayer.get_remote_sender_id()
-	if mode != HOST or not preparing or ticket != load_id or id not in _seats:
+	if mode != HOST or not preparing or ticket != load_id or id not in _seats or id in _ready_peers:
 		return
-	_ready_peers[id] = true
+	_ready_peers[id] = Game.clean_name(nickname)
 	if _ready_peers.size() != player_limit:
 		return
+	# A cancelled load must not leave a previous guest's name on a vacant seat.
+	for peer in _seats:
+		app.game.set_nick(_seats[peer], _ready_peers[peer])
 	preparing = false
 	_active = true
 	_deadline = 0
@@ -340,7 +381,7 @@ func _world(payload: Variant, ticket: int):
 		_reject_world()
 		return
 	_world_ready = true
-	_loaded.rpc_id(1, ticket)
+	_loaded.rpc_id(1, ticket, _local_nick())
 
 
 func _reject_world():
@@ -358,38 +399,82 @@ func bots() -> Array[int]:
 	return out
 
 
-func play(kind: int, i: int, opt: int = 0) -> bool:
+func _can_play() -> bool:
 	if mode == SOLO:
-		return app.game.act(app.me, kind, i, opt)
+		return true
 	if not _active:
 		return false
-	if mode == CLIENT:
-		if _peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
-			return false
-		_command.rpc_id(1, kind, i, opt)
-		return true
-	if not app.game.act(0, kind, i, opt):
+	return mode == HOST or _peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+func _local_result(accepted: bool) -> bool:
+	if accepted and mode == HOST:
+		_queue_sync()
+	return accepted
+
+
+func play(kind: int, i: int, opt: int = 0) -> bool:
+	if not _can_play() or not _valid_command(kind, i, opt):
 		return false
-	_queue_sync()
-	return true
+	if mode == CLIENT:
+		return rpc_id(1, &"_command", kind, i, opt) == OK
+	return _local_result(app.game.act(app.me, kind, i, opt))
+
+
+func _valid_command(kind: int, i: int, opt: int = 0) -> bool:
+	if kind == Game.GUARD:
+		return i == 0 and opt in [0, 1]
+	if kind == Game.ATTACK and opt not in [0, 1, 2]:
+		return false
+	# SETTLE and MOVE require a world position. Only the host chooses the site ID.
+	return (
+		i >= 0
+		and i < app.game.s.who.size()
+		and kind in [Game.BUILD, Game.ATTACK, Game.PICK, Game.PIN, Game.MILITIA, Game.TREATY]
+	)
+
+
+func play_found(point: Vector2, from: int = -1) -> bool:
+	if not _can_play() or not _valid_found(app.me, point, from):
+		return false
+	if mode == CLIENT:
+		return rpc_id(1, &"_found", point, from) == OK
+	return _local_result(app.game.found(app.me, point, from))
+
+
+func _valid_found(seat: int, point: Vector2, from: int) -> bool:
+	# index_of rejects non-finite points and the open right and bottom edges.
+	if app.game.frontier.grid.index_of(point) < 0:
+		return false
+	# The simulation decides whether the player's own capital may still move.
+	var owners: Array = app.game.s.who
+	return from == -1 or (
+		from >= 0 and from < owners.size() and from != Rules.BEACON and owners[from] == seat
+	)
+
+
+func play_work(kind: int, point: Vector2) -> bool:
+	if not _can_play() or not _valid_work(kind, point):
+		return false
+	if mode == CLIENT:
+		return rpc_id(1, &"_work", kind, point) == OK
+	return _local_result(app.game.work(app.me, kind, point))
+
+
+func _valid_work(kind: int, point: Vector2) -> bool:
+	return kind >= 1 and kind <= 4 and app.game.frontier.grid.index_of(point) >= 0
 
 
 func play_claim(points: PackedVector2Array) -> bool:
-	if (mode != SOLO and not _active) or not _valid_claim(points):
+	if not _can_play() or not _valid_claim(points):
 		return false
 	if mode == CLIENT:
-		if _peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
-			return false
 		return rpc_id(1, &"_claim", points) == OK
-	if not app.game.claim(app.me, points):
-		return false
-	if mode == HOST:
-		_queue_sync()
-	return true
+	return _local_result(app.game.claim(app.me, points))
 
 
 func _valid_claim(points: PackedVector2Array) -> bool:
-	if points.size() < 3 or points.size() > 192:
+	if points.size() < 2 or points.size() > 192:
 		return false
 	var grid = app.game.frontier.grid
 	var limit := Vector2(grid.W * grid.STEP + 160, grid.H * grid.STEP + 160)
@@ -399,7 +484,7 @@ func _valid_claim(points: PackedVector2Array) -> bool:
 	return true
 
 
-# Both RPCs spend the same per-peer budget before validating their payload.
+# All orders spend the same per-peer budget before validating their payload.
 func _accept_command(id: int) -> bool:
 	if mode != HOST or not _active or id not in _seats or id == 1:
 		return false
@@ -414,15 +499,38 @@ func _accept_command(id: int) -> bool:
 	return true
 
 
-@rpc("any_peer", "call_remote", "reliable")
-func _command(kind: int, i: int, opt: int):
-	var id := multiplayer.get_remote_sender_id()
-	if not _accept_command(id) or i < 0 or i >= app.game.s.who.size() or kind < 0 or kind > 9:
-		return
-	if app.game.act(_seats[id], kind, i, opt):
+func _remote_result(id: int, accepted: bool):
+	if accepted:
 		_queue_sync()
 	else:
 		_denied.rpc_id(id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _command(kind: int, i: int, opt: int):
+	var id := multiplayer.get_remote_sender_id()
+	if not _accept_command(id) or not _valid_command(kind, i, opt):
+		return
+	_remote_result(id, app.game.act(_seats[id], kind, i, opt))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _found(point: Variant, from: Variant):
+	var id := multiplayer.get_remote_sender_id()
+	if not _accept_command(id) or not point is Vector2 or not from is int:
+		return
+	var seat: int = _seats[id]
+	if not _valid_found(seat, point, from):
+		return
+	_remote_result(id, app.game.found(seat, point, from))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _work(kind: Variant, point: Variant):
+	var id := multiplayer.get_remote_sender_id()
+	if not _accept_command(id) or not kind is int or not point is Vector2 or not _valid_work(kind, point):
+		return
+	_remote_result(id, app.game.work(_seats[id], kind, point))
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -430,10 +538,7 @@ func _claim(points: Variant):
 	var id := multiplayer.get_remote_sender_id()
 	if not _accept_command(id) or not points is PackedVector2Array or not _valid_claim(points):
 		return
-	if app.game.claim(_seats[id], points):
-		_queue_sync()
-	else:
-		_denied.rpc_id(id)
+	_remote_result(id, app.game.claim(_seats[id], points))
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -455,17 +560,11 @@ func _flush():
 		sync()
 
 
-# Clients need the defence bonus, moving supports and gold roofs. No other
-# cards, resource balances or draft information enter the shared packet.
+# Acquired cards determine the country's public appearance. The current
+# draft, pinned card, resources and orders of preference stay private.
 func _public_countries(source: Array) -> Array:
 	var countries := []
 	for country in source:
-		var cards := []
-		cards.resize(country.cards.size())
-		cards.fill(0)
-		cards[5] = country.cards[5]
-		for k in [7, 8]:
-			cards[k] = int(country.cards[k] > 0)
 		countries.append(
 			{
 				"pin": -1,
@@ -477,7 +576,7 @@ func _public_countries(source: Array) -> Array:
 				"move": 0,
 				"draft": 0,
 				"hand": [],
-				"cards": cards,
+				"cards": country.cards.duplicate(),
 				"harvest": [0, 0]
 			}
 		)
@@ -538,6 +637,19 @@ func _village_changes(source: Dictionary) -> Dictionary:
 	return changes
 
 
+func _plot_changes(plots: Dictionary) -> Dictionary:
+	var changes := {}
+	for i in plots:
+		if _sent_plots.get(i) != plots[i]:
+			changes[i] = plots[i]
+	for i in _sent_plots:
+		if not plots.has(i):
+			changes[i] = null  # Remove the override and restore the original site.
+	if not changes.is_empty():
+		_sent_plots = plots.duplicate(true)
+	return changes
+
+
 func _claim_changes(claims: Array) -> Array:
 	# A claim's cell order never changes, only its progress does. Identify
 	# continuing orders by dictionary identity, including two in the same tick.
@@ -557,9 +669,20 @@ func _claim_changes(claims: Array) -> Array:
 func _public_update(source: Dictionary) -> Dictionary:
 	var state := source.duplicate()
 	state.erase("offers")
+	if source.names == _sent_names:
+		state.erase("names")
+	else:
+		_sent_names = source.names.duplicate()
+	var works: Array = source.get("works", [])
+	if works == _sent_works:
+		state.erase("works")
+	else:
+		# Ownership and supply links can change in place without changing count.
+		_sent_works = works.duplicate(true)
 	state.f = _public_countries(source.f)
 	state.land = _land_changes(source.land, source.land_rev)
 	state.villages = _village_changes(source)
+	state.plots = _plot_changes(source.plots)
 	state.claims = _claim_changes(source.claims)
 	return state
 
@@ -582,6 +705,70 @@ func sync():
 		_snapshot.rpc_id(id, _sequence, humans, raw.size(), packet, _private_update(seat))
 
 
+func _restore_plots(state: Dictionary, previous: Dictionary) -> bool:
+	var count: int = state.who.size()
+	var changes = state.get("plots")
+	if not changes is Dictionary or changes.size() > count:
+		return false
+	if changes.is_empty():
+		state.plots = previous
+		return true
+	var plots := previous.duplicate()
+	var grid = app.game.frontier.grid
+	for i in changes:
+		if not i is int or i < 0 or i >= count or i == Rules.BEACON:
+			return false
+		var entry = changes[i]
+		if entry == null:
+			if not plots.erase(i):
+				return false
+			continue
+		if (
+			not entry is Array
+			or entry.size() != 2
+			or not entry[0] is Vector2
+			or grid.site(grid.index_of(entry[0])) < 0
+			or not entry[1] is int
+			or entry[1] < 0
+			or entry[1] >= count
+			or entry[1] == Rules.BEACON
+			or (entry[1] == i) != (i in app.game.map_data.capitals)
+		):
+			return false
+		plots[i] = entry
+	state.plots = plots
+	return true
+
+
+func _valid_works(works: Variant, sites: int) -> bool:
+	if not works is Array:
+		return false
+	var grid = app.game.frontier.grid
+	for item in works:
+		# A lost or disconnected worksite can have no owner or supplying town.
+		if (
+			not item is Dictionary
+			or not item.get("kind") is int
+			or not item.get("pos") is Vector2
+			or not _valid_work(item.kind, item.pos)
+			or not item.get("launch") is Vector2
+			or grid.index_of(item.launch) < 0
+			or not item.get("f") is int
+			or item.f < -1
+			or item.f >= app.game.seats
+			or not item.get("home") is int
+			or item.home < -1
+			or item.home >= sites
+			or item.home == Rules.BEACON
+			or not item.get("start") is int
+			or item.start < 0
+			or not item.get("end") is int
+			or item.end < item.start
+		):
+			return false
+	return true
+
+
 func _restore_update(state: Dictionary) -> bool:
 	var old: Dictionary = app.game.s
 	var expected: int = app.game.frontier.grid.COUNT
@@ -593,7 +780,31 @@ func _restore_update(state: Dictionary) -> bool:
 		or not state.get("villages") is Dictionary
 		or not state.get("land") is Dictionary
 		or not state.get("claims") is Array
+		or not state.get("sides") is Array
+		or state.sides.size() != app.game.seats
+		or state.get("team_mode", -1) != team_mode
+		or state.get("teams") != (team_mode != Game.FREE_FOR_ALL)
 	):
+		return false
+	for seat in app.game.seats:
+		var expected_side: int = seat if team_mode == Game.FREE_FOR_ALL else seat % 2 if team_mode == Game.TWO_TEAMS else int(seat >= player_limit)
+		if state.sides[seat] != expected_side:
+			return false
+	if state.has("names"):
+		if not state.names is Array or state.names.size() != app.game.seats:
+			return false
+		for nickname in state.names:
+			if not nickname is String or Game.clean_name(nickname) != nickname:
+				return false
+	elif _active:
+		state.names = old.names
+	else:
+		return false
+	if not _restore_plots(state, old.plots):
+		return false
+	if not state.has("works"):
+		state.works = old.get("works", [])
+	elif not _valid_works(state.works, old.who.size()):
 		return false
 	if not _active:
 		if not state.land.get(0) is PackedByteArray or state.land[0].size() != expected:
@@ -672,7 +883,10 @@ func _snapshot(sequence: int, amount: int, size: int, packet: PackedByteArray, c
 	_deadline = 0
 	humans = amount
 	bot_count = app.game.seats - humans
+	var plots_changed: bool = state.plots != app.game.s.plots
 	app.game.s = state
+	if plots_changed:
+		app.game.apply_plots()
 	if not _active:
 		preparing = false
 		_active = true

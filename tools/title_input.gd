@@ -10,6 +10,11 @@ func spectating(page: String) -> bool:
 
 func live_title() -> bool:
 	var g = app.game
+	if not check(
+		not app.buttons.any(func(b): return b[1] in ["sound", "toggle_sound", "watch", "watch_map"]),
+		"На титуле нет кнопок звука и входа в наблюдение"
+	):
+		return false
 	return check(
 		(
 			spectating("title")
@@ -55,9 +60,16 @@ func inspect_town(game):
 	check(false, "Для осмотра доступен хотя бы один обитаемый город")
 
 
+func enter_by_map(game) -> bool:
+	var point: Vector2 = app.size * Vector2(.77, .48)
+	if not check(app.hit(point) == "watch_map", "Карта справа остаётся интерактивной"):
+		return false
+	await click(point)
+	return check(spectating("watch") and app.game == game, "Клик на карте открывает ту же партию")
+
+
 func watch_controls(game) -> bool:
-	await button("watch")
-	if not check(spectating("watch") and app.game == game, "Кнопка наблюдения открывает ту же партию"):
+	if not await enter_by_map(game):
 		return false
 	await button("watch_pause")
 	var frozen: Dictionary = game.s.duplicate(true)
@@ -90,8 +102,7 @@ func watch_controls(game) -> bool:
 
 
 func watch_map(game) -> bool:
-	await click(app.size * Vector2(.77, .48))
-	if not check(spectating("watch") and app.game == game, "Щелчок справа на карте открывает наблюдение"):
+	if not await enter_by_map(game):
 		return false
 	var start: int = game.s.t
 	await create_timer(3.).timeout
@@ -125,12 +136,15 @@ func watch_map(game) -> bool:
 func automatic_restart(game) -> bool:
 	var page := "title"
 	if OS.get_cmdline_user_args().has("--watch-cycle"):
-		await button("watch")
+		if not await enter_by_map(game):
+			return false
 		await button("watch_speed")
 		await button("watch_speed")
 		page = "watch"
 	var until := Time.get_ticks_msec() + (90000 if "--fixed-fps" in OS.get_cmdline_args() else 900000)
-	while game.s.winner < 0 and app.game == game and spectating(page) and Time.get_ticks_msec() < until:
+	while app.game == game and spectating(page) and game.s.winner < 0:
+		if Time.get_ticks_msec() >= until:
+			break
 		await process_frame
 	if not check(
 		game.s.winner >= 0 and spectating(page),
@@ -205,6 +219,10 @@ func run():
 		return finish()
 	if await new_match():
 		await button("menu")
+		check(
+			app.page == "pause" and not app.buttons.any(func(b): return b[1] in ["sound", "toggle_sound"]),
+			"В меню паузы нет отдельной кнопки звука"
+		)
 		await button("leave")
 		await button("home")
 		if live_title():

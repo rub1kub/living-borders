@@ -171,6 +171,7 @@ if ($Stress) {
     return
 }
 Test-PrilivMatch 'net_check' 2
+Test-PrilivMatch 'net_battle' 2
 Test-PrilivMatch 'net_check' 2 -Bots 1
 Test-PrilivMatch 'net_check' 2 -Bots 2
 Test-PrilivMatch 'net_check' 4
@@ -180,4 +181,4 @@ foreach ($count in 2, 4) {
     Test-PrilivMatch 'net_draw_check' $count -Bots (4 - $count)
     Test-PrilivMatch 'net_draw_check' $count -Bots (4 - $count) -Scale 3 -CustomWorld
 }
-Write-Host 'PASS 10/10 loopback tests'
+Write-Host 'PASS 11/11 loopback tests'

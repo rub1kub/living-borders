@@ -13,7 +13,7 @@ func draw(app):
 	targets.clear()
 	var mark: int = game.BEACON
 	var own: int = game.capital(app.me)
-	var order := [own, mark]
+	var order := [own, mark] if game.s.beacon else [own]
 	if sea.hover >= 0 and sea.hover not in order and game.s.who[sea.hover] >= 0:
 		order.append(sea.hover)
 	for f in game.seats:
@@ -38,7 +38,7 @@ func draw(app):
 	if app.selected >= 0:
 		taken.append(Rect2(app.size.x * .5 - 428, app.size.y - 190, 856, 190))
 	for i in order:
-		var pt = sea.screen(game.map_data.sites[i])
+		var pt = sea.screen(game.positions[i])
 		taken.append(Rect2(pt - Vector2(11, 11), Vector2(22, 22)))
 	for i in order:
 		var f = game.s.who[i]
@@ -47,10 +47,12 @@ func draw(app):
 			continue
 		if i != mark and f < 0:
 			continue
-		var pt: Vector2 = sea.screen(game.map_data.sites[i])
+		var pt: Vector2 = sea.screen(game.positions[i])
 		if not Rect2(Vector2.ZERO, app.size).has_point(pt):
 			continue
-		var title: String = game.title(i)
+		var title: String = game.country(f) if game.capital(f) == i else game.title(i)
+		if i != mark and f != app.me and game.allied(f, app.me):
+			title = L.t("teams.ally") + "  ·  " + title
 		if i == mark and f >= 0:
 			title += "  " + str(game.HOLD - game.s.held) + L.t("hud.s")
 		var important = i == own or i == mark or forced

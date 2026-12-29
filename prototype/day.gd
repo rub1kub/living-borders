@@ -162,7 +162,7 @@ func paint(sea):
 				_glow(sea, sea.sites[i] + Vector2(0, -6), 20, .25 * darkness)
 				continue
 			_windows(sea, i, sea.sites[i], i == sea.model.capital(f), t, darkness)
-	if s.t >= sea.model.open_at:
+	if s.beacon and s.t >= sea.model.open_at:
 		var lamp = sea.sites[20] + Vector2(-1, -36)
 		_glow(sea, lamp, 24, .28 + night * .31)
 		_glow(sea, lamp, 8, .45 + .05 * sin(t * 4.4))

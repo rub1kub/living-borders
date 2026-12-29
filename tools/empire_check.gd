@@ -122,7 +122,9 @@ func final_duel(g):
 	check(g.s.totals[f] == 12 and g.s.held == 12, "last country banks its own time")
 	if not check(g.act(f, Game.ATTACK, target), "last seat attacks opposing capital"):
 		return
-	for t in 20:
+	var finish: int = g.job_at(target).end
+	check(finish - g.s.t >= 25, "capital gets a full warning before arrival")
+	while g.s.t < finish and g.s.winner < 0:
 		g.tick([])
 	check(g.s.winner == f and g.s.reason == "event.last_capital", "last seat can win by conquest")
 
