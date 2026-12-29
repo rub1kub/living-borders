@@ -1,5 +1,5 @@
 extends RefCounted
-## Animal paths are pairs of clearings on this particular island map.
+## The original islands use measured trails. New maps reserve dry or wet patches.
 ## Distances include tail lengths and the full width of the young following.
 const MEADOWS = [
 	[134., 183., 186., 0.],
@@ -59,6 +59,10 @@ const FOAM = Color("b4dbcd96")
 const GREEN_WAKE = Color("0f3e4994")
 var sprites = {}
 var shallow = []
+var meadows = []
+var hares = []
+var ponds = []
+var ripples = []
 
 
 func _art(key: String, rows: Array):
@@ -77,6 +81,16 @@ func _art(key: String, rows: Array):
 
 
 func setup(sea):
+	if sprites.is_empty():
+		_make_sprites()
+	shallow.clear()
+	if not sea.classic:
+		_place_animals(sea)
+		return
+	meadows = MEADOWS
+	hares = HARES
+	ponds = PONDS
+	ripples = RIPPLES
 	# A family changes its routes only within measured channels. Keep a
 	# second shallow-water test to avoid drawing fish over narrow capes.
 	var image = sea.terrain.get_image()
@@ -94,6 +108,39 @@ func setup(sea):
 				break
 			width = test
 		shallow.append(width)
+
+
+func _place_animals(sea):
+	var rng = RandomNumberGenerator.new()
+	rng.seed = sea.map_data.seed ^ 623
+	meadows = []
+	hares = []
+	ponds = []
+	ripples = []
+	for i in MEADOWS.size() * sea.world_scale:
+		var dx = rng.randi_range(10, 24)
+		var p = sea.find_patch(rng, Vector2i(dx + 10, 18), true)
+		if p.is_finite():
+			meadows.append([p.x - dx, p.x + dx, p.y, rng.randf_range(0., 31.)])
+	for i in HARES.size() * sea.world_scale:
+		var dx = rng.randi_range(7, 16)
+		var p = sea.find_patch(rng, Vector2i(dx + 4, 10), true)
+		if p.is_finite():
+			hares.append([p.x - dx, p.x + dx, p.y])
+	for i in PONDS.size() * sea.world_scale:
+		var dx = rng.randi_range(8, 15)
+		var p = sea.find_patch(rng, Vector2i(dx + 7, 10), false)
+		if p.is_finite():
+			ponds.append([p.x, p.y, dx, rng.randf_range(0., 24.)])
+	for i in RIPPLES.size() * sea.world_scale:
+		var dx = rng.randi_range(12, 23)
+		var p = sea.find_patch(rng, Vector2i(dx, 12), false)
+		if p.is_finite():
+			ripples.append(p)
+			shallow.append(dx)
+
+
+func _make_sprites():
 	var high = [
 		".......b.b..b",
 		".......b.b.bb",
@@ -263,11 +310,15 @@ func _pool(sea, q: Vector2, idx: int, t: float):
 
 func paint(sea):
 	var t = sea.clock
-	for i in MEADOWS.size():
-		_graze(sea, MEADOWS[i], i, t)
-	for i in HARES.size():
-		_bunnies(sea, HARES[i], i, t)
-	for i in PONDS.size():
-		_flock(sea, PONDS[i], t)
-	for i in RIPPLES.size():
-		_pool(sea, RIPPLES[i], i, t)
+	for i in meadows.size():
+		if sea.visible_world.has_point(Vector2(meadows[i][0], meadows[i][2])):
+			_graze(sea, meadows[i], i, t)
+	for i in hares.size():
+		if sea.visible_world.has_point(Vector2(hares[i][0], hares[i][2])):
+			_bunnies(sea, hares[i], i, t)
+	for i in ponds.size():
+		if sea.visible_world.has_point(Vector2(ponds[i][0], ponds[i][1])):
+			_flock(sea, ponds[i], t)
+	for i in ripples.size():
+		if sea.visible_world.has_point(ripples[i]):
+			_pool(sea, ripples[i], i, t)

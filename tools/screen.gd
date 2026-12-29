@@ -26,7 +26,27 @@ func begin():
 	app.options.language = locale
 	app.apply_options()
 	await snap("title")
-	app.tap("solo", Vector2.ZERO)
+	if "--maps" in OS.get_cmdline_user_args():
+		for k in ["islands", "world", "wall", "anthill", "random", "classic"]:
+			app.tap("atlas", Vector2.ZERO)
+			app.tap("map_" + k, Vector2.ZERO)
+			await snap("atlas_" + k)
+			if k == "world":
+				app.tap("edit", Vector2.ZERO)
+				await snap("atlas_editor")
+				app.tap("esc", Vector2.ZERO)
+			app.tap("play_map", Vector2.ZERO)
+			app.paused = true
+			await snap("match_" + k)
+			if k != "classic":
+				app.tap("normal", Vector2.ZERO)
+				await snap("overview_" + k)
+			app.home()
+		quit()
+		return
+	app.tap("atlas", Vector2.ZERO)
+	app.tap("map_classic", Vector2.ZERO)
+	app.tap("play_map", Vector2.ZERO)
 	app.paused = true
 	await snap("game")
 	var shape = [

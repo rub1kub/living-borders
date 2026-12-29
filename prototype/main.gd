@@ -3,7 +3,6 @@ const L = preload("res://i18n/catalog.gd")
 
 const Game = preload("res://game.gd")
 const Sea = preload("res://sea.gd")
-const M = preload("res://basin.gd")
 const C = Sea.INKS
 const INK = Color("10232a")
 const DARK = Color("0a181f")
@@ -14,8 +13,10 @@ const LOW = Color("afc2bc")
 const DIM = Color("81948e")
 const RED = Color("ff9b7d")
 const MINT = Color("bad6a3")
-var game = Game.new()
+var chosen_world = Game.World.new()
+var game
 var sea = Sea.new()
+var atlas = preload("res://ui/atlas.gd").new()
 var soft_light = preload("res://soft_light.gd").new()
 var claim_preview = PackedInt32Array()
 var line_points = PackedVector2Array()
@@ -23,6 +24,7 @@ var quote = {}
 var sketching = false
 var pan_button = 0
 var quoted_at = -1
+var last_preview_ms = 0
 var net
 var menu
 var me = 0
@@ -134,6 +136,10 @@ var pinch = false
 
 func _ready():
 	load_options()
+	# A new player starts on full-sized continents with reproducible geography.
+	var terrain = Game.World.make_tiles("random", 12071, 55)
+	chosen_world.configure("random", 12071, "", terrain)
+	game = Game.new(0, chosen_world)
 	bold.base_font = body
 	bold.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("weight"): 600}
 	head.base_font = serif
@@ -152,6 +158,7 @@ func _ready():
 	net.app = self
 	menu = load("res://ui/folio.gd").new()
 	menu.app = self
+	atlas.setup(self)
 	addr = LineEdit.new()
 	addr.visible = false
 	addr.placeholder_text = L.t("common.host_ip")
@@ -223,7 +230,9 @@ func reset():
 	clear_claim()
 	citizen = []
 	hidden_hud = false
-	game = Game.new()
+	game = Game.new(0, chosen_world)
+	if sea.map_data != chosen_world:
+		sea.set_world(chosen_world)
 	frac = 0.
 	me = 0
 	last_tick = 0
@@ -238,8 +247,7 @@ func reset():
 	selected = -1
 	moving = -1
 	popup = ""
-	sea.focus = Vector2(416, 237)
-	sea.zoom = 1.
+	sea.reset_camera()
 	notice = ""
 	layout()
 
@@ -249,6 +257,16 @@ func start_solo():
 	reset()
 	running = true
 	close_menu()
+
+
+func receive_world(payload: Dictionary) -> bool:
+	var next = Game.World.new()
+	if not next.load_wire(payload):
+		return false
+	game = Game.new(0, next)
+	sea.set_world(next)
+	sea.change()
+	return true
 
 
 func home():
@@ -263,6 +281,10 @@ func disconnected(msg):
 
 
 func close_menu():
+	if running and page in ["title", "atlas", "lobby", "result"] and not game.map_data.classic:
+		sea.zoom = 2.65
+		sea.focus = game.map_data.sites[me * 5].lerp(sea.world_size * .5, .14)
+		sea.change()
 	page = ""
 	paused = false
 	addr.hide()
@@ -270,6 +292,8 @@ func close_menu():
 
 func open_menu(k):
 	clear_claim()
+	if k != "atlas":
+		atlas.hide()
 	page = k
 	paused = net.mode == 0
 	popup = ""
@@ -519,7 +543,10 @@ func _draw():
 			world_marks()
 			hud()
 			buttons = []
-		menu.draw()
+		if page == "atlas":
+			atlas.draw()
+		else:
+			menu.draw()
 	else:
 		world_marks()
 		if sketching or quote:
@@ -574,8 +601,8 @@ func _draw():
 func world_marks():
 	var s = game.s
 	var near = game.reach(me)
-	for i in 21:
-		var pt = sea.screen(M.SITES[i])
+	for i in game.map_data.sites.size():
+		var pt = sea.screen(game.map_data.sites[i])
 		if pt.x < 0 or pt.x > size.x or pt.y < 25 or pt.y > size.y - 18:
 			continue
 		var f = s.who[i]
@@ -599,7 +626,7 @@ func world_marks():
 				y = pt.y - 56 * sea.factor
 				if y < 99:
 					y = pt.y + 34 * sea.factor
-			if sea.zoom > 1.65 and i != 20:
+			if sea.detail > 1.65 and i != 20:
 				if i != selected and i != sea.hover:
 					continue
 				y = pt.y - 59 * sea.factor
@@ -627,13 +654,13 @@ func world_marks():
 				var marked = quote and i in quote.towns
 				draw_circle(q, 16 if marked else 14, GOLD if marked else Color("18302ca8"))
 				draw_circle(q, 13, Color("152a29df"))
-				icon("food" if i in Game.CROPS else "wood", q.x, q.y, 22)
-		elif f >= 0 and options.names and (sea.zoom > 1.5 and sea.zoom < 2.4 or i == sea.hover):
+				icon("food" if game.is_crop(i) else "wood", q.x, q.y, 22)
+		elif f >= 0 and options.names and (sea.detail > 1.5 and sea.detail < 2.4 or i == sea.hover):
 			center(pt.x, pt.y + 24, game.title(i), 17, BONE, bold, 176, 5)
 	if sea.hover >= 0 and sea.hover != selected and s.who[sea.hover] < 0 and sea.hover != 20:
 		var idx = sea.hover
-		var pt = sea.screen(M.SITES[idx])
-		var desc = L.t("hud.fields") if idx in Game.CROPS else L.t("hud.forest")
+		var pt = sea.screen(game.map_data.sites[idx])
+		var desc = L.t("hud.fields") if game.is_crop(idx) else L.t("hud.forest")
 		var q = Rect2(pt.x - 110, pt.y - 78, 220, 34)
 		panel(q, INK, LINE, 4)
 		center(pt.x, q.position.y + 23, game.title(idx) + "   ·   " + desc, 17, BONE, bold, 204)
@@ -771,7 +798,7 @@ func site_at(p):
 	var i = sea.at(p)
 	if i < 0:
 		return -1
-	var world = sea.world(p) - M.SITES[i]
+	var world = sea.world(p) - game.map_data.sites[i]
 	var occupied = game.s.who[i] >= 0 or i == 20
 	var radius = maxf(20 if occupied else 10, 21. / sea.factor)
 	var offset = 12 if occupied else 4
@@ -795,7 +822,7 @@ func refresh_claim():
 
 
 func extend_claim(p, force = false):
-	var pos = sea.world(p).clamp(Vector2(-150, -150), Vector2(990, 630))
+	var pos = sea.world(p).clamp(Vector2(-150, -150), sea.world_size + Vector2(150, 150))
 	if line_points and pos.distance_to(line_points[-1]) < (0.1 if force else maxf(1., 4. / sea.factor)):
 		return
 	if line_points.size() >= 192:
@@ -805,7 +832,12 @@ func extend_claim(p, force = false):
 		line_points = reduced
 	line_points.append(pos)
 	if line_points.size() >= 3:
-		refresh_claim()
+		# A large lasso can span hundreds of thousands of cells. Keep the line
+		# responsive while dragging, then price the exact last point on release.
+		var now_ms := Time.get_ticks_msec()
+		if not force and now_ms - last_preview_ms >= 50:
+			refresh_claim()
+			last_preview_ms = Time.get_ticks_msec()
 
 
 func draw_claim_outline():
@@ -1038,7 +1070,7 @@ func inspector():
 			info = L.t("hud.held_by") + game.title(f * 5)
 	elif i == 20:
 		info = L.t("hud.central_island")
-	elif i in Game.CROPS:
+	elif game.is_crop(i):
 		info = L.t("hud.fields_2_food_every_15_s")
 	else:
 		info = L.t("hud.forest_2_wood_every_15_s")
@@ -1047,7 +1079,7 @@ func inspector():
 	if f >= 0:
 		icon("guard", left + 11, top + 106, 23)
 		text_at(left + 29, top + 112, L.t("hud.defense") + str(game.defence(i)), 17, BONE, bold)
-		if mine and i < 20:
+		if mine and i != 20:
 			var v = s.villages[i]
 			text_at(left, top + 138, L.t("hud.villagers_deliveries") % [v.n, v.saved], 15, LOW, body, 0, 252)
 	draw_line(Vector2(x - 125, top + 20), Vector2(x - 125, top + 135), Color("49574f"))
@@ -1174,9 +1206,9 @@ func look_at_site(i):
 	selected = i
 	popup = ""
 	moving = -1
-	var pt = sea.screen(M.SITES[i])
+	var pt = sea.screen(game.map_data.sites[i])
 	if pt.y < 150 or pt.y > size.y - 230 or pt.x < 100 or pt.x > size.x - 100:
-		sea.focus = M.SITES[i] + Vector2(0, 35. / sea.factor)
+		sea.focus = game.map_data.sites[i] + Vector2(0, 35. / sea.factor)
 		sea.change()
 
 
@@ -1197,7 +1229,10 @@ func tap(key, p):
 		return
 	if page != "":
 		if key != "":
-			menu.handle(key)
+			if page == "atlas":
+				atlas.handle(key)
+			else:
+				menu.handle(key)
 		return
 	var s = game.s
 	var player = s.f[me]
@@ -1238,9 +1273,7 @@ func tap(key, p):
 		"focus":
 			look_at_site(20)
 		"normal":
-			sea.focus = Vector2(416, 237)
-			sea.zoom = 1.
-			sea.change()
+			sea.reset_camera()
 		"plus", "minus":
 			sea.rescale(size * .5, sea.zoom * (1.34 if key == "plus" else .75))
 		"cards":
@@ -1293,7 +1326,7 @@ func tap(key, p):
 				if popup != "":
 					popup = ""
 					return
-				if sea.zoom >= 1.5 and moving < 0:
+				if sea.detail >= 1.5 and moving < 0:
 					var who = sea.parish.nearby(sea.world(p))
 					if who:
 						citizen = who
@@ -1315,6 +1348,9 @@ func tap(key, p):
 
 
 func start_input(p, button = 0):
+	if page == "atlas" and atlas.press(p, button):
+		pressed = false
+		return
 	pan_button = button
 	pressed = true
 	drag = false
@@ -1324,6 +1360,8 @@ func start_input(p, button = 0):
 
 
 func move_input(p):
+	if page == "atlas":
+		atlas.move(p)
 	if pressed and pressed_id == "" and page == "" and popup == "":
 		if not drag and down.distance_to(p) > 6:
 			drag = true
@@ -1343,6 +1381,10 @@ func move_input(p):
 
 
 func end_input(p):
+	if page == "atlas" and atlas.painting:
+		atlas.release(p)
+		pressed = false
+		return
 	if sketching and pressed:
 		extend_claim(p, true)
 		sketching = false
@@ -1358,6 +1400,9 @@ func end_input(p):
 
 func _input(e):
 	if net == null:
+		return
+	if page == "atlas" and e is InputEventKey and e.pressed and atlas.shortcut(e):
+		get_viewport().set_input_as_handled()
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.keycode == KEY_F2 and page == "":
@@ -1397,6 +1442,8 @@ func _input(e):
 				tap("news", pointer)
 			KEY_HOME:
 				tap("home", pointer)
+			KEY_0:
+				tap("normal", pointer)
 			KEY_1, KEY_2, KEY_3:
 				if popup == "draft" and game.s.f[me].hand.size() == 3:
 					tap("take" + str(game.s.f[me].hand[e.physical_keycode - KEY_1]), pointer)

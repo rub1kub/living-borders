@@ -89,10 +89,17 @@ func _title():
 	app.btn(first, "solo", L.t("menu.start_game"), true, 25)
 	for i in [-1, 1]:
 		app.diamond(Vector2(x + i * 144, y + 38), 4, Color("8d5b26"))
-	_text_button(x, y + 117, 330, "online", L.t("menu.multiplayer"))
-	_text_button(x, y + 174, 330, "rules", L.t("menu.how_to_play"))
-	_text_button(x, y + 231, 330, "settings", L.t("menu.settings"))
-	var bottom = y + 313
+	app.btn(
+		Rect2(x - 170, y + 83, 340, 47),
+		"atlas",
+		L.t("atlas.map") + "   ·   " + app.atlas.chosen_name() + "   ›",
+		false,
+		18
+	)
+	_text_button(x, y + 166, 330, "online", L.t("menu.multiplayer"))
+	_text_button(x, y + 223, 330, "rules", L.t("menu.how_to_play"))
+	_text_button(x, y + 280, 330, "settings", L.t("menu.settings"))
+	var bottom = y + 353
 	_audio_button(x - 87, bottom)
 	app.diamond(Vector2(x + 6, bottom), 3, app.LINE)
 	var c = app.GOLD if app.target(Rect2(x + 37, bottom - 24, 133, 48), "quit") else app.LOW
@@ -209,10 +216,11 @@ func _help():
 
 
 func _network():
-	var p = _frame(536, 421, L.t("menu.multiplayer"), L.t("menu.2_4_players_via_ip_bots"))
-	_action(p, "host", L.t("menu.host_a_lobby"), 166, true)
-	_action(p, "join_page", L.t("menu.join_by_ip"), 236)
-	_action(p, "esc", L.t("menu.back"), 330)
+	var p = _frame(536, 489, L.t("menu.multiplayer"), L.t("menu.2_4_players_via_ip_bots"))
+	_action(p, "atlas", L.t("atlas.map") + "   ·   " + app.atlas.chosen_name() + "   ›", 154)
+	_action(p, "host", L.t("menu.host_a_lobby"), 224, true)
+	_action(p, "join_page", L.t("menu.join_by_ip"), 294)
+	_action(p, "esc", L.t("menu.back"), 390)
 
 
 func _join():
@@ -314,6 +322,9 @@ func draw():
 
 
 func handle(key: String):
+	if key == "atlas":
+		app.atlas.open()
+		return
 	if app.page == "settings":
 		if key == "esc":
 			app.open_menu(settings_back)

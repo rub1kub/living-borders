@@ -9,7 +9,22 @@ var app
 var parish = preload("res://parish.gd").new()
 var wild = preload("res://wild.gd").new()
 var day = preload("res://day.gd").new()
-var terrain = preload("res://art/basin.png")
+const CLASSIC_TERRAIN = preload("res://art/basin.png")
+const GRID = Vector2i(280, 160)
+var world_scale := 1
+var cell_size := 3
+var world_size := Vector2(840, 480)
+var visible_world := Rect2()
+var detail := 1.0
+var edges: Array
+var terrain: Texture2D = CLASSIC_TERRAIN
+var sites: Array
+var map_data
+var classic := true
+var _coast: Image
+var _tiles := PackedByteArray()
+var _reserved: Array[Rect2i] = []
+var moorings = []
 var sprites = {}
 var frontier = preload("res://frontier_view.gd").new()
 var rings = {}
@@ -59,6 +74,9 @@ var active = -1
 
 func setup(w):
 	app = w
+	if frontier.get_parent() == self:
+		set_world(app.game.map_data)
+		return
 	show_behind_parent = true
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	frontier.setup(terrain, INKS)
@@ -70,29 +88,134 @@ func setup(w):
 			load_sprite(k + str(i))
 	for k in ["mill", "tower", "store", "cart", "boat", "beacon", "beacon_cold", "person0", "person1"]:
 		load_sprite(k)
-	var land = Image.create(terrain.get_width(), terrain.get_height(), false, Image.FORMAT_RGBA8)
-	for i in 21:
+	_coast = Image.create(terrain.get_width(), terrain.get_height(), false, Image.FORMAT_RGBA8)
+	for i in M.BOUNDS.size():
 		masks.append(load("res://art/regions/%d.png" % i).get_image())
 		var mask: Image = masks.back()
 		mask.convert(Image.FORMAT_RGBA8)
-		var id = Image.create(mask.get_width(), mask.get_height(), false, Image.FORMAT_RGBA8)
-		id.fill(Color8(i, 0, 0))
-		land.blit_rect_mask(
-			id, mask, Rect2i(Vector2i.ZERO, mask.get_size()), Vector2i(M.BOUNDS[i]) + Vector2i(150, 150)
+		_coast.blit_rect_mask(
+			mask, mask, Rect2i(Vector2i.ZERO, mask.get_size()), Vector2i(M.BOUNDS[i]) + Vector2i(150, 150)
 		)
-	for n in M.EDGES.size():
-		cache_path(n, land)
+	set_world(app.game.map_data)
+
+
+func set_world(data):
+	map_data = data
+	classic = data.classic
+	sites = data.sites
+	edges = data.edges
+	world_scale = data.scale
+	cell_size = 3 * world_scale
+	world_size = Vector2(GRID * cell_size)
+	_tiles = data.tiles
+	terrain = (
+		CLASSIC_TERRAIN
+		if classic
+		else load("res://maps/landscape.gd").paint(_tiles, sites, data.seed, data.scale, data.edges)
+	)
+	frontier.set_world(terrain, world_scale)
+	active = -1
+	hover = -1
+	wave.clear()
+	paths.clear()
+	_reserved.clear()
+	moorings = MOORINGS if classic else []
+	for n in edges.size():
+		cache_path(n)
 	var r = RandomNumberGenerator.new()
-	r.seed = 81
-	var img = terrain.get_image()
+	r.seed = 81 if classic else data.seed ^ 81
+	var img = terrain.get_image() if classic else null
+	if not classic:
+		for site in sites:
+			_reserved.append(Rect2i(Vector2i(site) - Vector2i(27, 24), Vector2i(54, 48)))
+		for i in MOORINGS.size() * world_scale:
+			var berth = find_patch(r, Vector2i(21, 22), false)
+			if berth.is_finite():
+				moorings.append(berth)
+	for i in 1850 * world_scale:
+		var pos = Vector2(
+			r.randi_range(-80, int(world_size.x) + 70), r.randi_range(-45, int(world_size.y) + 45)
+		)
+		if classic:
+			var tone = img.get_pixelv(Vector2i(pos) + Vector2i(150, 150))
+			if not (tone.b > tone.r + .17 and tone.g < .65):
+				continue
+		elif not _clear_patch(Vector2i(pos), Vector2i(7, 5), false):
+			continue
+		wave.append([pos, r.randf_range(.3, 2.0), r.randf_range(0., 6.28), r.randi_range(1, 5)])
 	wild.setup(self)
 	parish.setup(self)
 	day.setup(self)
-	for i in 1850:
-		var pos = Vector2(r.randi_range(-80, 910), r.randi_range(-45, 525))
-		var tone = img.get_pixelv(Vector2i(pos) + Vector2i(150, 150))
-		if tone.b > tone.r + .17 and tone.g < .65:
-			wave.append([pos, r.randf_range(.3, 2.0), r.randf_range(0., 6.28), r.randi_range(1, 5)])
+	reset_camera()
+
+
+func region_at(p: Vector2) -> int:
+	if classic:
+		for i in masks.size():
+			var off := Vector2i((p - M.BOUNDS[i]).floor())
+			if Rect2i(Vector2i.ZERO, masks[i].get_size()).has_point(off) and masks[i].get_pixelv(off).a > .05:
+				return i
+		return -1
+	if p.x < 0 or p.y < 0 or p.x >= world_size.x or p.y >= world_size.y:
+		return -1
+	return map_data.regions[floori(p.y / cell_size) * GRID.x + floori(p.x / cell_size)] - 1
+
+
+func _water(p: Vector2i) -> bool:
+	if classic:
+		return _coast.get_pixelv(p + Vector2i(150, 150)).a == 0
+	if p.x < 0 or p.y < 0 or p.x >= world_size.x or p.y >= world_size.y:
+		return true
+	return _tiles[p.y / cell_size * GRID.x + p.x / cell_size] == 0
+
+
+# Check the entire animation footprint, including drift, wakes and following young.
+func _clear_patch(p: Vector2i, extent: Vector2i, dry: bool) -> bool:
+	var lo := p - extent
+	var hi := p + extent
+	if dry and (lo.x < 0 or lo.y < 0 or hi.x >= world_size.x or hi.y >= world_size.y):
+		return false
+	if hi.x < 0 or hi.y < 0 or lo.x >= world_size.x or lo.y >= world_size.y:
+		return not dry
+	lo = (lo / cell_size).max(Vector2i.ZERO)
+	hi = (hi / cell_size).min(GRID - Vector2i.ONE)
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			if (_tiles[y * GRID.x + x] != 0) != dry:
+				return false
+	return true
+
+
+func find_patch(r: RandomNumberGenerator, extent: Vector2i, dry: bool) -> Vector2:
+	var limit := GRID * cell_size - extent - Vector2i.ONE
+	for attempt in 120:
+		var p := Vector2i(r.randi_range(extent.x, limit.x), r.randi_range(extent.y, limit.y))
+		if dry and _tiles[p.y / cell_size * GRID.x + p.x / cell_size] not in [1, 2]:
+			continue
+		if not _clear_patch(p, extent, dry):
+			continue
+		var area := Rect2i(p - extent, extent * 2 + Vector2i.ONE)
+		var free := true
+		for other in _reserved:
+			if area.intersects(other):
+				free = false
+				break
+		if free and (dry or not _overlaps_crossing(area)):
+			_reserved.append(area)
+			return Vector2(p)
+	return Vector2.INF
+
+
+# Keep moorings and swimming animals away from passing ships and future ice.
+func _overlaps_crossing(area: Rect2i) -> bool:
+	var margin := area.grow(11)
+	for route in paths.values():
+		if route.first < 0 or not route.bounds.intersects(Rect2(margin)):
+			continue
+		for j in range(route.first, route.last + 1, 4):
+			if route.wet[j] and margin.has_point(Vector2i(route.points[j])):
+				return true
+	return false
 
 
 func load_sprite(k):
@@ -117,45 +240,68 @@ func site_ring(i, f, p):
 
 
 func path_id(a, b):
-	return mini(a, b) * 32 + maxi(a, b)
+	return app.game.edge(a, b)
 
 
-func cache_path(n, land):
-	var e = M.EDGES[n]
-	var a: Vector2 = M.SITES[e[0]]
-	var b: Vector2 = M.SITES[e[1]]
-	var steps = roundi(a.distance_to(b))
+func cache_path(n, direct = false):
+	var e = edges[n]
+	var a: Vector2 = sites[e[0]]
+	var b: Vector2 = sites[e[1]]
+	var steps = maxi(1, roundi(a.distance_to(b)))
+	if direct:
+		steps = maxi(1, ceili(a.distance_to(b) / 2.))
 	var side = Vector2(a.y - b.y, b.x - a.x).normalized()
 	var points = PackedVector2Array()
+	var wet = PackedByteArray()
+	wet.resize(steps + 1)
 	var first = -1
 	var last = -1
 	for j in steps + 1:
 		var u = float(j) / steps
 		var p = a.lerp(b, u)
-		if n < BENDS.size():
+		if direct:
+			p = p.floor()
+		elif n < BENDS.size():
 			p = (p + Vector2(.5, 1) * (sin(PI * u) * BENDS[n] + sin(3. * PI * u) * 2.)).floor()
-		else:
+		elif classic:
 			p = (p + side * sin(PI * u) * LANES[n - BENDS.size()]).round()
-			if land.get_pixelv(Vector2i(p) + Vector2i(150, 150)).a == 0:
-				if first < 0:
-					first = j
-				last = j
+		else:
+			p = p.round()
+		if (not classic or n >= BENDS.size()) and _water(Vector2i(p)):
+			wet[j] = 1
+			if first < 0:
+				first = j
+			last = j
 		points.append(p)
+	var key = path_id(e[0], e[1])
+	# A painted curve may clip a bay that the simulation's direct route misses,
+	# or bypass a strait. In that case follow the simulation's own sample points.
+	if not classic and not direct and "waterways" in map_data:
+		if map_data.waterways.has(key) != (first >= 0):
+			cache_path(n, true)
+			return
 	var route = {
-		"from": e[0], "points": points, "first": first, "last": last, "ice": null, "offset": Vector2.ZERO
+		"from": e[0],
+		"bounds": Rect2(a, b - a).abs().grow(30),
+		"points": points,
+		"wet": wet,
+		"first": first,
+		"last": last,
+		"ice": null,
+		"offset": Vector2.ZERO
 	}
-	if first >= 0:
-		cache_ice(route, land)
-	paths[path_id(e[0], e[1])] = route
+	paths[key] = route
 
 
-func cache_ice(route, land):
+func cache_ice(route):
 	# Rasterize once, trimming every pixel to the shoreline, even in narrow inlets.
 	var pts = route.points
 	var lo = Vector2i(pts[route.first].min(pts[route.last])) - Vector2i(15, 15)
 	var hi = Vector2i(pts[route.first].max(pts[route.last])) + Vector2i(15, 15)
 	var tex = Image.create(hi.x - lo.x, hi.y - lo.y, false, Image.FORMAT_RGBA8)
 	for j in range(route.first, route.last + 1):
+		if not route.wet[j]:
+			continue
 		var center = Vector2i(pts[j]) - lo
 		var radius = 5. + sin(j * .68) * .8 + sin(j * .27) * .65
 		for x in range(-10, 11):
@@ -163,7 +309,7 @@ func cache_ice(route, land):
 				var p = center + Vector2i(x, y)
 				if p.x < 0 or p.y < 0 or p.x >= tex.get_width() or p.y >= tex.get_height():
 					continue
-				if land.get_pixelv(p + lo + Vector2i(150, 150)).a > 0:
+				if not _water(p + lo):
 					continue
 				var d = sqrt(x * x + y * y)
 				var noise = posmod(p.x * 47 + p.y * 13 + p.x * p.y * 11, 79)
@@ -200,39 +346,50 @@ func screen(q):
 
 func rescale(p, z):
 	var q = world(p)
-	zoom = clampf(z, 1, 4.8)
+	zoom = clampf(z, 1, 4.8 * world_scale)
 	change()
 	focus += q - world(p)
 	change()
 
 
+func reset_camera():
+	zoom = 1.
+	focus = Vector2(416, 237) if classic else world_size * .5
+	change()
+	queue_redraw()
+
+
 func change():
-	factor = maxf(app.size.x / 864., app.size.y / 486.) * zoom
+	zoom = clampf(zoom, 1., 4.8 * world_scale)
+	detail = zoom / world_scale
+	var base = maxf(app.size.x / 864., app.size.y / 486.)
+	if not classic:
+		# Fit the whole map when possible. The texture's sea margin stays 150px.
+		var fit = app.size / (world_size + Vector2(72, 36))
+		var cover = app.size / terrain.get_size()
+		base = maxf(minf(fit.x, fit.y), maxf(cover.x, cover.y))
+	factor = maxf(.001, base * zoom)
 	var half = app.size * .5 / factor
-	var slack = Vector2(maxf(0, 427 - half.x), maxf(0, 249 - half.y))
-	var mid = Vector2(416, 237)
+	var mid = Vector2(416, 237) if classic else world_size * .5
+	var extent = Vector2(427, 249) if classic else mid + Vector2(42, 60)
+	var slack = (extent - half).max(Vector2.ZERO)
 	focus = focus.clamp(mid - slack, mid + slack)
+	visible_world = Rect2(focus - half, half * 2).grow(85)
 
 
 func at(p):
 	var q = world(p)
 	var best = -1
 	var score = INF
-	for i in 21:
-		var v = q - M.SITES[i]
+	for i in sites.size():
+		var v = q - sites[i]
 		var d = absf(v.x) * absf(v.x) + pow(maxf(0, absf(v.y + 7) - 7), 2)
 		if d < score and d < maxf(23, 42 / factor) ** 2:
 			best = i
 			score = d
 	if best != -1:
 		return best
-	for i in 21:
-		var off = (q - M.BOUNDS[i]).floor()
-		if off.x < 0 or off.y < 0 or off.x >= masks[i].get_width() or off.y >= masks[i].get_height():
-			continue
-		if masks[i].get_pixelv(Vector2i(off)).a > .05:
-			return i
-	return -1
+	return region_at(q)
 
 
 func line(a, b, col, w = 1.):
@@ -297,6 +454,10 @@ func building(i, f, p):
 	var home = i == f * 5
 	var key = str(f)
 	shade(p, 20 if home else 13)
+	if detail < .62:
+		sprite(("keep" if home else "town") + key, p)
+		flag(p - (Vector2(3, 38) if home else Vector2(7, 22)), f, home)
+		return
 	if home:
 		for pos in [Vector2(-23, -6), Vector2(24, -5), Vector2(-17, 4), Vector2(17, 5)]:
 			sprite("house" + key, p + pos)
@@ -329,6 +490,10 @@ func building(i, f, p):
 
 func bridge(h):
 	var r = paths[path_id(h.a, h.b)]
+	if not visible_world.intersects(r.bounds):
+		return
+	if not r.ice and r.first >= 0:
+		cache_ice(r)
 	if r.ice:
 		draw_texture(r.ice, r.offset)
 
@@ -338,11 +503,23 @@ func point_on(r, a, u):
 
 
 func track(r, a, c, strong = false):
+	if not visible_world.intersects(r.bounds):
+		return
 	var pts = r.points
-	for j in range(2, pts.size() - 3, 5 if strong else 7):
+	var stride = 2 if detail < .65 else 1
+	var length = 3 * stride
+	for j in range(2, pts.size() - length, (5 if strong else 7) * stride):
+		if not visible_world.has_point(pts[j]):
+			continue
+		if (
+			not classic
+			and not strong
+			and not (r.wet[j] and r.wet[j + stride] and r.wet[j + 2 * stride] and r.wet[j + length])
+		):
+			continue
 		if strong:
-			line(pts[j], pts[j + 3], Color("152523c4"), 2.5)
-		line(pts[j], pts[j + 3], c)
+			line(pts[j], pts[j + length], Color("152523c4"), 2.5 * stride)
+		line(pts[j], pts[j + length], c, stride)
 	if not strong:
 		return
 	for u in [.42, .72]:
@@ -382,7 +559,7 @@ func convoy(j):
 	if j.kind == Game.MOVE:
 		walking_town(p, j, u)
 		return
-	var at_sea = idx >= r.first and idx <= r.last and not model.iced(j.a, j.b)
+	var at_sea = r.wet[idx] and not model.iced(j.a, j.b)
 	if at_sea:
 		line(p - Vector2(9, 0), p + Vector2(9, 0), Color("b5e7de"))
 		sprite("boat", p + Vector2(0, 1))
@@ -409,22 +586,31 @@ func _draw():
 	frontier.scale = Vector2.ONE * factor
 	frontier.sync(model, app.claim_preview, zoom)
 	draw_set_transform(origin_px, 0., Vector2.ONE * factor)
-	for w in wave:
+	for w in wave if detail >= .55 else []:
+		if not visible_world.has_point(w[0]):
+			continue
 		var phase = w[2] + t * w[1]
 		var light = sin(phase)
 		if light > .12:
 			var q = w[0] + Vector2(sin(phase * .8) * 2, cos(.9 * phase))
 			line(q, q + Vector2(w[3], 0), Color(.62, .83, .76, light * (.36 - .0025 * app.options.soft)))
-	if app.options.life:
+	if app.options.life and detail >= .6:
 		wild.paint(self)
 	parish.begin(self)
-	for i in range(24, M.EDGES.size()):
-		var e = M.EDGES[i]
+	for i in range(BENDS.size() if classic else 0, edges.size()):
+		var e = edges[i]
 		var emph = active in e
-		track(paths[path_id(e[0], e[1])], e[0], Color("fff0c2bf") if emph else Color("ebf6e45c"))
+		if not emph and detail < .8:
+			continue
+		var path = paths[path_id(e[0], e[1])]
+		if not classic and path.first < 0:
+			continue
+		track(path, e[0], Color("fff0c2bf") if emph else Color("ebf6e45c"))
 	for h in s.bridges:
 		bridge(h)
-	for a in MOORINGS:
+	for a in moorings if detail >= .55 else []:
+		if not visible_world.has_point(a):
+			continue
 		var q = a + Vector2(cos(clock * .19 + a.x) * 9, sin(clock * 2 + a.y))
 		line(q - Vector2(9, 0), q + Vector2(10, 0), Color("acd8ce90"))
 		sprite("boat", q)
@@ -438,8 +624,10 @@ func _draw():
 			if j.kind == Game.MOVE:
 				moving.append(j.a)
 			track(paths[path_id(j.a, j.b)], j.a, INKS[j.f], true)
-	for i in 21:
-		var p = M.SITES[i]
+	for i in sites.size():
+		var p = sites[i]
+		if not visible_world.has_point(p):
+			continue
 		var f = s.who[i]
 		if i == hover or i == active:
 			site_ring(i, f, p)
@@ -452,9 +640,11 @@ func _draw():
 			if f >= 0:
 				flag(p + Vector2(14, -6), f, true)
 		elif f >= 0:
-			parish.yard(self, i, true)
+			if detail >= .62:
+				parish.yard(self, i, true)
 			building(i, f, p)
-			parish.yard(self, i, false)
+			if detail >= .62:
+				parish.yard(self, i, false)
 		else:
 			var j = model.job_at(i)
 			if j and j.kind == 0 and app.now() > j.start + 4:
@@ -463,21 +653,25 @@ func _draw():
 			line(p + Vector2(0, -7), p, DARKEST, 2)
 			line(p + Vector2(-3, -6), p + Vector2(3, -6), Color("6e4834"), 4)
 			line(p + Vector2(-3, -7), p + Vector2(3, -7), Color("d9ab6d"), 2)
-		if i < 20 and f >= 0 and i != f * 5 and i in model.adj[f * 5] and model.alive(f):
+		if detail >= .62 and i != 20 and f >= 0 and i != f * 5 and i in model.adj[f * 5] and model.alive(f):
 			var travel = fposmod(app.now() + i * .41, 15.) / 15.
 			if travel < .93:
 				var q = point_on(paths[path_id(i, f * 5)], i, travel / .93)
-				sprite("cart", q)
+				var afloat = not classic and _water(Vector2i(q)) and not model.iced(i, f * 5)
+				sprite("boat" if afloat else "cart", q)
 	parish.finish(self)
 	for j in s.jobs:
 		if j.a != j.b:
 			convoy(j)
 	if app.options.day:
 		day.paint(self)
-	for k in 13 if app.options.life else 0:
+	for k in 13 * world_scale if app.options.life and detail >= .6 else 0:
 		var pt = Vector2(
-			fposmod(t * 11 + k * 172, 1020) - 80, 105 + sin(k * 3.31 + t * .3) * 11 + fposmod(k * 97, 285)
+			fposmod(t * 11 + k * 172, world_size.x + 180) - 80,
+			105 + sin(k * 3.31 + t * .3) * 11 + fposmod(k * 97, world_size.y - 195)
 		)
+		if not visible_world.has_point(pt):
+			continue
 		var y = round(sin(k * 6 + t * 5) * 2)
 		for v in [-1, 1]:
 			line(pt, pt + Vector2(v * 3, y), Color("fffaebd8"))

@@ -1,7 +1,8 @@
 extends RefCounted
 const L = preload("res://i18n/catalog.gd")
 ## Authoritative match state. No scene references, graphics, or wall clock.
-const Map = preload("res://basin.gd")
+const World = preload("res://maps/world.gd")
+var map_data
 const Hearth = preload("res://hearth.gd")
 var frontier = preload("res://frontier.gd").new()
 const SETTLE = 0
@@ -40,7 +41,47 @@ const NAMES = [
 	"places.golden_fields",
 	"places.swiftwater",
 	"places.foxfield",
-	"hud.beacon"
+	"hud.beacon",
+	"places.alderford",
+	"places.bear_creek",
+	"places.brightwater",
+	"places.old_ferry",
+	"places.pine_ridge",
+	"places.silver_springs",
+	"places.ravenscar",
+	"places.red_clay",
+	"places.heathland",
+	"places.eastmarch",
+	"places.ashgrove",
+	"places.sunmeadow",
+	"places.blackwater",
+	"places.eagle_peak",
+	"places.rowanvale",
+	"places.springbrook",
+	"places.flaxfield",
+	"places.heronford",
+	"places.narrow_pass",
+	"places.amber_vale",
+	"places.oakheart",
+	"places.blue_lake",
+	"places.westgate",
+	"places.white_cliffs",
+	"places.hearthstone",
+	"places.clearwater",
+	"places.willowmere",
+	"places.brookside",
+	"places.iron_hill",
+	"places.reedbank",
+	"places.stag_hollow",
+	"places.fairwind",
+	"places.old_mill",
+	"places.birchwood",
+	"places.hillcrest",
+	"places.evening_star",
+	"places.maplewood",
+	"places.seven_hills",
+	"places.cranefield",
+	"places.dawnwatch"
 ]
 const CARDS = [
 	"cards.white_trail",
@@ -67,7 +108,8 @@ var planner = preload("res://bots.gd").new()
 var treaties = preload("res://treaties.gd").new()
 
 
-func _init(seed_value = 0):
+func _init(seed_value = 0, world = null):
+	map_data = world if world != null else World.new()
 	if seed_value:
 		rng.seed = seed_value
 	else:
@@ -89,12 +131,12 @@ func _init(seed_value = 0):
 		"offers": {},
 		"log": []
 	}
-	Hearth.setup(s)
-	for i in 21:
+	for i in map_data.sites.size():
 		adj.append([])
-		s.who.append(int(i / 5) if i < 20 and i % 5 == 0 else -1)
+		s.who.append(int(i / 5) if i in [0, 5, 10, 15] else -1)
 		s.build.append(0)
-	for e in Map.EDGES:
+	Hearth.setup(s, BEACON)
+	for e in map_data.edges:
 		adj[e[0]].append(e[1])
 		adj[e[1]].append(e[0])
 	for f in 4:
@@ -132,8 +174,15 @@ func title(i):
 	return L.t(NAMES[i])
 
 
+func is_crop(i: int) -> bool:
+	if i <= BEACON:
+		return i in CROPS
+	# New villages produce the same resource as the ground at their centre.
+	return frontier.yields[frontier.grid.index_of(map_data.sites[i])] == 0
+
+
 func count(f):
-	return s.who.count(f) - int(s.who[20] == f)
+	return s.who.count(f) - int(s.who[BEACON] == f)
 
 
 func countries():
@@ -160,7 +209,7 @@ func event_text(event):
 
 
 func edge(a, b):
-	return mini(a, b) * 32 + maxi(a, b)
+	return mini(a, b) * 64 + maxi(a, b)
 
 
 func connected(f):
@@ -170,13 +219,15 @@ func connected(f):
 	var j = 0
 	while j < found.size():
 		for i in adj[found[j]]:
-			if s.who[i] == f and i not in found and i != 20:
+			if s.who[i] == f and i not in found and i != BEACON:
 				found.append(i)
 		j += 1
 	return found
 
 
 func cross(a, b):
+	if not map_data.classic:
+		return map_data.waterways.has(edge(a, b))
 	return int(a / 5) != int(b / 5)
 
 
@@ -323,10 +374,10 @@ func income(f):
 	var p = s.f[f]
 	var v = [2, 2]
 	for k in 2:
-		v[k] += floori((p.harvest[k] + s.area[f][k]) / 360.)
+		v[k] += floori(float(p.harvest[k] + s.area[f][k]) / frontier.harvest_threshold)
 	for i in connected(f):
 		if i != f * 5:
-			if i in CROPS:
+			if is_crop(i):
 				v[0] += 2 + FIELD_BONUS * p.cards[3]
 			else:
 				v[1] += 2 + p.cards[4]
@@ -358,7 +409,7 @@ func defence(i):
 		v += 1
 	if s.build[i] == 3:
 		v += 2
-	if i not in CROPS and i != f * 5:
+	if not is_crop(i) and i != f * 5:
 		v += s.f[f].cards[5]
 	return v + extra
 
@@ -408,15 +459,16 @@ func rate(f, i, kind, opt = 0):
 		res.a = i
 		res.time = 9
 		res.w = 6
-		if owner != f or i == 20 or s.build[i] or opt not in [1, 2, 3]:
+		if owner != f or i == BEACON or s.build[i] or opt not in [1, 2, 3]:
 			res.err = L.t("rules.site_occupied")
 	elif kind == MOVE:
 		res.a = opt
 		res.time = 12
 		if (
 			opt < 0
-			or opt >= 20
-			or i == 20
+			or opt >= s.who.size()
+			or opt == BEACON
+			or i == BEACON
 			or s.who[opt] != f
 			or opt == f * 5
 			or opt not in adj[i]
@@ -427,17 +479,17 @@ func rate(f, i, kind, opt = 0):
 			res.err = L.t("rules.can_t_relocate")
 	elif a == -1:
 		res.err = L.t("rules.no_route_to_the_capital")
-	elif kind == SETTLE and owner == -1 and i != 20:
+	elif kind == SETTLE and owner == -1 and i != BEACON:
 		res.w = 4
 		res.g = 4
 		res.time = 12
-	elif kind == ATTACK and (i == 20 or owner >= 0) and owner != f:
+	elif kind == ATTACK and (i == BEACON or owner >= 0) and owner != f:
 		res.time = 14 if owner >= 0 and i == owner * 5 else 9
-		if i == 20 and s.t < OPEN:
+		if i == BEACON and s.t < OPEN:
 			res.err = L.t("rules.beacon_still_closed")
 		if owner >= 0 and peace(f, owner):
 			res.err = L.t("rules.truce_in_effect")
-		if i != 20 and s.t < 50:
+		if i != BEACON and s.t < 50:
 			res.err = L.t("rules.peace_until_00_50")
 		var extra = family(f, 2) + (p.cards[2] + family(f, 0) if cross(a, i) else 0)
 		res.u = maxi(1, defence(i) + 1 - extra)
@@ -486,7 +538,7 @@ func act(f, kind, i, opt = 0):
 		return true
 	if kind == TREATY:
 		return treaties.act(self, f, i, opt)
-	if i < 0 or i > 20 or kind not in [SETTLE, BUILD, ATTACK, MOVE, MILITIA]:
+	if i < 0 or i >= s.who.size() or kind not in [SETTLE, BUILD, ATTACK, MOVE, MILITIA]:
 		return false
 	var offer = rate(f, i, kind, opt)
 	if offer.err != "":
@@ -564,12 +616,12 @@ func finish(j):
 		if blocked:
 			note("event.repelled", [i])
 			return
-		if i == 20:
+		if i == BEACON:
 			s.held = s.totals[f] if s.t >= CUMULATIVE else 0
 			note("event.beacon_taken", [f * 5])
 		elif i == old * 5:
 			frontier.fallen(s, old)
-			for b in 21:
+			for b in s.who.size():
 				if s.who[b] == old:
 					s.who[b] = -1
 					s.build[b] = 0
@@ -614,7 +666,7 @@ func tick(bots):
 		note("event.beacon_open")
 	if s.t == CUMULATIVE:
 		note("event.cumulative")
-	var holder = s.who[20]
+	var holder = s.who[BEACON]
 	if holder < 0 or BEACON not in reach(holder):
 		s.who[BEACON] = -1
 		s.held = 0
@@ -643,7 +695,7 @@ func tick(bots):
 		if s.t % INCOME == 0:
 			var inc = income(f)
 			for k in 2:
-				p.harvest[k] = (p.harvest[k] + s.area[f][k]) % 360
+				p.harvest[k] = (p.harvest[k] + s.area[f][k]) % frontier.harvest_threshold
 			p.g += inc[0]
 			p.w += inc[1]
 			if p.u < cap(f) and p.g >= 4:

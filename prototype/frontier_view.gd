@@ -1,15 +1,15 @@
 extends Sprite2D
 ## Country borders and the pending claim share the terrain's native pixel grid.
-## A changed map uploads 44,800 bytes. Moving the camera never rebuilds a contour.
-const WIDTH := 280
-const HEIGHT := 160
-const COUNT := WIDTH * HEIGHT
+## Ownership always uses 3x3 world pixels per cell, independently of the biome grid.
+const BASE_SIZE := Vector2i(280, 160)
 const SHADER := """
 shader_type canvas_item;
 uniform sampler2D holdings : filter_nearest, repeat_disable;
 uniform sampler2D pending : filter_nearest, repeat_disable;
 uniform vec4 inks[4] : source_color;
 uniform float overview = 1.0;
+const int cell_size = 3;
+uniform int stroke = 1;
 uniform bool preview = false;
 
 float cell(sampler2D grid, ivec2 p) {
@@ -19,27 +19,32 @@ float cell(sampler2D grid, ivec2 p) {
 	return texelFetch(grid, p, 0).r;
 }
 
-// A one-pixel inner rim and a shaded pixel behind it. Corners also test
-// the diagonal, keeping stepped lines continuous at concave turns.
-vec2 rim(sampler2D grid, ivec2 p, ivec2 d, float id) {
+// Keep the outline visible at continent scale, then reduce it to one world
+// pixel in close-up. The diagonal closes the gaps at concave corners.
+vec2 rim(sampler2D grid, ivec2 p, ivec2 local, float id) {
+	ivec2 hi = ivec2(cell_size - 1) - local;
 	bool left = cell(grid, p + ivec2(-1, 0)) != id;
 	bool right = cell(grid, p + ivec2(1, 0)) != id;
 	bool top = cell(grid, p + ivec2(0, -1)) != id;
 	bool bottom = cell(grid, p + ivec2(0, 1)) != id;
-	bool edge = (d.x < 0 && left) || (d.x > 0 && right) ||
-				(d.y < 0 && top) || (d.y > 0 && bottom);
-	if (d.x != 0 && d.y != 0) {
+	// At overview zoom the stroke can span the full cell. Test each side
+	// independently so opposite sides never cancel one another out.
+	bool edge = (local.x < stroke && left) || (hi.x < stroke && right) ||
+				(local.y < stroke && top) || (hi.y < stroke && bottom);
+	ivec2 d = local - ivec2(1);
+	if (!edge && d.x != 0 && d.y != 0) {
 		edge = edge || cell(grid, p + d) != id;
 	}
-	bool shade = (d.x == 0 && (left || right)) || (d.y == 0 && (top || bottom));
+	bool shade = (local.x == stroke && left) || (hi.x == stroke && right) ||
+				 (local.y == stroke && top) || (hi.y == stroke && bottom);
 	return vec2(float(edge), float(shade));
 }
 
 void fragment() {
 	ivec2 pixel = ivec2(floor(UV / TEXTURE_PIXEL_SIZE)) - ivec2(150);
 	if (all(greaterThanEqual(pixel, ivec2(0)))) {
-		ivec2 p = pixel / 3;
-		ivec2 d = pixel - p * 3 - ivec2(1);
+		ivec2 p = pixel / cell_size;
+		ivec2 d = pixel - p * cell_size;
 		float id = cell(holdings, p);
 		vec3 shade = vec3(0.055, 0.13, 0.14);
 		if (id > 0.0) {
@@ -67,6 +72,8 @@ var _selection := PackedInt32Array()
 var _revision := -1
 var _match_id := 0
 var _zoom := 0.0
+var _world_scale := 1
+var _size := Vector2i.ZERO
 
 
 func setup(terrain: Texture2D, inks: Array) -> void:
@@ -77,13 +84,26 @@ func setup(terrain: Texture2D, inks: Array) -> void:
 	_paint.shader = Shader.new()
 	_paint.shader.code = SHADER
 	material = _paint
-	_pixels.resize(COUNT)
-	var blank := Image.create(WIDTH, HEIGHT, false, Image.FORMAT_R8)
-	_holdings = ImageTexture.create_from_image(blank)
-	_pending = ImageTexture.create_from_image(blank)
 	_paint.set_shader_parameter("inks", PackedColorArray(inks))
-	_paint.set_shader_parameter("holdings", _holdings)
-	_paint.set_shader_parameter("pending", _pending)
+	set_world(terrain, 1)
+
+
+func set_world(terrain: Texture2D, world_scale: int) -> void:
+	texture = terrain
+	_world_scale = world_scale
+	var size := BASE_SIZE * world_scale
+	if size != _size:
+		_size = size
+		_pixels.resize(_size.x * _size.y)
+		var blank := Image.create(_size.x, _size.y, false, Image.FORMAT_R8)
+		_holdings = ImageTexture.create_from_image(blank)
+		_pending = ImageTexture.create_from_image(blank)
+		_paint.set_shader_parameter("holdings", _holdings)
+		_paint.set_shader_parameter("pending", _pending)
+	_selection.clear()
+	_paint.set_shader_parameter("preview", false)
+	_zoom = 0.0
+	_match_id = 0
 
 
 func sync(game, selection: PackedInt32Array, zoom: float) -> void:
@@ -91,14 +111,16 @@ func sync(game, selection: PackedInt32Array, zoom: float) -> void:
 	var rev: int = state.get("land_rev", -1)
 	if _revision != rev or _match_id != game.get_instance_id():
 		var land: PackedByteArray = state.get("land", PackedByteArray())
-		if land.size() == COUNT:
-			_holdings.update(Image.create_from_data(WIDTH, HEIGHT, false, Image.FORMAT_R8, land))
+		if land.size() == _pixels.size():
+			_holdings.update(Image.create_from_data(_size.x, _size.y, false, Image.FORMAT_R8, land))
 		else:
-			_holdings.update(Image.create(WIDTH, HEIGHT, false, Image.FORMAT_R8))
+			_holdings.update(Image.create(_size.x, _size.y, false, Image.FORMAT_R8))
 		_revision = rev
 		_match_id = game.get_instance_id()
 	if zoom != _zoom:
-		_paint.set_shader_parameter("overview", 1.0 - smoothstep(1.15, 2.4, zoom))
+		var detail := zoom / _world_scale
+		_paint.set_shader_parameter("overview", 1.0 - smoothstep(1.15, 2.4, detail))
+		_paint.set_shader_parameter("stroke", clampi(ceili(.8 / detail), 1, _world_scale))
 		_zoom = zoom
 	if selection == _selection:
 		return
@@ -109,6 +131,6 @@ func sync(game, selection: PackedInt32Array, zoom: float) -> void:
 		return
 	_pixels.fill(0)
 	for index in selection:
-		if index >= 0 and index < COUNT:
+		if index >= 0 and index < _pixels.size():
 			_pixels[index] = 255
-	_pending.update(Image.create_from_data(WIDTH, HEIGHT, false, Image.FORMAT_R8, _pixels))
+	_pending.update(Image.create_from_data(_size.x, _size.y, false, Image.FORMAT_R8, _pixels))

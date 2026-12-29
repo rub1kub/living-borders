@@ -3,27 +3,51 @@ const L = preload("res://i18n/catalog.gd")
 ## A settlement is a point of interest. The land around it belongs to
 ## whoever actually reached it, independently of the road graph.
 const Grid = preload("res://land_grid.gd")
-const M = preload("res://basin.gd")
-var grid = Grid.new()
+var grid
+var sites: Array
 var centres = {}
 var yields = PackedByteArray()
+# Economic units use the original terrain tiles. Claims and ownership use
+# individual cells so partially occupied tiles contribute without rounding.
+var cells_per_tile := 1
+var tile_step := 3
+var harvest_threshold := 360
 
 
 func setup(g):
 	var s = g.s
+	grid = Grid.new(g.map_data)
+	sites = g.map_data.sites
+	cells_per_tile = g.map_data.scale * g.map_data.scale
+	tile_step = grid.STEP * g.map_data.scale
+	harvest_threshold = 360 * cells_per_tile
 	s.land = PackedByteArray()
-	s.land.resize(Grid.COUNT)
+	s.land.resize(grid.COUNT)
 	s.land_rev = 1
 	s.claims = []
 	s.area = [[0, 0], [0, 0], [0, 0], [0, 0]]
-	yields.resize(Grid.COUNT)
-	for idx in Grid.COUNT:
-		var i = grid.site(idx)
-		yields[idx] = int(i not in g.CROPS and (i % 5 != 0 or grid.center(idx).x < M.SITES[i].x))
-	for i in 20:
-		centres[grid.index_of(M.SITES[i])] = i
+	if g.map_data.classic:
+		yields.resize(grid.COUNT)
+		for idx in grid.COUNT:
+			var i = grid.site(idx)
+			if i < 0:
+				continue
+			yields[idx] = int(not g.is_crop(i) and (s.who[i] < 0 or grid.center(idx).x < sites[i].x))
+	else:
+		var tiles: PackedByteArray = g.map_data.tiles
+		var resources := PackedByteArray()
+		resources.resize(tiles.size())
+		for idx in tiles.size():
+			resources[idx] = int(tiles[idx] in [2, 3, 5])
+		yields = grid.expand(resources)
+	for i in sites.size():
+		if i != g.BEACON:
+			centres[grid.index_of(sites[i])] = i
+	var radius = 37.0 if g.map_data.classic else 5.5 * tile_step
 	for f in 4:
-		for idx in grid.disc(M.SITES[f * 5], 37):
+		for idx in grid.disc(sites[f * 5], radius):
+			if centres.has(idx) and centres[idx] != f * 5:
+				continue
 			place(s, idx, f)
 
 
@@ -111,7 +135,7 @@ func preview(g, f, points):
 		else:
 			q.err = L.t("borders.overlap_your_land_or_a_dock")
 		return q
-	var n = q.cells.size()
+	var n = float(q.cells.size()) / cells_per_tile
 	q.time = clampi(3 + ceili(n / 105.), 4, 12)
 	var units = ceili(n / 320.)
 	q.g = units
@@ -188,16 +212,17 @@ func settled(g, j):
 	var s = g.s
 	var f = j.f
 	var i = j.b
-	if i == 20:
+	if i == g.BEACON:
 		return
-	place(s, grid.index_of(M.SITES[i]), f)
+	place(s, grid.index_of(sites[i]), f)
 	if not j.get("drawn", false):
 		# Delegated expansion follows a narrow road, then fills the land
 		# immediately around the houses. Never paint an entire province.
-		var cells = grid.disc(M.SITES[i], 24)
-		if j.a < 20 and not g.cross(j.a, i):
-			var a = M.SITES[j.a]
-			var b = M.SITES[i]
+		var radius = 24.0 if g.map_data.classic else 3.5 * tile_step
+		var cells = grid.disc(sites[i], radius)
+		if j.a != g.BEACON and not g.cross(j.a, i):
+			var a = sites[j.a]
+			var b = sites[i]
 			var v = a.direction_to(b).orthogonal() * 12.
 			cells.append_array(grid.polygon(PackedVector2Array([a - v, a + v, b + v, b - v])))
 		for idx in cells:
@@ -209,7 +234,9 @@ func settled(g, j):
 
 
 func fallen(s, f):
-	for idx in Grid.COUNT:
-		if s.land[idx] == f + 1:
-			place(s, idx, -1)
+	# Let PackedByteArray skip the other countries' land in native code.
+	var idx: int = s.land.find(f + 1)
+	while idx >= 0:
+		place(s, idx, -1)
+		idx = s.land.find(f + 1, idx + 1)
 	s.land_rev += 1

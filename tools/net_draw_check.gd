@@ -3,14 +3,15 @@ extends SceneTree
 ##   godot --headless --path prototype --script ../tools/net_draw_check.gd -- host 4
 ## Then start three clients with the same command ending in "-- client 4".
 ## For the two-seat case use "-- host 2" and a single "-- client 2".
+## Append "world" to all participants' arguments to check a host-supplied map.
 ## All network traffic stays on loopback. No files or game state are persisted.
 
 const MatchLink = preload("res://net.gd")
 const Game = preload("res://game.gd")
-const M = preload("res://basin.gd")
 const W := 280
 const H := 160
 const STEP := 3
+const LAST_SITE := 60
 const DEADLINE_MS := 18000
 const MIN_TICKS := 15
 
@@ -22,9 +23,9 @@ class Receipts:
 	var reports := {}
 
 	@rpc("any_peer", "call_remote", "reliable")
-	func report(seat: int, tick: int, rev: int, cells: PackedByteArray):
+	func report(seat: int, tick: int, rev: int, cells: PackedByteArray, world: Dictionary):
 		if multiplayer.is_server():
-			reports[multiplayer.get_remote_sender_id()] = [seat, tick, rev, cells]
+			reports[multiplayer.get_remote_sender_id()] = [seat, tick, rev, cells, world]
 
 
 var net = MatchLink.new()
@@ -42,6 +43,10 @@ var done := false
 var initial := PackedByteArray()
 var first_rev := -1
 var observed_claims := 0
+var custom := false
+var loaded := false
+var marker := "draw"
+var configured_land := PackedByteArray()
 
 
 func _initialize():
@@ -50,11 +55,29 @@ func _initialize():
 
 func _begin():
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 2 or args[0] not in ["host", "client"] or args[1] not in ["2", "3", "4"]:
-		fail("expected -- host|client 2|3|4")
+	custom = args.size() == 3 and args[2] == "world"
+	if (
+		(args.size() != 2 and not custom)
+		or args[0] not in ["host", "client"]
+		or args[1] not in ["2", "3", "4"]
+	):
+		fail("expected -- host|client 2|3|4 [world]")
 		return
 	seats = int(args[1])
 	host_side = args[0] == "host"
+	marker = "world" if custom else "draw"
+	if custom and host_side:
+		var world = Game.World.new()
+		if not world.configure("wall", 123, "Test", Game.World.make_tiles("wall", 123, 55)):
+			fail("failed to create test world")
+			return
+		game = Game.new(123, world)
+		# Give the first remote player a village at the highest valid index.
+		# Building there exercises the command RPC in addition to the contour.
+		if game.s.who.size() != LAST_SITE + 1:
+			fail("host did not initialise all villages")
+			return
+		game.s.who[LAST_SITE] = 1
 	Game.L.select("ru" if host_side else "en")
 	if not net.has_method("play_claim") or not game.s.has_all(["land", "land_rev", "claims"]):
 		fail("play_claim or land state not integrated")
@@ -75,8 +98,22 @@ func fail(message: String):
 	if done:
 		return
 	done = true
-	printerr("FAIL draw seat %d tick %d: %s" % [me, game.s.t, message])
+	printerr("FAIL %s seat %d tick %d: %s" % [marker, me, game.s.t, message])
 	quit(1)
+
+
+func receive_world(payload: Dictionary) -> bool:
+	if loaded or host_side or running or custom == payload.is_empty():
+		fail("wrong or duplicate map, or snapshot arrived before world")
+		return false
+	var world = Game.World.new()
+	if not world.load_wire(payload):
+		fail("could not load received world")
+		return false
+	game = Game.new(123, world)
+	configured_land = game.s.land.duplicate()
+	loaded = true
+	return true
 
 
 func toast(msg):
@@ -92,15 +129,38 @@ func disconnected(msg):
 
 
 func close_menu():
-	if game.s.t != 0 or game.s.land.size() != W * H:
+	var scale_factor := 3 if custom else 1
+	var grid = game.frontier.grid
+	if grid.W != W * scale_factor or grid.H != H * scale_factor or grid.STEP != STEP:
+		fail("unexpected ownership grid dimensions")
+		return
+	if game.s.t != 0 or game.s.land.size() != W * H * scale_factor * scale_factor:
 		fail("missing initial land snapshot")
+		return
+	if not host_side and (not loaded or game.s.land != configured_land):
+		fail("received map and initial ownership disagree")
+		return
+	var world = game.map_data
+	var count := LAST_SITE + 1 if custom else 21
+	if world.scale != scale_factor or world.sites.size() != count:
+		fail("incorrect world scale or site count")
+		return
+	if game.s.who.size() != count or game.s.build.size() != count:
+		fail("snapshot does not cover all settlements")
+		return
+	if custom and (world.classic or world.kind != "wall" or world.seed != 123 or world.name != "Test"):
+		fail("host world metadata missing or incorrect")
 		return
 	first_rev = game.s.land_rev
 	initial = game.s.land.duplicate()
 
 
 func extension(seat: int) -> Rect2:
-	var capital: Vector2 = M.SITES[seat * 5]
+	var capital: Vector2 = game.map_data.sites[seat * 5]
+	if custom:
+		# The 49.5-unit radius ends between the centres at +48 and +51.
+		# Include the last owned cell and only one cell of the next tile.
+		return Rect2(capital + Vector2(46.5, -1.5), Vector2(6, 3))
 	return Rect2(capital + Vector2(18, -12), Vector2(38, 24))
 
 
@@ -116,13 +176,19 @@ func send_claim():
 		]
 	)
 	submitted = true
+	if custom and me == 1 and not net.play(Game.BUILD, LAST_SITE, 1):
+		fail("could not send building order to last village")
+		return
 	if not net.play_claim(points):
 		fail("play_claim rejected the adjacent strip")
 
 
 func simulate():
-	# Each participant sends one normal network command. No bot actions.
+	# The last-village order precedes seat 1's contour on the reliable channel.
 	if game.s.claims.size() != seats:
+		return
+	if custom and not game.job_at(LAST_SITE):
+		fail("host dropped the last-village command")
 		return
 	game.note("event.bot", [0])
 	for _tick in 120:
@@ -134,16 +200,20 @@ func simulate():
 
 
 func verify_land():
+	if custom and (game.s.who[LAST_SITE] != 1 or game.s.build[LAST_SITE] != 1):
+		fail("last-village building or owner did not synchronise")
+		return
 	var suffix = " переходит под управление бота" if host_side else ""
 	var prefix = "" if host_side else "A bot now controls "
 	if not game.s.log or game.event_text(game.s.log[0]) != prefix + game.title(0) + suffix:
 		fail("host and clients must see events in their own language")
 		return
 	var cells: PackedByteArray = game.s.land
-	if cells.size() != W * H or game.s.land_rev <= first_rev:
+	if cells.size() != initial.size() or game.s.land_rev <= first_rev:
 		fail("land or revision did not advance")
 		return
 	var growth := [0, 0, 0, 0]
+	var width := W * (3 if custom else 1)
 	for idx in cells.size():
 		if cells[idx] == initial[idx]:
 			continue
@@ -151,7 +221,7 @@ func verify_land():
 		if f < 0 or f >= seats or initial[idx] != 0:
 			fail("unexpected ownership change at cell %d" % idx)
 			return
-		var center := Vector2(idx % W, floori(float(idx) / W)) * STEP + Vector2.ONE * 1.5
+		var center := (Vector2(idx % width, floori(float(idx) / width)) + Vector2.ONE * 0.5) * STEP
 		if not extension(f).has_point(center):
 			fail("changed cell outside seat %d's outline: %s" % [f, center])
 			return
@@ -160,16 +230,29 @@ func verify_land():
 		if growth[seat] <= 0:
 			fail("no new land for seat %d" % seat)
 			return
-		# A free cell on the same dry strip just outside each closed contour.
-		var p: Vector2 = M.SITES[seat * 5] + Vector2(43, 19)
-		var outside := floori(p.y / STEP) * W + floori(p.x / STEP)
+		var capital: Vector2 = game.map_data.sites[seat * 5]
+		if custom:
+			var tile := Vector2i(floori(capital.x / 9) + 6, floori(capital.y / 9))
+			if not game.map_data.tiles[tile.y * W + tile.x] or growth[seat] != 1:
+				fail("expected exactly one dry subcell for seat %d" % seat)
+				return
+			for y in 3:
+				for x in 3:
+					var idx := (tile.y * 3 + y) * width + tile.x * 3 + x
+					var expected: int = seat + 1 if x == 0 and y == 1 else 0
+					if initial[idx] != 0 or cells[idx] != expected:
+						fail("incorrect subcell (%d,%d) for seat %d" % [x, y, seat])
+						return
+			continue
+		var p := capital + Vector2(43, 19)
+		var outside := floori(p.y / STEP) * width + floori(p.x / STEP)
 		if initial[outside] != 0 or cells[outside] != 0:
 			fail("adjacent land was not kept free for seat %d" % seat)
 			return
-	print("PASS draw seat %d t=%d rev=%d growth=%s" % [me, game.s.t, game.s.land_rev, growth])
+	print("PASS %s seat %d t=%d rev=%d growth=%s" % [marker, me, game.s.t, game.s.land_rev, growth])
 	checked = true
 	if not host_side:
-		receipts.report.rpc_id(1, me, game.s.t, game.s.land_rev, cells)
+		receipts.report.rpc_id(1, me, game.s.t, game.s.land_rev, cells, game.map_data.to_wire())
 
 
 func compare_reports():
@@ -185,7 +268,10 @@ func compare_reports():
 		if report[1] != game.s.t or report[2] != game.s.land_rev or report[3] != game.s.land:
 			fail("seat %d diverged from host time, revision or land bytes" % seat)
 			return
-	print("PASS draw server %d: all %d land bytes identical" % [seats, W * H])
+		if report[4] != game.map_data.to_wire():
+			fail("seat %d diverged from host terrain, sites or metadata" % seat)
+			return
+	print("PASS %s server %d: identical map and %d land bytes" % [marker, seats, game.s.land.size()])
 	done = true
 	net.leave()
 	quit(0)

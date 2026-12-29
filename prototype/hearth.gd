@@ -76,10 +76,11 @@ const BACK = [
 ]
 
 
-static func setup(s):
+static func setup(s, beacon):
 	s.villages = []
-	for i in 20:
-		s.villages.append(town(i, i % 5 == 0, 0))
+	# Keep site and household indices aligned across the beacon at index 20.
+	for i in s.who.size():
+		s.villages.append({} if i == beacon else town(i, s.who[i] >= 0, 0))
 
 
 static func town(i, capital, tick):
@@ -149,9 +150,9 @@ static func deliveries(v, h, t):
 
 static func tick(game):
 	var s = game.s
-	for i in 20:
+	for i in s.who.size():
 		var f = s.who[i]
-		if f < 0:
+		if f < 0 or i == game.BEACON:
 			continue
 		var v = s.villages[i]
 		var j = game.job_at(i)

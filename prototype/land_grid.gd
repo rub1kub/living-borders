@@ -2,16 +2,30 @@ extends RefCounted
 ## Ownership is mutable per cell. The coast and underlying site are shared
 ## across all matches and sampled once at the same centres as the drawing tool.
 const M = preload("res://basin.gd")
-const W := 280
-const H := 160
-const COUNT := W * H
+const BASE_W := 280
+const BASE_H := 160
 const STEP := 3
 const HALF := 1.5
-static var _sites := PackedByteArray()
+var W := BASE_W
+var H := BASE_H
+var COUNT := W * H
+static var _original := PackedByteArray()
+var _sites := PackedByteArray()
 
 
-func _init():
-	if not _sites.is_empty():
+func _init(world = null):
+	if world != null and not world.classic:
+		W *= world.scale
+		H *= world.scale
+		COUNT = W * H
+		var regions: PackedByteArray = world.regions.duplicate()
+		for idx in regions.size():
+			if regions[idx] == 21:
+				regions[idx] = 0
+		_sites = expand(regions)
+		return
+	if not _original.is_empty():
+		_sites = _original
 		return
 	var cache := PackedByteArray()
 	cache.resize(COUNT)
@@ -32,7 +46,18 @@ func _init():
 				# Both the faint interior and the opaque rim count as land.
 				if data[offset + x * STEP * 4] > 0:
 					cache[y * W + x] = region + 1
+	_original = cache
 	_sites = cache
+
+
+## Expand static labels once. Every resulting cell has independent ownership.
+func expand(values: PackedByteArray) -> PackedByteArray:
+	assert(values.size() == BASE_W * BASE_H)
+	if W == BASE_W:
+		return values
+	var labels := Image.create_from_data(BASE_W, BASE_H, false, Image.FORMAT_R8, values)
+	labels.resize(W, H, Image.INTERPOLATE_NEAREST)
+	return labels.get_data()
 
 
 func site(idx: int) -> int:

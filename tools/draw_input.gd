@@ -103,6 +103,9 @@ func run():
 		"Настройки изолированы"
 	):
 		return finish()
+	await button("atlas")
+	await button("map_classic")
+	await button("use_map")
 	await button("solo")
 	if not check(app.running and app.page == "", "Одиночная игра запущена"):
 		return finish()

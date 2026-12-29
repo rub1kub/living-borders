@@ -2,7 +2,6 @@ extends RefCounted
 ## Match-local council. Decisions only use the bot's hand, its economy,
 ## public territory and orders. Every action goes through player rules.
 enum { PIONEER, STEWARD, WARDEN, PILOT }
-const MAP = preload("res://basin.gd")
 var styles = []
 var survey_after = [0, 0, 0, 0]
 
@@ -78,7 +77,7 @@ func turn(g, f):
 			value = 19 if style == PIONEER else 14
 			if net.size() <= 2:
 				value += 9
-			if (i in g.CROPS) == (inc[0] < inc[1]):
+			if g.is_crop(i) == (inc[0] < inc[1]):
 				value += 4
 			if port and not landing:
 				value += 23 if style == PILOT or s.t > 120 else 7
@@ -185,15 +184,16 @@ func _survey(g, f, net, inc):
 	if g.s.f[f].g < 7 or g.s.f[f].w < 8:
 		return false
 	var need = int(inc[1] <= inc[0])
-	var best = 35
+	var best = 35 * g.frontier.cells_per_tile
 	var choice = PackedVector2Array()
+	var extent = 1.0 if g.map_data.classic else g.frontier.tile_step / 5.0
 	for trial in 3:
-		var origin = MAP.SITES[g.rand_from(net)]
+		var origin = g.map_data.sites[g.rand_from(net)]
 		var axis = Vector2.from_angle(g.rng.randf_range(-PI, PI))
 		var side = axis.orthogonal()
 		var points = PackedVector2Array()
 		for delta in [Vector2(12, -14), Vector2(47, -19), Vector2(60, 3), Vector2(51, 17), Vector2(12, 10)]:
-			points.append(origin + axis * delta.x + side * delta.y)
+			points.append(origin + (axis * delta.x + side * delta.y) * extent)
 		var q = g.frontier.preview(g, f, points)
 		if q.err or q.foreign or q.towns:
 			continue

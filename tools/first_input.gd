@@ -187,7 +187,7 @@ func diplomacy():
 	var time_before = state.t
 	var pair = app.game.edge(0, 1)
 	var trust = state.relations[pair]
-	await click(app.sea.screen(app.M.SITES[5]))
+	await click(app.sea.screen(app.game.map_data.sites[5]))
 	check(app.selected == 5 and app.paused, "Select rival capital across the water")
 	await button("talk1")
 	check(app.popup == "diplomacy" and app.partner == 1, "Open diplomacy with country 1")
@@ -228,7 +228,7 @@ func photo_mode():
 		"Esc restores HUD, no menu"
 	)
 	await key(KEY_F2)
-	await click(app.sea.screen(app.M.SITES[2]))
+	await click(app.sea.screen(app.game.map_data.sites[2]))
 	check(
 		not app.hidden_hud and app.page == "" and app.selected == -1 and not app.buttons.is_empty(),
 		"Click restores HUD without selecting land"
@@ -363,6 +363,9 @@ func run():
 		return finish()
 	await button("esc")
 	check(app.page == "title", "Back to title")
+	await button("atlas")
+	await button("map_classic")
+	await button("use_map")
 	await button("solo")
 	if not check(app.running and app.page == "", "Solo game"):
 		return finish()

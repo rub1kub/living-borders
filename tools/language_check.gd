@@ -42,31 +42,41 @@ func placeholders(value: String) -> Array:
 
 func _init():
 	var ru := catalog("ru")
-	var en := catalog("en")
 	if errors:
 		quit(2)
 		return
 	# Consume escaped percent pairs before matching positional format specifiers.
 	formats.compile(r"%%|%[-+0#]*(?:[0-9]+|\*)?(?:\.(?:[0-9]+|\*))?[diuoxXfFeEgGcsv]|\{[A-Za-z0-9_]+\}")
 	cyrillic.compile(r"\p{Cyrillic}")
-	for key in en:
-		if not ru.has(key):
-			fail("ru missing key: " + key)
-	for key in ru:
-		if not en.has(key):
-			fail("en missing key: " + key)
-			continue
-		if not ru[key] is String or not en[key] is String:
-			fail(key + ": expected strings in both catalogs")
-			continue
-		if ru[key].strip_edges().is_empty() or en[key].strip_edges().is_empty():
-			fail(key + ": empty translation")
-		if cyrillic.search(en[key]):
-			fail(key + ": Cyrillic in English translation")
-		var expected := placeholders(ru[key])
-		var actual := placeholders(en[key])
-		if expected != actual:
-			fail("%s: placeholders ru=%s en=%s" % [key, expected, actual])
+	var locales: Array[String] = ["en"]
+	for filename in DirAccess.get_files_at("res://i18n/"):
+		var locale := filename.get_basename()
+		if filename.get_extension() == "json" and locale not in ["ru", "en"]:
+			locales.append(locale)
+	for locale in locales:
+		compare(ru, locale, catalog(locale))
 	if not errors:
-		print("PASS i18n: %d matching keys" % ru.size())
+		print("PASS i18n: %d matching keys in %d languages" % [ru.size(), 1 + locales.size()])
 	quit(1 if errors else 0)
+
+
+func compare(ru: Dictionary, locale: String, translated: Dictionary):
+	for key in translated:
+		if not ru.has(key):
+			fail("%s: unknown key %s" % [locale, key])
+	for key in ru:
+		var label = "%s/%s" % [locale, key]
+		if not translated.has(key):
+			fail(label + ": missing key")
+			continue
+		if not ru[key] is String or not translated[key] is String:
+			fail(label + ": expected strings in both catalogs")
+			continue
+		if ru[key].strip_edges().is_empty() or translated[key].strip_edges().is_empty():
+			fail(label + ": empty translation")
+		if locale == "en" and cyrillic.search(translated[key]):
+			fail(label + ": Cyrillic in English translation")
+		var expected := placeholders(ru[key])
+		var actual := placeholders(translated[key])
+		if expected != actual:
+			fail("%s: placeholders ru=%s translation=%s" % [label, expected, actual])

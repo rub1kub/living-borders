@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Run the four headless loopback tests. Requires a Godot 4 editor and free UDP port 28741.
+    Run six headless loopback tests. Requires a Godot 4 editor and free UDP port 28741.
 .EXAMPLE
     ./tools/test_network.ps1 -Godot godot4
 .EXAMPLE
@@ -64,19 +64,21 @@ function Close-PrilivPeers($Peers) {
     }
 }
 
-function Test-PrilivMatch([string]$Script, [int]$Count) {
+function Test-PrilivMatch([string]$Script, [int]$Count, [switch]$CustomWorld) {
     # Do not accidentally join a running match or a second test suite.
     $probe = [Net.Sockets.UdpClient]::new()
     try { $probe.Client.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 28741)) }
     catch { throw 'Cannot bind 127.0.0.1:28741/UDP. Close any other local host or test first.' }
     finally { $probe.Dispose() }
     $peers = @()
-    $marker = if ($Script -eq 'net_draw_check') { 'draw ' } else { '' }
+    $marker = if ($CustomWorld) { 'world ' } elseif ($Script -eq 'net_draw_check') { 'draw ' } else { '' }
+    $case = if ($CustomWorld) { "${Script}_world" } else { $Script }
     try {
         for ($i = 0; $i -lt $Count; $i++) {
             $role = if ($i -eq 0) { 'host' } else { 'client' }
             $launch = @('--script', "../tools/$Script.gd", '--', $role, "$Count")
-            $peers += Start-PrilivPeer "$Script-$Count-$i" $launch
+            if ($CustomWorld) { $launch += 'world' }
+            $peers += Start-PrilivPeer "$case-$Count-$i" $launch
             Start-Sleep -Milliseconds 200
         }
         $seats = @()
@@ -93,7 +95,7 @@ function Test-PrilivMatch([string]$Script, [int]$Count) {
         if ((($seats | Sort-Object) -join ',') -ne (0..($Count - 1) -join ',')) {
             throw "Wrong seats in $Script ($Count peers): $seats"
         }
-        Write-Host "PASS $Script ($Count peers)"
+        Write-Host "PASS $case ($Count peers)"
     }
     finally { Close-PrilivPeers $peers }
 }
@@ -109,4 +111,7 @@ foreach ($scriptName in 'net_check', 'net_draw_check') {
         Test-PrilivMatch $scriptName $count
     }
 }
-Write-Host 'PASS 4/4 loopback tests'
+foreach ($count in 2, 4) {
+    Test-PrilivMatch 'net_draw_check' $count -CustomWorld
+}
+Write-Host 'PASS 6/6 loopback tests'

@@ -40,7 +40,7 @@ const LAYOUT = [
 ]
 
 
-func setup(sea):
+func _load_art():
 	for s in [
 		"hut0",
 		"hut1",
@@ -63,10 +63,21 @@ func setup(sea):
 		for k in 2:
 			var s = "villager%d_%d" % [j, k]
 			art[s] = load("res://art/craft/" + s + ".png")
-	for i in 20:
+
+
+func setup(sea):
+	spots.clear()
+	actors.clear()
+	if art.is_empty():
+		_load_art()
+	for i in sea.sites.size():
+		if i == sea.Game.BEACON:
+			if i + 1 < sea.sites.size():
+				spots.append([])
+			continue
 		var row = []
-		var p = M.SITES[i]
-		var big = i % 5 == 0
+		var p = sea.sites[i]
+		var big = i in [0, 5, 10, 15]
 		var mirror = 1 if i % 3 == 0 or i % 3 == 1 else -1
 		for j in LAYOUT.size():
 			var wanted = p + Vector2(LAYOUT[j][0] * mirror, LAYOUT[j][1]) * (1.13 if big else .89)
@@ -75,31 +86,39 @@ func setup(sea):
 			for a in range(-16, 17, 3):
 				for b in range(-16, 17, 3):
 					var q = (wanted + Vector2(a, b)).round()
+					var score = wanted.distance_to(q)
+					if score >= grade:
+						continue
 					if not solid(sea, i, q):
 						continue
 					if not solid(sea, i, q + Vector2(4, -3)) or not solid(sea, i, q + Vector2(-4, 1)):
 						continue
 					var delta = q - p
-					var score = wanted.distance_to(q)
 					if abs(delta.x) < (28 if big else 18) and delta.y < 7 and delta.y > -25:
 						score += 70.
 					if abs(delta.x - (31 if big else 17)) < 11 and absf(delta.y) < 14:
 						score += 50.
 					for other in row:
-						score += maxf(0., 13. - Vector2(q.x - other.x, (q.y - other.y) * 1.3).length()) * 4.
+						if score >= grade:
+							break
+						score += (maxf(0., 13. - Vector2(q.x - other.x, (q.y - other.y) * 1.3).length()) * 4.)
 					if score < grade:
 						grade = score
 						best = q
 			if grade == INF:
 				for l in 15:
 					best = best.lerp(p, .16)
-					if solid(sea, i, best):
+					if solid(sea, i, best.round()):
 						break
+				if not sea.classic and not solid(sea, i, best.round()):
+					best = p
 			row.append(best.round())
 		spots.append(row)
 
 
 func solid(sea, i, p):
+	if not sea.classic:
+		return sea.region_at(p) == i
 	var q = Vector2i(p - M.BOUNDS[i])
 	var img = sea.masks[i]
 	if q.x < 0 or q.y < 0 or q.x >= img.get_width() or q.y >= img.get_height():
@@ -123,8 +142,8 @@ func begin(sea):
 
 func yard(sea, i, back):
 	var v = sea.model.s.villages[i]
-	var home = i % 5 == 0 and sea.model.s.who[i] == i / 5
-	var p = M.SITES[i]
+	var home = i == sea.model.s.who[i] * 5
+	var p = sea.sites[i]
 	var mark = spots[i]
 	var q
 	var n = mini(14, (10 if home else 7) + int(v.prosper * .65))
@@ -135,7 +154,7 @@ func yard(sea, i, back):
 				sea.line(p + Vector2(0, 3), mark[j], Color("e0b363b5"))
 		# Ripe, cut, newly growing crops alternate in strips.
 		q = mark[0]
-		for j in 9:
+		for j in 9 if sea.classic or sea.model.is_crop(i) else 0:
 			var pos = q + Vector2(j - 6, 3 - floor(j * .3))
 			var gold = fposmod((tick - v.born - v.paused) + j * .7 + i * 2, 15.)
 			var height = 0 if gold < 4. else 1 if gold < 8. else 2
@@ -163,7 +182,7 @@ func yard(sea, i, back):
 			kind = "hut" + str((j + i) % 4)
 		if j > 7 and j == n - 1 and v.prosper > 0 and tick - v.last < 8.:
 			kind = "scaff"
-		if sea.zoom < 1.18 and not home and j in [2, 5, 6]:
+		if sea.detail < 1.18 and not home and j in [2, 5, 6]:
 			continue
 		sea.line(q - Vector2(3, 0), q + Vector2(5, 0), Color("1d302988"), 2.)
 		img(sea, kind, q)
@@ -173,7 +192,7 @@ func yard(sea, i, back):
 				Rect2((q + Vector2(sin(spark * 6), -6 - 6 * spark)).round(), Vector2.ONE),
 				Color(1., .78, .3, 1. - spark)
 			)
-		if j >= 7 and j % 2 == 1 and sea.zoom > 1.4:
+		if j >= 7 and j % 2 == 1 and sea.detail > 1.4:
 			sea.smoke(q - Vector2(-3, 10))
 	if back:
 		return
@@ -208,10 +227,10 @@ func yard(sea, i, back):
 			pt.y += step * .7
 		elif a < .57:
 			pt.y += round(sin(tick * 5 + h) * .8)
-		if h >= 5 and sea.zoom < 1.3:
+		if h >= 5 and sea.detail < 1.3:
 			continue
-		if not solid(sea, i, pt):
-			pt = source
+		if not solid(sea, i, pt if sea.classic else pt.round()):
+			pt = source if sea.classic or solid(sea, i, source.round()) else p
 		actors.append([pt.round(), skin, step, face_left, i, h])
 
 
