@@ -55,6 +55,7 @@ func _begin():
 		return
 	seats = int(args[1])
 	host_side = args[0] == "host"
+	Game.L.select("ru" if host_side else "en")
 	if not net.has_method("play_claim") or not game.s.has_all(["land", "land_rev", "claims"]):
 		fail("play_claim or land state not integrated")
 		return
@@ -123,6 +124,7 @@ func simulate():
 	# Each participant sends one normal network command. No bot actions.
 	if game.s.claims.size() != seats:
 		return
+	game.note("event.bot", [0])
 	for _tick in 120:
 		game.tick([])
 		net.sync()
@@ -132,6 +134,11 @@ func simulate():
 
 
 func verify_land():
+	var suffix = " переходит под управление бота" if host_side else ""
+	var prefix = "" if host_side else "A bot now controls "
+	if not game.s.log or game.event_text(game.s.log[0]) != prefix + game.title(0) + suffix:
+		fail("host and clients must see events in their own language")
+		return
 	var cells: PackedByteArray = game.s.land
 	if cells.size() != W * H or game.s.land_rev <= first_rev:
 		fail("land or revision did not advance")

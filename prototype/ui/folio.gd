@@ -1,4 +1,5 @@
 extends RefCounted
+const L = preload("res://i18n/catalog.gd")
 ## Menus draw directly over the living archipelago.
 var app
 var back_to = "title"
@@ -6,18 +7,18 @@ var leave_back = "pause"
 var field_ready = false
 var settings_back = "title"
 const ADJUST = {
-	"ui": ["Масштаб интерфейса", 65, 110, 5],
-	"text": ["Размер текста", 90, 115, 5],
-	"volume": ["Громкость", 0, 100, 10],
-	"soft": ["Мягкость картинки", 0, 100, 5]
+	"ui": ["menu.ui_scale", 65, 110, 5],
+	"text": ["menu.text_size", 90, 115, 5],
+	"volume": ["menu.volume", 0, 100, 10],
+	"soft": ["menu.image_softness", 0, 100, 5]
 }
 const SWITCH = {
-	"names": "Названия на карте",
-	"resources": "Ресурсы свободных земель",
-	"hints": "Подсказки",
-	"notices": "Сводки и события",
-	"day": "Смена времени суток",
-	"life": "Животные и птицы"
+	"names": "menu.map_labels",
+	"resources": "menu.resources_on_unclaimed_land",
+	"hints": "menu.tips",
+	"notices": "menu.news_and_events",
+	"day": "menu.day_and_night_cycle",
+	"life": "menu.wildlife"
 }
 
 
@@ -71,7 +72,7 @@ func _audio_button(x, y):
 	else:
 		for sign_y in [-1, 1]:
 			app.draw_line(v + Vector2(5, 4 * sign_y), v + Vector2(13, -4 * sign_y), c, 1.7, true)
-	app.text_at(x - 41, y + 6, "Звук вкл." if on else "Звук выкл.", 18, c, app.bold)
+	app.text_at(x - 41, y + 6, L.t("menu.sound_on") if on else L.t("menu.sound_off"), 18, c, app.bold)
 
 
 func _title():
@@ -82,20 +83,20 @@ func _title():
 	_fog(x, x + 170, Color("091f29f7"), Color("0b222cd8"))
 	_fog(x + 170, x + 455, Color("0b222cd8"), Color("10263100"))
 	_emblem(x, y - 226)
-	app.center(x, y - 84, "Прилив", 111, Color("fff0c9"), app.head, 451, 4)
+	app.center(x, y - 84, L.t("menu.tide"), 111, Color("fff0c9"), app.head, 451, 4)
 	app.bar(x, y - 46, 295)
 	var first = Rect2(x - 170, y + 4, 340, 68)
-	app.btn(first, "solo", "Начать игру", true, 25)
+	app.btn(first, "solo", L.t("menu.start_game"), true, 25)
 	for i in [-1, 1]:
 		app.diamond(Vector2(x + i * 144, y + 38), 4, Color("8d5b26"))
-	_text_button(x, y + 117, 330, "online", "Сетевая игра")
-	_text_button(x, y + 174, 330, "rules", "Как играть")
-	_text_button(x, y + 231, 330, "settings", "Настройки")
+	_text_button(x, y + 117, 330, "online", L.t("menu.multiplayer"))
+	_text_button(x, y + 174, 330, "rules", L.t("menu.how_to_play"))
+	_text_button(x, y + 231, 330, "settings", L.t("menu.settings"))
 	var bottom = y + 313
 	_audio_button(x - 87, bottom)
 	app.diamond(Vector2(x + 6, bottom), 3, app.LINE)
 	var c = app.GOLD if app.target(Rect2(x + 37, bottom - 24, 133, 48), "quit") else app.LOW
-	app.center(x + 96, bottom + 6, "Выйти", 18, c, app.bold)
+	app.center(x + 96, bottom + 6, L.t("menu.quit"), 18, c, app.bold)
 
 
 func _frame(w, h, title, sub = ""):
@@ -119,12 +120,15 @@ func _action(pos, key, caption, dy, focus = false, blocked = false):
 func _pause():
 	var live = app.net.mode != 0
 	var p = _frame(
-		482, 514, "Меню" if live else "Пауза", "Сетевая партия продолжается" if live else "Время остановлено"
+		482,
+		514,
+		L.t("menu.menu") if live else L.t("hud.paused"),
+		L.t("menu.the_match_is_still_running") if live else L.t("menu.the_clock_is_paused")
 	)
-	_action(p, "resume", "Продолжить", 154, true)
-	_action(p, "rules", "Как играть", 222)
-	_action(p, "settings", "Настройки", 290)
-	_action(p, "leave", "Покинуть партию", 358)
+	_action(p, "resume", L.t("menu.resume"), 154, true)
+	_action(p, "rules", L.t("menu.how_to_play"), 222)
+	_action(p, "settings", L.t("menu.settings"), 290)
+	_action(p, "leave", L.t("menu.leave_match"), 358)
 	_audio_button(p.x + 11, p.y + 460)
 
 
@@ -141,14 +145,15 @@ func _settings():
 	var b = Rect2(x, y, width, 680)
 	app.panel(b, Color("10252efc"), app.LINE, 10)
 	app.stroke(b.grow(-5), Color("354747"), 7)
-	app.text_at(x + 30, y + 55, "Настройки", 37, app.BONE, app.head)
+	app.text_at(x + 30, y + 55, L.t("menu.settings"), 37, app.BONE, app.head)
+	app.btn(Rect2(x + 240, y + 18, 166, 42), "language", L.t("common.language"), false, 17)
 	app.btn(Rect2(x + width - 72, y + 18, 46, 42), "esc", "×", false, 23)
 	app.draw_line(Vector2(x + 30, y + 79), Vector2(x + width - 30, y + 79), app.LINE, 1)
 	var cy = y + 113
 	for k in ADJUST:
 		var row = ADJUST[k]
 		var value = int(app.options[k])
-		app.text_at(x + 30, cy + 7, row[0], 18, app.BONE, app.body, 0, 242)
+		app.text_at(x + 30, cy + 7, L.t(row[0]), 18, app.BONE, app.body, 0, 242)
 		app.btn(Rect2(x + 279, cy - 21, 46, 42), "less_" + k, "−", false, 22, value <= row[1])
 		app.center(x + 371, cy + 7, str(value) + "%", 19, app.GOLD, app.bold, 81)
 		app.btn(Rect2(x + 417, cy - 21, 46, 42), "more_" + k, "+", false, 22, value >= row[2])
@@ -158,53 +163,37 @@ func _settings():
 	for k in SWITCH:
 		var on = app.options[k]
 		var hover = app.target(Rect2(x + 23, cy - 22, width - 46, 44), "toggle_" + k)
-		app.text_at(x + 30, cy + 7, SWITCH[k], 18, app.GOLD if hover else app.BONE, app.body, 0, 306)
-		app.text_at(x + 395, cy + 6, "Вкл." if on else "Выкл.", 16, app.LOW, app.body, 2)
+		app.text_at(x + 30, cy + 7, L.t(SWITCH[k]), 18, app.GOLD if hover else app.BONE, app.body, 0, 306)
+		app.text_at(x + 395, cy + 6, L.t("menu.on") if on else L.t("menu.off"), 16, app.LOW, app.body, 2)
 		var rim = app.GOLD if hover else app.LINE if on else Color("465f64")
 		app.panel(Rect2(x + 408, cy - 12, 54, 24), Color("574a33") if on else app.DARK, rim, 4, false)
 		app.draw_rect(Rect2(x + (436 if on else 412), cy - 8, 22, 16), app.GOLD if on else app.DIM)
 		cy += 45
 	app.draw_line(Vector2(x + 30, y + 578), Vector2(x + width - 30, y + 578), app.LINE, 1)
-	app.btn(Rect2(x + 29, y + 602, 202, 49), "reset_options", "Сбросить", false, 18)
-	app.btn(Rect2(x + 243, y + 602, 220, 49), "esc", "Готово", true, 18)
+	app.btn(Rect2(x + 29, y + 602, 202, 49), "reset_options", L.t("menu.reset"), false, 18)
+	app.btn(Rect2(x + 243, y + 602, 220, 49), "esc", L.t("menu.done"), true, 18)
 
 
 func _help():
-	var p = _frame(730, 686, "Как играть", "Приблизь посёлок и нажми на жителя, чтобы узнать, чем он занят.")
+	var p = _frame(730, 686, L.t("menu.how_to_play"), L.t("menu.zoom_in_and_select_a_villager"))
 	var x = p.x - 302
 	var y = p.y + 167
 	var rows = [
-		[
-			"flag",
-			"Нарисуй границу",
-			"Зажми левую кнопку мыши и обведи землю у своей границы. Отпусти кнопку и подтверди захват."
-		],
-		[
-			"food",
-			"Основывай посёлки",
-			"Чтобы основать посёлок, обведи знак ресурса. Поля дают еду, леса — дерево."
-		],
-		[
-			"cards",
-			"Собирай наборы",
-			"Нажми C. Три разные карточки одной семьи дают бонус. Копии усиливают эффект."
-		],
-		[
-			"guard",
-			"Защищай столицу",
-			"При нападении созови ополчение. Кто потерял столицу, выбывает. Последняя страна побеждает."
-		],
+		["flag", L.t("menu.draw_your_border"), L.t("menu.hold_the_left_mouse_button_and")],
+		["food", L.t("menu.found_villages"), L.t("menu.circle_a_resource_icon_to_found")],
+		["cards", L.t("menu.collect_sets"), L.t("menu.press_c_three_different_cards_in")],
+		["guard", L.t("menu.defend_your_capital"), L.t("menu.call_up_the_militia_when_attacked")],
 		[
 			"lamp",
-			"Займи Маяк",
+			L.t("hud.take_the_beacon"),
 			(
-				"С "
+				L.t("menu.from")
 				+ app.fmt(app.game.OPEN)
-				+ " удерживай остров "
+				+ L.t("menu.hold_the_island_for")
 				+ str(app.game.HOLD)
-				+ " с и сохрани путь до столицы. С "
+				+ L.t("menu.s_and_keep_a_route_to")
 				+ app.fmt(app.game.CUMULATIVE)
-				+ " время у Маяка накапливается."
+				+ L.t("menu.time_at_the_beacon_adds_up")
 			)
 		]
 	]
@@ -213,37 +202,21 @@ func _help():
 		app.text_at(x + 44, y, row[1], 22, app.GOLD, app.head)
 		app.wrap_text(x + 44, y + 24, row[2], 556, 17, app.BONE, 21)
 		y += 84
-	app.center(
-		p.x,
-		p.y + 592,
-		"Тяни карту правой или средней кнопкой мыши   ·   Колесо — масштаб",
-		16,
-		app.LOW,
-		app.body,
-		656
-	)
-	var pause_hint = "Пробел — пауза  ·  " if app.net.mode == 0 else ""
-	app.center(
-		p.x,
-		p.y + 616,
-		pause_hint + "Esc — назад  ·  F2 — интерфейс  ·  F11 — полный экран",
-		16,
-		app.LOW,
-		app.body,
-		656
-	)
-	app.btn(Rect2(p.x - 105, p.y + 630, 210, 39), "esc", "Назад", true, 18)
+	app.center(p.x, p.y + 592, L.t("menu.drag_with_the_right_or_middle"), 16, app.LOW, app.body, 656)
+	var pause_hint = L.t("menu.space_pause") if app.net.mode == 0 else ""
+	app.center(p.x, p.y + 616, pause_hint + L.t("menu.esc_back_f2_toggle_ui_f11"), 16, app.LOW, app.body, 656)
+	app.btn(Rect2(p.x - 105, p.y + 630, 210, 39), "esc", L.t("menu.back"), true, 18)
 
 
 func _network():
-	var p = _frame(536, 421, "Сетевая игра", "2–4 игрока по IP. Свободные места займут боты.")
-	_action(p, "host", "Создать комнату", 166, true)
-	_action(p, "join_page", "Подключиться по IP", 236)
-	_action(p, "esc", "Назад", 330)
+	var p = _frame(536, 421, L.t("menu.multiplayer"), L.t("menu.2_4_players_via_ip_bots"))
+	_action(p, "host", L.t("menu.host_a_lobby"), 166, true)
+	_action(p, "join_page", L.t("menu.join_by_ip"), 236)
+	_action(p, "esc", L.t("menu.back"), 330)
 
 
 func _join():
-	var p = _frame(530, 393, "Войти в комнату", "Введи IP-адрес ведущего")
+	var p = _frame(530, 393, L.t("menu.join_lobby"), L.t("menu.enter_the_host_s_ip_address"))
 	app.addr.position = p + Vector2(-178, 148)
 	app.addr.size = Vector2(356, 52)
 	if not field_ready:
@@ -261,53 +234,61 @@ func _join():
 		var focus_box = box.duplicate()
 		focus_box.border_color = app.GOLD
 		app.addr.add_theme_stylebox_override("focus", focus_box)
-	_action(p, "join_now", "Подключиться", 222, true)
-	_action(p, "esc", "Назад", 296)
+	_action(p, "join_now", L.t("menu.connect"), 222, true)
+	_action(p, "esc", L.t("menu.back"), 296)
 
 
 func _lobby():
 	var host = app.net.mode == 1
-	var p = _frame(554, 435, "Комната", app.net.status)
+	var p = _frame(554, 435, L.t("menu.lobby"), app.net.status)
 	if host:
-		app.center(p.x, p.y + 170, "Сообщи свой IP друзьям. Порт UDP 28741.", 18, app.BONE)
+		app.center(p.x, p.y + 170, L.t("menu.share_your_ip_with_friends_udp"), 18, app.BONE)
 		app.center(
-			p.x, p.y + 201, "Ждём второго игрока" if app.net.humans < 2 else "Можно начинать", 18, app.GOLD
+			p.x,
+			p.y + 201,
+			L.t("menu.waiting_for_a_second_player") if app.net.humans < 2 else L.t("menu.ready_to_start"),
+			18,
+			app.GOLD
 		)
-		_action(p, "begin", "Начать партию", 247, true, app.net.humans < 2)
+		_action(p, "begin", L.t("menu.start_match"), 247, true, app.net.humans < 2)
 	else:
 		app.icon("flag", p.x, p.y + 204, 55)
-		app.center(p.x, p.y + 278, "Ведущий запустит партию", 20, app.BONE)
-	_action(p, "esc", "Покинуть комнату", 330)
+		app.center(p.x, p.y + 278, L.t("menu.the_host_will_start_the_match"), 20, app.BONE)
+	_action(p, "esc", L.t("menu.leave_lobby"), 330)
 
 
 func _result():
 	var s = app.game.s
 	var victory = s.winner == app.me
-	var name = "Победа" if victory else "Поражение"
-	var sub = s.reason if victory else "Столица потеряна"
+	var name = L.t("menu.victory") if victory else L.t("menu.defeat")
+	var sub = L.t(s.reason) if victory else L.t("menu.capital_lost")
 	if not victory and s.winner >= 0:
-		sub = "Победитель — " + app.game.title(s.winner * 5)
+		sub = L.t("menu.winner") + app.game.title(s.winner * 5)
 	var p = _frame(526, 460, name, sub)
 	app.icon("banner", p.x, p.y + 193, 62)
-	app.center(p.x, p.y + 275, "Время партии   " + app.fmt(s.t), 20, app.BONE)
+	app.center(p.x, p.y + 275, L.t("menu.match_time") + app.fmt(s.t), 20, app.BONE)
 	if app.net.mode == 0:
-		_action(p, "solo", "Сыграть ещё", 302, true)
+		_action(p, "solo", L.t("menu.play_again"), 302, true)
 	elif s.winner < 0:
-		app.center(p.x, p.y + 341, "У других игроков партия продолжается.", 17, app.LOW)
+		app.center(p.x, p.y + 341, L.t("menu.other_players_are_still_in_the"), 17, app.LOW)
 	_action(
-		p, "leave" if app.net.mode == 1 and s.winner < 0 else "home", "Главное меню", 376, app.net.mode != 0
+		p,
+		"leave" if app.net.mode == 1 and s.winner < 0 else "home",
+		L.t("menu.main_menu"),
+		376,
+		app.net.mode != 0
 	)
 
 
 func _leave():
 	var label = (
-		"Все участники потеряют связь с комнатой."
+		L.t("menu.all_players_will_be_disconnected_from")
 		if app.net.mode == 1
-		else "Вернуться в эту партию уже не получится."
+		else L.t("menu.you_won_t_be_able_to")
 	)
-	var p = _frame(535, 325, "Покинуть партию?", label)
-	_action(p, "esc", "Остаться", 161, true)
-	_action(p, "home", "В главное меню", 231)
+	var p = _frame(535, 325, L.t("menu.leave_the_match"), label)
+	_action(p, "esc", L.t("menu.stay"), 161, true)
+	_action(p, "home", L.t("menu.main_menu_2"), 231)
 
 
 func draw():
@@ -338,6 +319,8 @@ func handle(key: String):
 			app.open_menu(settings_back)
 		elif key == "reset_options":
 			app.restore_options()
+		elif key == "language":
+			app.set_option("language", L.next_code())
 		elif key.begins_with("toggle_"):
 			var k = key.trim_prefix("toggle_")
 			if SWITCH.has(k):

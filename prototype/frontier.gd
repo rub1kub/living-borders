@@ -1,4 +1,5 @@
 extends RefCounted
+const L = preload("res://i18n/catalog.gd")
 ## A settlement is a point of interest. The land around it belongs to
 ## whoever actually reached it, independently of the road graph.
 const Grid = preload("res://land_grid.gd")
@@ -54,11 +55,11 @@ func preview(g, f, points):
 		"gain": [0, 0]
 	}
 	if points.size() < 3 or points.size() > 192 or not g.alive(f) or s.winner >= 0:
-		q.err = "Обведи землю рядом со своей границей"
+		q.err = L.t("borders.outline_land_along_your_border")
 		return q
 	var raw = grid.polygon(points)
 	if raw.is_empty():
-		q.err = "Обведи участок суши"
+		q.err = L.t("borders.draw_a_loop_around_land")
 		return q
 	var occupied = {}
 	for progress in s.claims:
@@ -104,11 +105,11 @@ func preview(g, f, points):
 				q.towns.append(town)
 	if q.cells.is_empty():
 		if protected_land:
-			q.err = "Здесь пока действует мир"
+			q.err = L.t("borders.a_truce_still_applies_here")
 		elif owned:
-			q.err = "Эта земля уже твоя"
+			q.err = L.t("borders.you_already_own_this_land")
 		else:
-			q.err = "Захвати край своей земли или обведи причал за проливом"
+			q.err = L.t("borders.overlap_your_land_or_a_dock")
 		return q
 	var n = q.cells.size()
 	q.time = clampi(3 + ceili(n / 105.), 4, 12)
@@ -135,11 +136,11 @@ func preview(g, f, points):
 	elif q.foreign:
 		q.u = maxi(1, ceili(n / 450.))
 	if p.g < q.g:
-		q.err = "Не хватает еды · %d" % (q.g - p.g)
+		q.err = L.t("borders.food_shortfall") % (q.g - p.g)
 	elif p.w < q.w:
-		q.err = "Не хватает дерева · %d" % (q.w - p.w)
+		q.err = L.t("borders.wood_shortfall") % (q.w - p.w)
 	elif p.u < q.u:
-		q.err = "Не хватает дружин · %d" % (q.u - p.u)
+		q.err = L.t("borders.squad_shortfall") % (q.u - p.u)
 	q.orders = orders
 	return q
 

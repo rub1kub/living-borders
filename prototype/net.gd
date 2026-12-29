@@ -1,4 +1,5 @@
 extends Node
+const L = preload("res://i18n/catalog.gd")
 ## A single authoritative ENet host. The lobby allocates a seat, never the client.
 const PORT := 28741
 const SEATS := 4
@@ -58,7 +59,7 @@ func host(bind_ip: String = "*") -> bool:
 	_peer.set_bind_ip(bind_ip)
 	if _peer.create_server(PORT, SEATS - 1) != OK:
 		_peer = null
-		status = "Не удалось открыть порт %d" % PORT
+		status = L.t("network.couldn_t_open_port") % PORT
 		return false
 	mode = HOST
 	_seats = {1: 0}
@@ -81,17 +82,17 @@ func join(address: String) -> bool:
 	if ip.to_lower() == "localhost":
 		ip = "127.0.0.1"
 	if not ip.is_valid_ip_address():
-		status = "Введите IP-адрес ведущего"
+		status = L.t("network.enter_the_host_s_ip_address")
 		return false
 	_peer = ENetMultiplayerPeer.new()
 	if _peer.create_client(ip, PORT) != OK:
 		_peer = null
-		status = "Не удалось подключиться"
+		status = L.t("network.couldn_t_connect")
 		return false
 	mode = CLIENT
 	app.running = false
 	app.speed = 1
-	status = "Подключение…"
+	status = L.t("network.connecting")
 	_deadline = Time.get_ticks_msec() + 9000
 	multiplayer.multiplayer_peer = _peer
 	return true
@@ -139,7 +140,7 @@ func _departed(id: int):
 	_recent.erase(id)
 	if _active:
 		humans = _seats.size()
-		app.game.note(app.game.title(seat * 5) + " переходит под управление бота")
+		app.game.note("event.bot", [seat * 5])
 		# ENet may have closed several peers in one poll. Let all disconnect
 		# notifications remove their seats before broadcasting to survivors.
 		sync.call_deferred()
@@ -151,7 +152,9 @@ func _broadcast_lobby():
 	if mode != HOST or _active:
 		return
 	humans = _seats.size()
-	status = "Ведущий  ·  %s  ·  %d/4" % [local_ip, humans] if local_ip != "" else "Ведущий  ·  %d/4" % humans
+	status = (
+		L.t("network.host_4") % [local_ip, humans] if local_ip != "" else L.t("network.host_4_2") % humans
+	)
 	for id in _seats:
 		if id != 1:
 			_lobby.rpc_id(id, _seats[id], humans)
@@ -164,7 +167,7 @@ func _lobby(seat: int, amount: int):
 	_deadline = 0
 	app.me = seat
 	humans = amount
-	status = "%s  ·  %d/4  ·  Ждём старта" % [app.game.title(seat * 5), amount]
+	status = L.t("network.4_waiting_for_host") % [app.game.title(seat * 5), amount]
 
 
 func start_game() -> bool:
@@ -267,7 +270,7 @@ func _claim(points: Variant):
 @rpc("authority", "call_remote", "reliable")
 func _denied():
 	if mode == CLIENT:
-		app.toast("Приказ устарел или недоступен")
+		app.toast(L.t("network.order_expired_or_unavailable"))
 
 
 func _visible(seat: int, source: Dictionary = app.game.s) -> Dictionary:
@@ -338,10 +341,10 @@ func _snapshot(seat: int, amount: int, state: Dictionary):
 func _failed():
 	if mode == CLIENT:
 		leave()
-		app.disconnected("Комната недоступна. Проверь IP и свободные места.")
+		app.disconnected(L.t("network.can_t_join_check_the_ip"))
 
 
 func _lost():
 	if mode == CLIENT:
 		leave()
-		app.disconnected("Связь с ведущим потеряна")
+		app.disconnected(L.t("network.lost_connection_to_the_host"))

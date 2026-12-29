@@ -1,5 +1,6 @@
 extends SceneTree
 var app
+var locale = "en" if "--english" in OS.get_cmdline_user_args() else "ru"
 
 
 func _initialize():
@@ -10,7 +11,10 @@ func snap(k):
 	await process_frame
 	await process_frame
 	await RenderingServer.frame_post_draw
-	var f = OS.get_environment("TEMP").path_join("Godot_Isles").path_join(k + ".png")
+	var folder = OS.get_environment("TEMP") if OS.has_environment("TEMP") else OS.get_user_data_dir()
+	folder = folder.path_join("Godot_Isles")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var f = folder.path_join(k + ("_en" if locale == "en" else "") + ".png")
 	root.get_texture().get_image().save_png(f)
 	print(k)
 
@@ -18,6 +22,9 @@ func snap(k):
 func begin():
 	app = load("res://main.tscn").instantiate()
 	root.add_child(app)
+	app.options = app.DEFAULTS.duplicate()
+	app.options.language = locale
+	app.apply_options()
 	await snap("title")
 	app.tap("solo", Vector2.ZERO)
 	app.paused = true

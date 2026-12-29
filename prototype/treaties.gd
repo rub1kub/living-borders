@@ -64,7 +64,7 @@ func act(g, f, i, opt):
 			var target = s.who[j.b]
 			if j.kind == g.ATTACK and target >= 0 and g.edge(j.f, target) == id:
 				g.cancel(j)
-		g.note(g.title(f * 5) + " и " + g.title(i * 5) + " заключили мир")
+		g.note("event.truce", [f * 5, i * 5])
 	else:
 		sender.g -= cost.x
 		sender.w -= cost.y

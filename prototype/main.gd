@@ -1,4 +1,5 @@
 extends Control
+const L = preload("res://i18n/catalog.gd")
 
 const Game = preload("res://game.gd")
 const Sea = preload("res://sea.gd")
@@ -55,6 +56,7 @@ var ambient = AudioStreamPlayer.new()
 var audible = true
 var last_sound = -1.
 const DEFAULTS = {
+	"language": "ru",
 	"ui": 80,
 	"text": 100,
 	"soft": 65,
@@ -89,6 +91,11 @@ func load_options():
 
 
 func apply_options():
+	if L.current != options.language:
+		notice = ""
+	options.language = L.select(options.language)
+	if is_instance_valid(addr):
+		addr.placeholder_text = L.t("common.host_ip")
 	audible = options.sound
 	soft_light.set_softness(options.soft)
 	get_window().content_scale_size = Vector2i((Vector2(1440, 840) * 100. / float(options.ui)).round())
@@ -147,7 +154,7 @@ func _ready():
 	menu.app = self
 	addr = LineEdit.new()
 	addr.visible = false
-	addr.placeholder_text = "IP-адрес ведущего"
+	addr.placeholder_text = L.t("common.host_ip")
 	addr.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	addr.add_theme_font_override("font", body)
 	addr.add_theme_font_size_override("font_size", 21)
@@ -321,13 +328,13 @@ func observe():
 		if s.log.size() > 0 and s.log[0] != old_log:
 			old_log = s.log[0]
 			if options.notices or s.t in [Game.OPEN, Game.CUMULATIVE]:
-				toast(old_log[1])
+				toast(game.event_text(old_log))
 	if s.deal != last_deal:
 		last_deal = s.deal
 		if game.alive(me) and s.f[me].hand.size() > 0:
 			play_fx("paper")
 			if options.notices:
-				toast("Новые карточки     ·     C")
+				toast(L.t("hud.new_cards_c"))
 	if not s.f[me].hand and popup == "draft":
 		popup = ""
 	if not game.alive(me) and was_alive:
@@ -357,7 +364,7 @@ func issue(kind, i, v = 0):
 			selected = -1
 			moving = -1
 	else:
-		toast("Приказ уже недоступен")
+		toast(L.t("hud.order_no_longer_available"))
 	return ok
 
 
@@ -535,7 +542,7 @@ func _draw():
 		elif selected >= 0:
 			inspector()
 		elif moving >= 0:
-			hint("Укажи свободную соседнюю землю для переезда")
+			hint(L.t("hud.choose_adjacent_unclaimed_land_for_the"))
 		elif (
 			options.hints
 			and game.s.t < 45
@@ -543,13 +550,13 @@ func _draw():
 			and game.s.jobs.all(func(j): return j.f != me)
 			and not game.s.claims
 		):
-			hint("Зажми ЛКМ и обведи землю у своей границы")
+			hint(L.t("hud.hold_lmb_and_circle_land_along"))
 		warnings()
 	if (
 		notice != ""
 		and time < until
 		and page in ["", "title", "join", "network", "lobby"]
-		and (not notice.begins_with("Новые карточки") or popup == "" and game.s.f[me].hand)
+		and (not notice.begins_with(L.t("hud.new_cards")) or popup == "" and game.s.f[me].hand)
 	):
 		var w = body.get_string_size(notice, HORIZONTAL_ALIGNMENT_LEFT, -1, font_pixels(17)).x + 38
 		panel(Rect2(x - w * .5, 84, w, 35), Color("10232af0"), LINE, 4)
@@ -579,13 +586,13 @@ func world_marks():
 			var box = Rect2(pt.x - 42, pt.y + dy, 84, 28)
 			panel(box, Color("10232af6"), C[job.f], 3)
 			icon("guard" if job.kind == 2 else "wood", pt.x - 22, pt.y + dy + 14, 20)
-			center(pt.x + 10, pt.y + dy + 20, str(job.end - s.t) + " с", 16, BONE, bold)
+			center(pt.x + 10, pt.y + dy + 20, str(job.end - s.t) + L.t("hud.s"), 16, BONE, bold)
 			if not labelled:
 				continue
 		if f >= 0 and i == f * 5 or i == 20:
 			if not options.names and i != 20 and i != selected:
 				continue
-			var nameplate = "Маяк" if i == 20 else game.title(i)
+			var nameplate = L.t("hud.beacon") if i == 20 else game.title(i)
 			var col = C[f] if f >= 0 else BONE
 			var y = pt.y + 15 + minf(9, sea.zoom * 3)
 			if i != 20:
@@ -597,7 +604,7 @@ func world_marks():
 					continue
 				y = pt.y - 59 * sea.factor
 			if i == 20 and f >= 0:
-				nameplate += "   " + str(60 - s.held) + " с"
+				nameplate += "   " + str(60 - s.held) + L.t("hud.s")
 			center(pt.x, y + 4, nameplate, 23, col, head, -1, 6)
 			if i == me * 5:
 				var width = head.get_string_size(nameplate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_pixels(23)).x
@@ -626,7 +633,7 @@ func world_marks():
 	if sea.hover >= 0 and sea.hover != selected and s.who[sea.hover] < 0 and sea.hover != 20:
 		var idx = sea.hover
 		var pt = sea.screen(M.SITES[idx])
-		var desc = "Поля" if idx in Game.CROPS else "Лес"
+		var desc = L.t("hud.fields") if idx in Game.CROPS else L.t("hud.forest")
 		var q = Rect2(pt.x - 110, pt.y - 78, 220, 34)
 		panel(q, INK, LINE, 4)
 		center(pt.x, q.position.y + 23, game.title(idx) + "   ·   " + desc, 17, BONE, bold, 204)
@@ -653,22 +660,27 @@ func hud():
 	panel(l, INK, GOLD if over else LINE)
 	icon("lamp", x - 146, 46, 34)
 	var who = s.who[20]
-	var message = "Маяк откроется через  " + fmt(Game.OPEN - s.t)
+	var message = L.t("hud.beacon_opens_in") + fmt(Game.OPEN - s.t)
 	if s.t >= Game.OPEN:
 		var attempt = game.job_at(20)
 		if who >= 0:
-			message = ("Держим" if who == me else game.title(who * 5)) + "   ·   " + str(s.held) + " из 60 с"
+			message = (
+				(L.t("hud.holding") if who == me else game.title(who * 5))
+				+ "   ·   "
+				+ str(s.held)
+				+ L.t("hud.of_60_s")
+			)
 		elif attempt:
 			message = (
-				("Ваш отряд" if attempt.f == me else game.title(attempt.f * 5))
-				+ " у цели через "
+				(L.t("hud.your_squad") if attempt.f == me else game.title(attempt.f * 5))
+				+ L.t("hud.due_in")
 				+ str(attempt.end - s.t)
-				+ " с"
+				+ L.t("hud.s")
 			)
 		elif s.t >= Game.CUMULATIVE:
-			message = "Займи Маяк   ·   %d из 60 с" % s.totals[me]
+			message = L.t("hud.take_beacon_60_s") % s.totals[me]
 		else:
-			message = "Займи Маяк"
+			message = L.t("hud.take_the_beacon")
 	center(x - 2, 53, message, 19, BONE if who < 0 else C[who], bold, 245)
 	diamond(Vector2(x + 144, 46), 5, C[who] if who >= 0 else GOLD)
 	if page == "settings":
@@ -703,8 +715,12 @@ func hud():
 		oncard = target(cb, "cards")
 		panel(cb, Color("253331") if have else INK, GOLD if have or oncard else LINE)
 		icon("cards", 57, y - 55, 42)
-		text_at(87, y - 57, "Выбрать карту" if have else "Карточки", 18, GOLD if have else BONE, bold)
-		text_at(87, y - 35, ("Автовыбор  " if have else "Раздача  ") + fmt(s.next - s.t), 15, LOW)
+		text_at(
+			87, y - 57, L.t("hud.pick_a_card") if have else L.t("hud.cards"), 18, GOLD if have else BONE, bold
+		)
+		text_at(
+			87, y - 35, (L.t("hud.auto_pick") if have else L.t("hud.next_draw")) + fmt(s.next - s.t), 15, LOW
+		)
 	if popup == "draft":
 		return
 	var r = Rect2(size.x - 251, y - 76, 228, 53)
@@ -722,20 +738,27 @@ func hud():
 	if hovering:
 		var inc = game.income(me)
 		panel(Rect2(22, 90, 373, 112))
-		text_at(38, 117, game.title(me * 5) + "   ·   " + str(game.count(me)) + " посел.", 20, C[me], head)
-		text_at(38, 143, "Через %d с    +%d еды    +%d дерева" % [15 - s.t % 15, inc[0], inc[1]], 17, BONE)
-		text_at(38, 166, "Пополнение дружины стоит 2 еды", 16, LOW)
-		text_at(38, 187, "Нажми, чтобы найти столицу", 15, DIM)
+		text_at(
+			38,
+			117,
+			game.title(me * 5) + "   ·   " + str(game.count(me)) + L.t("hud.village_s"),
+			20,
+			C[me],
+			head
+		)
+		text_at(38, 143, L.t("hud.in_s_food_wood") % [15 - s.t % 15, inc[0], inc[1]], 17, BONE)
+		text_at(38, 166, L.t("hud.replacing_a_squad_costs_2_food"), 16, LOW)
+		text_at(38, 187, L.t("hud.click_to_find_your_capital"), 15, DIM)
 	if oncard:
 		btn(
 			Rect2(23, y - 133, 215, 38),
 			"block",
-			"C   ·   " + ("Открыть выбор" if have else "Коллекция"),
+			"C   ·   " + (L.t("hud.pick_a_card_2") if have else L.t("hud.collection")),
 			false,
 			16
 		)
 	if paused:
-		center(x, 150 if time < until and notice else 111, "Пауза", 25, GOLD, head, -1, 5)
+		center(x, 150 if time < until and notice else 111, L.t("hud.paused"), 25, GOLD, head, -1, 5)
 
 
 func hint(msg):
@@ -806,12 +829,14 @@ func draw_claim_panel():
 	var b = Rect2(x - 339, y, 678, 99)
 	target(b, "block")
 	panel(b, INK, LINE, 8)
-	var summary = "Расширить границу"
+	var summary = L.t("hud.expand_your_borders")
 	if quote.foreign:
-		summary = "Занять чужую землю"
+		summary = L.t("hud.claim_enemy_land")
 	if quote.towns:
 		var i = quote.towns[0]
-		summary = ("Основать посёлок" if game.s.who[i] < 0 else "Поход") + " · " + game.title(i)
+		summary = (
+			(L.t("hud.found_a_village") if game.s.who[i] < 0 else L.t("hud.attack")) + " · " + game.title(i)
+		)
 		if quote.towns.size() > 1:
 			summary += "  +" + str(quote.towns.size() - 1)
 	if quote.err:
@@ -825,12 +850,10 @@ func draw_claim_panel():
 			icon({"g": "food", "w": "wood", "u": "guard"}[key], tx, y + 67, 23)
 			text_at(tx + 17, y + 74, str(quote[key]), 18, GOLD, bold)
 			tx += 63
-		text_at(
-			tx + 2, y + 73, "%d с   ·   площадь %d" % [quote.time, quote.cells.size()], 16, LOW, body, 0, 192
-		)
+		text_at(tx + 2, y + 73, L.t("hud.s_area") % [quote.time, quote.cells.size()], 16, LOW, body, 0, 192)
 	else:
-		text_at(tx - 10, y + 73, "Проведи новый контур или нажми Esc", 16, LOW)
-	btn(Rect2(x + 112, y + 24, 152, 51), "claim_ok", "Захватить", not quote.err, 18, not not quote.err)
+		text_at(tx - 10, y + 73, L.t("hud.draw_a_new_border_or_press"), 16, LOW)
+	btn(Rect2(x + 112, y + 24, 152, 51), "claim_ok", L.t("hud.claim"), not quote.err, 18, not not quote.err)
 	btn(Rect2(x + 274, y + 24, 46, 51), "claim_cancel", "×", false, 22)
 
 
@@ -838,8 +861,8 @@ func warnings():
 	var s = game.s
 	for j in s.jobs:
 		if j.kind == Game.ATTACK and s.who[j.b] == me:
-			var extra = "   ·   " + str(j.end - s.t) + " с"
-			var str1 = "Ополчение" if j.get("militia", false) else "Под ударом"
+			var extra = "   ·   " + str(j.end - s.t) + L.t("hud.s")
+			var str1 = L.t("hud.militia") if j.get("militia", false) else L.t("hud.under_attack")
 			btn(
 				Rect2(size.x - 334, 85, 310, 42),
 				"alert" + str(j.b),
@@ -850,11 +873,11 @@ func warnings():
 			return
 	for v in s.offers.values():
 		if v[1] == me and popup != "diplomacy":
-			var title = ["Мир", "Обмен", "Обмен", "Подарок"][v[3]]
+			var title = [L.t("hud.truce"), L.t("hud.trade"), L.t("hud.trade"), L.t("hud.gift")][v[3]]
 			btn(
 				Rect2(size.x - 344, 85, 320, 42),
 				"talk" + str(v[0]),
-				title + "   ·   " + game.title(v[0] * 5) + "   ·   " + str(v[2] - s.t) + " с",
+				title + "   ·   " + game.title(v[0] * 5) + "   ·   " + str(v[2] - s.t) + L.t("hud.s"),
 				true,
 				17
 			)
@@ -882,9 +905,9 @@ func draft():
 	var y = size.y - 453
 	panel(Rect2(x - 535, y, 1070, 433), Color("0c2029f9"), GOLD, 8)
 	target(Rect2(x - 535, y, 1070, 433), "block")
-	text_at(x - 508, y + 43, "Судьба страны", 29, BONE, head)
-	center(x + 40, y + 39, "Одна из трёх     ·     Автовыбор через " + fmt(s.next - s.t), 17, LOW)
-	btn(Rect2(x + 326, y + 13, 133, 38), "book", "Взятые", false, 16)
+	text_at(x - 508, y + 43, L.t("hud.your_nation_s_fate"), 29, BONE, head)
+	center(x + 40, y + 39, L.t("hud.pick_one_of_three_auto_pick") + fmt(s.next - s.t), 17, LOW)
+	btn(Rect2(x + 326, y + 13, 133, 38), "book", L.t("hud.cards_held"), false, 16)
 	btn(Rect2(x + 472, y + 13, 42, 38), "close", "×", false, 22)
 	for j in 3:
 		var i = p.hand[j]
@@ -898,44 +921,45 @@ func draft():
 		draw_texture_rect(pics[i], Rect2(left + 4, top + 4, 320, 144), false)
 		var n = p.cards[i] + 1
 		icon(["ice", "leaf", "bell"][k], left + 24, top + 169, 23)
-		text_at(left + 43, top + 175, Game.FAMILIES[k].to_upper(), 14, shade, bold)
+		text_at(left + 43, top + 175, L.t(Game.FAMILIES[k]).to_upper(), 14, shade, bold)
 		if p.auto == i:
-			text_at(left + 310, top + 175, "АВТОВЫБОР", 13, LOW, bold, 2)
+			text_at(left + 310, top + 175, L.t("hud.auto_pick_2"), 13, LOW, bold, 2)
 		text_at(
-			left + 16, top + 205, Game.CARDS[i] + ("  ×" + str(n) if n > 1 else ""), 24, BONE, head, 0, 301
+			left + 16,
+			top + 205,
+			L.t(Game.CARDS[i]) + ("  ×" + str(n) if n > 1 else ""),
+			24,
+			BONE,
+			head,
+			0,
+			301
 		)
 		wrap_text(left + 16, top + 228, game.desc(i, n), 304, 16, LOW, 20)
 		if game.upgrade(me, i):
 			text_at(
 				left + 16,
 				top + 285,
-				"+ " + Game.BONUSES[k] + " ×" + str(game.family(me, k) + 1),
+				"+ " + L.t(Game.BONUSES[k]) + " ×" + str(game.family(me, k) + 1),
 				16,
 				GOLD,
 				bold,
 				0,
 				299
 			)
-		btn(Rect2(left + 14, top + 295, 300, 37), "take" + str(i), "Взять", h, 17)
+		btn(Rect2(left + 14, top + 295, 300, 37), "take" + str(i), L.t("hud.take"), h, 17)
 
 
 func collection():
 	var p = game.s.f[me]
-	var b = base_window("Карточки страны", 990, 568)
+	var b = base_window(L.t("hud.your_nation_s_cards"), 990, 568)
 	var l = b.position.x
 	var top = b.position.y
-	center(
-		size.x * .5,
-		top + 77,
-		"Звезда гарантирует повтор в каждой раздаче. Три разные карты одного семейства открывают набор.",
-		17,
-		LOW
-	)
+	center(size.x * .5, top + 77, L.t("hud.star_a_card_to_see_it"), 17, LOW)
 	for k in 3:
 		var x = l + 24 + k * 318
 		var level = game.family(me, k)
 		icon(["ice", "leaf", "bell"][k], x + 18, top + 111, 27)
-		text_at(x + 38, top + 118, Game.FAMILIES[k], 23, GOLD, head)
+		text_at(x + 38, top + 118, L.t(Game.FAMILIES[k]), 23, GOLD, head)
 		for j in 3:
 			var i = k * 3 + j
 			var y = top + 134 + j * 104
@@ -952,7 +976,7 @@ func collection():
 			text_at(
 				x + 10,
 				y + 27,
-				Game.CARDS[i] + ("  ×" + str(n) if n else ""),
+				L.t(Game.CARDS[i]) + ("  ×" + str(n) if n else ""),
 				18,
 				BONE if n else DIM,
 				bold,
@@ -965,30 +989,30 @@ func collection():
 		text_at(
 			x,
 			top + 470,
-			Game.BONUSES[k] + ("  ×" + str(level) if level > 0 else ""),
+			L.t(Game.BONUSES[k]) + ("  ×" + str(level) if level > 0 else ""),
 			18,
 			MINT if level else LOW,
 			bold
 		)
 		wrap_text(x, top + 494, game.bonus(k, maxi(1, level)), 297, 15, LOW, 19)
 	if p.hand:
-		btn(Rect2(size.x * .5 - 104, b.end.y - 52, 208, 37), "cards", "К выбору", true, 17)
+		btn(Rect2(size.x * .5 - 104, b.end.y - 52, 208, 37), "cards", L.t("hud.back_to_picks"), true, 17)
 
 
 func news():
-	var b = base_window("Вести с островов", 656, 480)
+	var b = base_window(L.t("hud.island_news"), 656, 480)
 	var s = game.s
 	var x = b.position.x + 30
-	text_at(x, b.position.y + 89, "Осталось стран    " + str(game.countries()) + "  /  4", 20, GOLD, bold)
-	text_at(x, b.position.y + 123, "Захвати все столицы или удерживай Маяк 60 секунд.", 17, BONE)
-	text_at(x, b.position.y + 149, "С 05:30 время у Маяка можно накапливать.", 17, LOW)
+	text_at(x, b.position.y + 89, L.t("hud.nations_left") + str(game.countries()) + "  /  4", 20, GOLD, bold)
+	text_at(x, b.position.y + 123, L.t("hud.capture_every_capital_or_hold_the"), 17, BONE)
+	text_at(x, b.position.y + 149, L.t("hud.from_05_30_time_at_the"), 17, LOW)
 	for j in s.log.size():
 		var v = s.log[j]
 		var y = b.position.y + 193 + 33 * j
 		text_at(x, y, fmt(v[0]), 16, GOLD)
-		text_at(x + 72, y, v[1], 17, BONE, body, 0, 518)
+		text_at(x + 72, y, game.event_text(v), 17, BONE, body, 0, 518)
 	if not s.log:
-		text_at(x, b.position.y + 206, "Пока в море спокойно.", 20, LOW, serif)
+		text_at(x, b.position.y + 206, L.t("hud.all_is_quiet_at_sea"), 20, LOW, serif)
 
 
 func inspector():
@@ -1003,82 +1027,94 @@ func inspector():
 	target(box, "block")
 	panel(box, Color("10232afa"), GOLD, 7)
 	var left = box.position.x + 22
-	var info = "Свободная земля"
+	var info = L.t("hud.unclaimed_land")
 	var col = GOLD
 	if f >= 0:
 		col = C[f]
-		info = "Ваша земля" if mine else game.title(f * 5)
+		info = L.t("hud.your_land") if mine else game.title(f * 5)
 		if i == f * 5:
-			info = "Столица   ·   " + ("Ваша" if mine else "Соперник")
+			info = L.t("hud.capital") + (L.t("hud.yours") if mine else L.t("hud.rival"))
 		if i == 20:
-			info = "Удерживает " + game.title(f * 5)
+			info = L.t("hud.held_by") + game.title(f * 5)
 	elif i == 20:
-		info = "Остров в центре"
+		info = L.t("hud.central_island")
 	elif i in Game.CROPS:
-		info = "Поля    ·    +2 еды за 15 с"
+		info = L.t("hud.fields_2_food_every_15_s")
 	else:
-		info = "Лес    ·    +2 дерева за 15 с"
+		info = L.t("hud.forest_2_wood_every_15_s")
 	text_at(left, top + 41, game.title(i), 29, col, head, 0, 248)
 	text_at(left, top + 70, info, 17, LOW, body, 0, 257)
 	if f >= 0:
 		icon("guard", left + 11, top + 106, 23)
-		text_at(left + 29, top + 112, "Защита " + str(game.defence(i)), 17, BONE, bold)
+		text_at(left + 29, top + 112, L.t("hud.defense") + str(game.defence(i)), 17, BONE, bold)
 		if mine and i < 20:
 			var v = s.villages[i]
-			text_at(
-				left, top + 138, "Жители   %d     ·     Поставки   %d" % [v.n, v.saved], 15, LOW, body, 0, 252
-			)
+			text_at(left, top + 138, L.t("hud.villagers_deliveries") % [v.n, v.saved], 15, LOW, body, 0, 252)
 	draw_line(Vector2(x - 125, top + 20), Vector2(x - 125, top + 135), Color("49574f"))
 	btn(Rect2(x + 360, top + 10, 42, 36), "close", "×", false, 23)
 	var bx = x - 105
 	if job:
-		var what = ["Заселение", "Строительство", "Наступление", "", "", "", "Переезд"][job.kind]
+		var what = [
+			L.t("hud.settling"), L.t("hud.building"), L.t("hud.attacking"), "", "", "", L.t("hud.relocating")
+		][job.kind]
 		text_at(bx, top + 39, what + "   ·   " + game.title(job.f * 5), 21, C[job.f], bold, 0, 440)
-		var msg = "Осталось %d с" % (job.end - s.t)
+		var msg = L.t("hud.s_left") % (job.end - s.t)
 		if job.kind == 2:
-			msg += "     ·     Сила %d  /  Защита %d" % [job.power, game.defence(i)]
+			msg += L.t("hud.strength_defense") % [job.power, game.defence(i)]
 		text_at(bx, top + 69, msg, 18, BONE)
 		if mine and job.kind == 2 and job.b == i:
 			var r = game.rate(me, i, 8)
 			btn(
 				Rect2(bx, top + 86, 365, 45),
 				"defend",
-				r.err if r.err else "Ополчение    ·    2 дружины    +2 защиты",
+				r.err if r.err else L.t("hud.militia_2_squads_2_defense"),
 				not r.err,
 				17,
 				not not r.err
 			)
 		else:
-			text_at(bx, top + 110, "Приказ выполняется", 17, LOW)
+			text_at(bx, top + 110, L.t("hud.order_in_progress"), 17, LOW)
 		return
 	if i == 20 and (s.t < Game.OPEN or mine):
-		text_at(bx, top + 45, "Удержи Маяк 60 секунд", 23, BONE, head)
+		text_at(bx, top + 45, L.t("hud.hold_the_beacon_for_60_seconds"), 23, BONE, head)
 		var msg = (
-			"Открытие через " + fmt(Game.OPEN - s.t) if s.t < Game.OPEN else "До победы   " + fmt(60 - s.held)
+			L.t("hud.opens_in") + fmt(Game.OPEN - s.t)
+			if s.t < Game.OPEN
+			else L.t("hud.victory_in") + fmt(60 - s.held)
 		)
 		text_at(bx, top + 77, msg, 20, GOLD, bold)
-		text_at(bx, top + 110, "Нужна связь со столицей через соседний берег.", 17, LOW)
+		text_at(bx, top + 110, L.t("hud.keep_a_route_to_your_capital"), 17, LOW)
 		return
 	if mine:
 		if s.build[i] == 0:
-			text_at(bx, top + 38, "Особая постройка    ·    6 дерева    ·    9 с", 18, BONE, bold)
+			text_at(bx, top + 38, L.t("hud.special_building_6_wood_9_s"), 18, BONE, bold)
 			for n in 3:
 				var xx = bx + n * 164
 				btn(
 					Rect2(xx, top + 55, 154, 42),
 					"build" + str(n + 1),
-					Game.KINDS[n + 1],
+					L.t(Game.KINDS[n + 1]),
 					false,
 					18,
 					s.f[me].w < 6
 				)
-				center(xx + 77, top + 119, ["+3 еды", "+3 дерева", "+2 защиты"][n], 16, LOW)
+				center(
+					xx + 77,
+					top + 119,
+					[L.t("hud.3_food"), L.t("hud.3_wood"), L.t("hud.2_defense")][n],
+					16,
+					LOW
+				)
 		else:
 			var b = s.build[i]
 			text_at(
 				bx,
 				top + 45,
-				Game.KINDS[b] + "   ·   " + ["", "+3 еды", "+3 дерева", "+2 защиты"][b],
+				(
+					L.t(Game.KINDS[b])
+					+ "   ·   "
+					+ ["", L.t("hud.3_food"), L.t("hud.3_wood"), L.t("hud.2_defense")][b]
+				),
 				23,
 				BONE,
 				head
@@ -1086,47 +1122,51 @@ func inspector():
 			text_at(
 				bx,
 				top + 88,
-				"Дорога открыта" if i in game.connected(me) else "Нет связи со столицей",
+				L.t("hud.route_open") if i in game.connected(me) else L.t("hud.cut_off_from_the_capital"),
 				18,
 				LOW
 			)
 		if i != me * 5 and s.f[me].move > 0:
-			btn(Rect2(left + 142, top + 84, 115, 43), "move", "Переехать", false, 15)
+			btn(Rect2(left + 142, top + 84, 115, 43), "move", L.t("hud.move"), false, 15)
 		return
 	var settle = f < 0 and i != 20
 	if settle and moving < 0:
-		text_at(bx, top + 46, "Обведи место для посёлка", 23, BONE, head)
-		text_at(bx, top + 79, "Зажми левую кнопку и захвати край своих владений.", 17, LOW, body, 0, 455)
-		text_at(bx, top + 111, "Цена зависит от площади. Обведи и знак ресурса.", 17, LOW, body, 0, 455)
+		text_at(bx, top + 46, L.t("hud.outline_a_site_for_your_village"), 23, BONE, head)
+		text_at(bx, top + 79, L.t("hud.left_drag_to_include_part_of"), 17, LOW, body, 0, 455)
+		text_at(bx, top + 111, L.t("hud.circle_the_resource_icon_cost_scales"), 17, LOW, body, 0, 455)
 		return
 	var r = game.rate(me, i, Game.SETTLE if settle else Game.ATTACK)
-	var prompt = "Основать поселение" if settle else "Занять Маяк" if i == 20 else "Начать поход"
+	var prompt = (
+		L.t("hud.found_a_village_2")
+		if settle
+		else L.t("hud.take_the_beacon_2") if i == 20 else L.t("hud.launch_attack")
+	)
 	var label = ""
 	if r.a >= 0:
-		label = game.title(r.a) + "  →  " + game.title(i) + "    ·    " + str(r.time) + " с"
+		label = game.title(r.a) + "  →  " + game.title(i) + "    ·    " + str(r.time) + L.t("hud.s")
 		if not settle:
-			label += "    ·    Сила " + str(r.power)
+			label += L.t("hud.strength") + str(r.power)
 	else:
-		label = "Сначала займи соседнюю землю"
+		label = L.t("hud.claim_neighboring_land_first")
 	if moving >= 0:
 		r = game.rate(me, i, Game.MOVE, moving)
-		prompt = "Переселить"
+		prompt = L.t("hud.relocate")
 		label = game.title(moving) + "   →   " + game.title(i)
 	text_at(bx, top + 36, label, 18, BONE, bold, 0, 450)
 	if r.a >= 0:
 		var tx = bx + 80
 		if moving < 0:
-			text_at(bx, top + 70, "Цена", 16, LOW)
+			text_at(bx, top + 70, L.t("hud.cost"), 16, LOW)
 		for k in ["g", "w", "u"]:
 			if r[k] > 0:
 				icon({"g": "food", "w": "wood", "u": "guard"}[k], tx, top + 65, 26)
 				text_at(tx + 21, top + 72, str(r[k]), 19, GOLD, bold)
 				tx += 73
 		if game.iced(r.a, i):
-			text_at(tx + 2, top + 70, "Ледяная дорога", 17, LOW)
+			text_at(tx + 2, top + 70, L.t("hud.ice_road"), 17, LOW)
 	btn(Rect2(bx, top + 90, 261, 45), "confirm", r.err if r.err else prompt, not r.err, 17, not not r.err)
 	if f >= 0 and not mine and game.countries() > 2:
-		btn(Rect2(bx + 275, top + 90, 198, 45), "talk" + str(f), "Дипломатия", false, 17)
+		btn(Rect2(bx + 275, top + 90, 198, 45), "talk" + str(f), L.t("hud.diplomacy"), false, 17)
 
 
 func look_at_site(i):
@@ -1167,7 +1207,7 @@ func tap(key, p):
 			play_fx("wood")
 			clear_claim()
 		elif not quote.err:
-			toast("Граница изменилась. Проверь выделение")
+			toast(L.t("hud.the_border_has_shifted_check_your"))
 		return
 	if key == "claim_cancel" or (key == "esc" and (quote or sketching)):
 		clear_claim()
@@ -1265,7 +1305,7 @@ func tap(key, p):
 					if site >= 0 and site in game.adj[moving] and s.who[site] < 0 and site != 20:
 						selected = site
 					else:
-						toast("Для переезда нужна соседняя свободная земля")
+						toast(L.t("hud.you_need_adjacent_unclaimed_land_to"))
 				elif site == selected:
 					selected = -1
 				elif site >= 0:
@@ -1438,8 +1478,8 @@ func inspect_citizen():
 	panel(b, Color("10232af7"), GOLD, 7)
 	var img = sea.parish.art["villager%d_0" % [[0, 4, 5, 1, 2, 0][k]]]
 	draw_texture_rect(img, Rect2(x - 316, y + 24, 48, 60), false)
-	text_at(x - 248, y + 38, person.name_for(v, h) + "   ·   " + person.JOB[k], 23, BONE, head, 0, 325)
+	text_at(x - 248, y + 38, person.name_for(v, h) + "   ·   " + L.t(person.JOB[k]), 23, BONE, head, 0, 325)
 	text_at(x - 248, y + 71, person.task(v, h, now()), 19, MINT, bold, 0, 325)
 	text_at(x + 110, y + 38, game.title(i), 18, C[s.who[i]], bold, 0, 157)
-	text_at(x + 110, y + 70, "Жители   " + str(v.n), 16, LOW)
+	text_at(x + 110, y + 70, L.t("hud.villagers") + str(v.n), 16, LOW)
 	btn(Rect2(x + 282, y + 12, 40, 38), "close", "×", false, 22)

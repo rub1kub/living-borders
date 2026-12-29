@@ -1,62 +1,78 @@
 extends RefCounted
+const L = preload("res://i18n/catalog.gd")
 ## The same small simulation drives the server and every visible journey.
 ## Residents are stable numbered people, with individual work clocks and deliveries.
 const GIVEN = [
-	"Яромир",
-	"Василиса",
-	"Мирон",
-	"Дарья",
-	"Глеб",
-	"Марья",
-	"Илья",
-	"Арина",
-	"Лев",
-	"Варвара",
-	"Савва",
-	"Лада",
-	"Тимофей",
-	"Злата",
-	"Данила",
-	"Вера",
-	"Лука",
-	"Мила",
-	"Фома",
-	"Ясна",
-	"Марк",
-	"Рада",
-	"Добрыня",
-	"Ника",
-	"Влас",
-	"Марта",
-	"Богдан",
-	"Анна",
-	"Велес",
-	"Агата",
-	"Семён",
-	"Люба",
-	"Игнат",
-	"Кира",
-	"Федот",
-	"Ждана",
-	"Матвей",
-	"Ульяна",
-	"Павел",
-	"Варя",
-	"Гордей",
-	"Софья",
-	"Руслан",
-	"Лидия"
+	"names.yaromir",
+	"names.vasilisa",
+	"names.miron",
+	"names.darya",
+	"names.gleb",
+	"names.marya",
+	"names.ilya",
+	"names.arina",
+	"names.lev",
+	"names.varvara",
+	"names.savva",
+	"names.lada",
+	"names.timofey",
+	"names.zlata",
+	"names.danila",
+	"names.vera",
+	"names.luka",
+	"names.mila",
+	"names.foma",
+	"names.yasna",
+	"names.mark",
+	"names.rada",
+	"names.dobrynya",
+	"names.nika",
+	"names.vlas",
+	"names.marta",
+	"names.bogdan",
+	"names.anna",
+	"names.veles",
+	"names.agata",
+	"names.semyon",
+	"names.lyuba",
+	"names.ignat",
+	"names.kira",
+	"names.fedot",
+	"names.zhdana",
+	"names.matvey",
+	"names.ulyana",
+	"names.pavel",
+	"names.varya",
+	"names.gordey",
+	"names.sofya",
+	"names.ruslan",
+	"names.lidia"
 ]
-const JOB = ["Земледелец", "Лесоруб", "Мастер", "Торговка", "Ребёнок", "Пасечник"]
+const JOB = ["jobs.farmer", "jobs.woodcutter", "jobs.artisan", "jobs.trader", "jobs.child", "jobs.beekeeper"]
 const CYCLE = [15, 18, 13, 21, 11, 16]
 const GO = [
-	"Идёт на поле", "Идёт за дровами", "Идёт к мастерской", "Идёт на рынок", "Бежит играть", "Идёт к ульям"
+	"people.heading_to_the_fields",
+	"people.fetching_firewood",
+	"people.heading_to_the_workshop",
+	"people.going_to_market",
+	"people.running_off_to_play",
+	"people.heading_to_the_hives"
 ]
 const BUSY = [
-	"Собирает урожай", "Рубит дрова", "Чинит повозку", "Разбирает товар", "Играет на лугу", "Собирает мёд"
+	"people.harvesting_crops",
+	"people.chopping_firewood",
+	"people.repairing_a_cart",
+	"people.sorting_goods",
+	"people.playing_in_the_meadow",
+	"people.collecting_honey"
 ]
 const BACK = [
-	"Везёт урожай", "Несёт поленья", "Возвращается домой", "Несёт корзину", "Бежит к костру", "Несёт мёд"
+	"people.hauling_the_harvest",
+	"people.carrying_logs",
+	"people.heading_home",
+	"people.carrying_a_basket",
+	"people.running_to_the_campfire",
+	"people.carrying_honey"
 ]
 
 
@@ -90,7 +106,7 @@ static func name_for(v, h):
 		j = j | 1
 	if h % 6 in [0, 1, 2, 5]:
 		j = j & ~1
-	return GIVEN[j]
+	return L.t(GIVEN[j])
 
 
 static func role(v, h):
@@ -112,16 +128,16 @@ static func phase(v, h, t):
 
 static func task(v, h, t):
 	if v.alert >= 0:
-		return "Ищет укрытие" if t - v.alert < 2 else "Ждёт конца нападения"
+		return L.t("people.seeking_shelter") if t - v.alert < 2 else L.t("people.waiting_out_the_attack")
 	var k = role(v, h)
 	var prog = phase(v, h, t)
 	if prog < .32:
-		return GO[k]
+		return L.t(GO[k])
 	if prog < .57:
-		return BUSY[k]
+		return L.t(BUSY[k])
 	if prog < .94:
-		return BACK[k]
-	return "У себя дома"
+		return L.t(BACK[k])
+	return L.t("people.at_home")
 
 
 static func deliveries(v, h, t):

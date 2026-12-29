@@ -1,4 +1,5 @@
 extends RefCounted
+const L = preload("res://i18n/catalog.gd")
 ## Authoritative match state. No scene references, graphics, or wall clock.
 const Map = preload("res://basin.gd")
 const Hearth = preload("res://hearth.gd")
@@ -19,42 +20,42 @@ const CUMULATIVE = OPEN + 120
 const FIRST = 15
 const INTERVAL = 35
 const NAMES = [
-	"Липовая Бухта",
-	"Еловый мыс",
-	"Яровое",
-	"Коса",
-	"Лозняки",
-	"Ветролесье",
-	"Северная падь",
-	"Полдень",
-	"Мшистый берег",
-	"Клеверный луг",
-	"Багряный Холм",
-	"Низина",
-	"Полесье",
-	"Буревестник",
-	"Житница",
-	"Тихая Гавань",
-	"Белый лес",
-	"Золотые нивы",
-	"Стрежень",
-	"Лисье поле",
-	"Маяк"
+	"places.linden_bay",
+	"places.spruce_point",
+	"places.springfield",
+	"places.sandspit",
+	"places.willowbank",
+	"places.windwood",
+	"places.north_hollow",
+	"places.high_noon",
+	"places.mossy_shore",
+	"places.clover_meadow",
+	"places.crimson_hill",
+	"places.lowlands",
+	"places.woodlands",
+	"places.storm_petrel",
+	"places.granary",
+	"places.quiet_haven",
+	"places.whitewood",
+	"places.golden_fields",
+	"places.swiftwater",
+	"places.foxfield",
+	"hud.beacon"
 ]
 const CARDS = [
-	"Белый след",
-	"Забереги",
-	"Ледоход",
-	"Семена в мешках",
-	"Лесная почта",
-	"Густая чаща",
-	"Вечевой колокол",
-	"Кочующий город",
-	"Золотые крыши"
+	"cards.white_trail",
+	"cards.shore_ice",
+	"cards.ice_drift",
+	"cards.sacks_of_seed",
+	"cards.forest_post",
+	"cards.dense_thicket",
+	"cards.assembly_bell",
+	"cards.wandering_city",
+	"cards.golden_roofs"
 ]
-const FAMILIES = ["Зима", "Рощи", "Вече"]
-const BONUSES = ["Зимний путь", "Лес проснулся", "Общий сбор"]
-const KINDS = ["", "Мельница", "Склад", "Застава"]
+const FAMILIES = ["suits.winter", "suits.groves", "suits.assembly"]
+const BONUSES = ["rules.winter_road", "rules.the_forest_wakes", "rules.call_to_arms"]
+const KINDS = ["", "rules.mill", "rules.storehouse", "rules.outpost"]
 const CROPS = [2, 4, 7, 9, 12, 14, 17, 19]
 const BOT_DELAY = 14
 const INCOME = 15
@@ -128,7 +129,7 @@ func alive(f):
 
 
 func title(i):
-	return NAMES[i]
+	return L.t(NAMES[i])
 
 
 func count(f):
@@ -142,10 +143,20 @@ func countries():
 	return n
 
 
-func note(msg):
-	s.log.push_front([s.t, msg])
+func note(key, sites = []):
+	s.log.push_front([s.t, key, sites])
 	if s.log.size() > 8:
 		s.log.pop_back()
+
+
+func event_text(event):
+	var template = L.t(event[1])
+	if event[2].is_empty():
+		return template
+	var args = {}
+	for i in event[2].size():
+		args[str(i)] = title(event[2][i])
+	return template.format(args)
 
 
 func edge(a, b):
@@ -184,32 +195,32 @@ func family(f, k):
 func desc(id, n):
 	match id:
 		0:
-			return "После переправы лёд открыт всем на %d с. Путь по нему бесплатный." % (15 * (n + 1))
+			return L.t("rules.after_you_cross_the_ice_road") % (15 * (n + 1))
 		1:
-			return "На %d с заморозь проливы у нового посёлка." % (20 * n)
+			return L.t("rules.new_villages_freeze_nearby_straits_for") % (20 * n)
 		2:
-			return "При наступлении через пролив +%d к силе." % n
+			return L.t("rules.strength_when_attacking_across_a_strait") % n
 		3:
-			return "Каждый посёлок в полях даёт +%d еды раз в 15 с." % (FIELD_BONUS * n)
+			return L.t("rules.each_village_in_the_fields_yields") % (FIELD_BONUS * n)
 		4:
-			return "Каждый посёлок в лесу даёт +%d дерева раз в 15 с." % n
+			return L.t("rules.each_forest_village_yields_wood_every") % n
 		5:
-			return "Лесной посёлок получает +%d к защите." % n
+			return L.t("rules.forest_villages_gain_defense") % n
 		6:
-			return "Раз в 30 с число дружин растёт на %d без затрат еды." % n
+			return L.t("rules.free_squads_every_30_s") % n
 		7:
-			return "Переноси посёлки на соседние свободные земли. Переездов за 90 с — %d." % n
+			return L.t("rules.move_villages_to_adjacent_vacant_land") % n
 		8:
-			return "Каждое особое здание даёт ещё %d еды и дерева раз в 15 с." % n
+			return L.t("rules.each_special_building_yields_food_and") % n
 	return ""
 
 
 func bonus(k, n):
 	return (
 		[
-			"Бесплатная переправа и +%d к силе на воде.",
-			"Каждое поселение даёт ещё %d еды и дерева.",
-			"Сила любого похода выше на %d."
+			L.t("rules.free_crossings_and_strength_on_water"),
+			L.t("rules.every_village_yields_food_and_wood"),
+			L.t("rules.all_attacks_gain_strength")
 		][k]
 		% n
 	)
@@ -387,18 +398,18 @@ func rate(f, i, kind, opt = 0):
 		res.a = i
 		res.u = 2
 		if owner != f or job.get("kind", -1) != ATTACK or job.f == f:
-			res.err = "Нет нападения"
+			res.err = L.t("rules.no_attack_in_progress")
 		elif job.get("militia", false):
-			res.err = "Ополчение уже собрано"
+			res.err = L.t("rules.militia_already_raised")
 		elif p.u < 2:
-			res.err = "Нужно две свободные дружины"
+			res.err = L.t("rules.need_2_free_squads")
 		return res
 	if kind == BUILD:
 		res.a = i
 		res.time = 9
 		res.w = 6
 		if owner != f or i == 20 or s.build[i] or opt not in [1, 2, 3]:
-			res.err = "Место занято"
+			res.err = L.t("rules.site_occupied")
 	elif kind == MOVE:
 		res.a = opt
 		res.time = 12
@@ -413,9 +424,9 @@ func rate(f, i, kind, opt = 0):
 			or p.move < 1
 			or job_at(opt)
 		):
-			res.err = "Переезд недоступен"
+			res.err = L.t("rules.can_t_relocate")
 	elif a == -1:
-		res.err = "Нужна дорога от столицы"
+		res.err = L.t("rules.no_route_to_the_capital")
 	elif kind == SETTLE and owner == -1 and i != 20:
 		res.w = 4
 		res.g = 4
@@ -423,11 +434,11 @@ func rate(f, i, kind, opt = 0):
 	elif kind == ATTACK and (i == 20 or owner >= 0) and owner != f:
 		res.time = 14 if owner >= 0 and i == owner * 5 else 9
 		if i == 20 and s.t < OPEN:
-			res.err = "Маяк ещё закрыт"
+			res.err = L.t("rules.beacon_still_closed")
 		if owner >= 0 and peace(f, owner):
-			res.err = "Действует перемирие"
+			res.err = L.t("rules.truce_in_effect")
 		if i != 20 and s.t < 50:
-			res.err = "Мир до 00:50"
+			res.err = L.t("rules.peace_until_00_50")
 		var extra = family(f, 2) + (p.cards[2] + family(f, 0) if cross(a, i) else 0)
 		res.u = maxi(1, defence(i) + 1 - extra)
 		res.power = res.u + extra
@@ -437,10 +448,10 @@ func rate(f, i, kind, opt = 0):
 			res.time += 6
 			res.power = res.u + extra + 3
 		elif res.u > cap(f):
-			res.err = "Нужна осада или усиление"
+			res.err = L.t("rules.siege_or_troops_needed")
 		res.g = 2
 	else:
-		res.err = "Недоступно"
+		res.err = L.t("rules.unavailable")
 	if (
 		res.a >= 0
 		and kind in [SETTLE, ATTACK]
@@ -451,14 +462,14 @@ func rate(f, i, kind, opt = 0):
 		res.w += 2
 		res.time += 3
 	if job_at(i):
-		res.err = "Приказ уже выполняется"
+		res.err = L.t("rules.order_in_progress")
 	if res.err == "":
 		if res.g > p.g:
-			res.err = "Нужно ещё еды · %d" % (res.g - p.g)
+			res.err = L.t("rules.food_shortfall") % (res.g - p.g)
 		elif res.w > p.w:
-			res.err = "Нужно ещё дерева · %d" % (res.w - p.w)
+			res.err = L.t("rules.wood_shortfall") % (res.w - p.w)
 		elif res.u > p.u:
-			res.err = "Нужно дружин · %d" % res.u
+			res.err = L.t("rules.squads_needed") % res.u
 	return res
 
 
@@ -487,7 +498,7 @@ func act(f, kind, i, opt = 0):
 	p.u -= offer.u
 	if kind == MILITIA:
 		job_at(i).militia = true
-		note(title(i) + " · собрано ополчение")
+		note("event.militia", [i])
 		return true
 	start_job(f, kind, i, opt, offer)
 	return true
@@ -551,21 +562,21 @@ func finish(j):
 	if j.kind == ATTACK:
 		p.u = mini(cap(f), p.u + maxi(j.units - 2, 0))
 		if blocked:
-			note(title(i) + " · наступление отбито")
+			note("event.repelled", [i])
 			return
 		if i == 20:
 			s.held = s.totals[f] if s.t >= CUMULATIVE else 0
-			note(title(f * 5) + " занимает Маяк")
+			note("event.beacon_taken", [f * 5])
 		elif i == old * 5:
 			frontier.fallen(s, old)
 			for b in 21:
 				if s.who[b] == old:
 					s.who[b] = -1
 					s.build[b] = 0
-			note(title(i) + " пала")
+			note("event.fallen", [i])
 			s.f[old].hand = []
 		else:
-			note(title(i) + " переходит к стране «" + title(f * 5) + "»")
+			note("event.captured", [i, f * 5])
 	s.who[i] = f
 	frontier.settled(self, j)
 	if cross(j.a, i) and p.cards[0] > 0:
@@ -597,12 +608,12 @@ func tick(bots):
 		for f in 4:
 			if alive(f):
 				s.winner = f
-				s.reason = "Последняя столица"
+				s.reason = "event.last_capital"
 		return
 	if s.t == OPEN:
-		note("Маяк открыт. Удержи его 60 секунд")
+		note("event.beacon_open")
 	if s.t == CUMULATIVE:
-		note("Теперь время у Маяка накапливается")
+		note("event.cumulative")
 	var holder = s.who[20]
 	if holder < 0 or BEACON not in reach(holder):
 		s.who[BEACON] = -1
@@ -613,7 +624,7 @@ func tick(bots):
 			s.totals[holder] = s.held
 		if s.held >= HOLD:
 			s.winner = holder
-			s.reason = "Маяк удержан"
+			s.reason = "event.beacon_held"
 			return
 	Hearth.tick(self)
 	if s.t == s.next:
