@@ -33,6 +33,42 @@ func wallet() -> Vector2i:
 	return Vector2i(p.g, p.w)
 
 
+func _shelf_input():
+	var original = app.options.duplicate()
+	var before := wallet()
+	for preset in [[65, 90, "ru"], [110, 115, "en"]]:
+		app.options.ui = preset[0]
+		app.options.text = preset[1]
+		app.options.language = preset[2]
+		app.apply_options()
+		await frame()
+		var keys := ["construct", "plan_tool_1", "plan_tool_2", "plan_tool_3", "plan_tool_4"]
+		var last := control("cards").end.x
+		for id in keys:
+			var b := control(id)
+			check(
+				b.size.y >= 48. and b.position.x > last - 1.
+				and app.hit(b.get_center()) == id and b.end.x < app.size.x - 255.,
+				"Прямой выбор %s при масштабе %d" % [id, preset[0]]
+			)
+			last = b.end.x
+		controls_fit("Полка %s" % preset[2])
+	app.options = original
+	app.apply_options()
+	await frame()
+	for k in 5:
+		await key(KEY_1 + k)
+		check(
+			app.builder.active and app.builder.kind == k and not control("plan_ok").has_area(),
+			"Клавиша %d выбирает инструмент" % (k + 1)
+		)
+	await key(KEY_ESCAPE)
+	await key(KEY_B)
+	check(app.builder.active and app.builder.kind == 0, "Клавиша B выбирает город")
+	await key(KEY_ESCAPE)
+	check(wallet() == before and not app.builder.active, "Выбор и отмена не расходуют ресурсы")
+
+
 func rejected(pos: Vector2, reason: String):
 	var previous := wallet()
 	var jobs: int = app.game.s.jobs.size()
@@ -103,6 +139,57 @@ func relocate() -> bool:
 	return true
 
 
+func _town_panels():
+	var plan = app.builder
+	var g = app.game
+	var spot: Vector2 = plan.point
+	var budget := wallet()
+	await button("army")
+	await key(KEY_ENTER)
+	check(
+		app.popup == "army" and not plan.active and not control("plan_ok").has_area()
+		and plan.point == spot and not g.s.jobs and wallet() == budget,
+		"Войска скрывают строительство, Enter не создаёт невидимый заказ"
+	)
+	await key(KEY_ESCAPE)
+	check(
+		app.popup == "" and plan.active and plan.point == spot and control("plan_ok").has_area(),
+		"После Esc из войск вернулось выбранное место города"
+	)
+	await button("cards")
+	check(
+		app.popup == "book" and not control("plan_ok").has_area() and plan.point == spot,
+		"Коллекция карточек скрывает подтверждение"
+	)
+	var cell: int = g.frontier.grid.index_of(spot)
+	var previous: int = g.s.land[cell] - 1
+	g.frontier.place(g.s, cell, 1)
+	g.s.land_rev += 1
+	await button("close")
+	await key(KEY_ENTER)
+	check(
+		plan.active and plan.point == spot and plan.offer.get("err") == app.L.t("plot.occupied")
+		and not control("plan_ok").has_area() and not g.s.jobs and wallet() == budget,
+		"Земля перешла сопернику за открытой панелью, заказ недоступен"
+	)
+	g.frontier.place(g.s, cell, previous)
+	g.s.land_rev += 1
+	await frame()
+	check(control("plan_ok").has_area() and plan.point == spot, "Участок снова доступен")
+	for i in 4:
+		await button("plus")
+	await key(KEY_ENTER)
+	check(
+		control("plan_locate").has_area() and not control("plan_ok").has_area()
+		and not g.s.jobs and wallet() == budget,
+		"Выбранное место за пределами экрана нельзя подтвердить"
+	)
+	await button("plan_locate")
+	check(control("plan_ok").has_area() and plan.point == spot, "Камера вернулась к участку")
+	await button("normal")
+	check(plan.active and plan.point == spot and plan.kind == 0, "Сброс камеры сохраняет город")
+
+
 func charter() -> bool:
 	var g = app.game
 	var budget := wallet()
@@ -126,10 +213,14 @@ func charter() -> bool:
 		"Свободное место вне всех исходных точек"
 	):
 		return false
+	await _town_panels()
 	await button("plan_cancel")
+	await key(KEY_A)
+	await key(KEY_A)
 	check(
 		(
 			not app.builder.active
+			and not app.builder.point.is_finite()
 			and not g.s.jobs
 			and wallet() == budget
 			and not g.s.plots.has(preview.b)
@@ -180,7 +271,7 @@ func inspect_work(idx: int, finger := false) -> bool:
 	return check(
 		app.builder.picked == idx and not app.builder.active and app.selected == -1
 		and not app.citizen and app.popup == "" and control("close").has_area()
-		and control("alert" + str(b.home)).has_area() and not control("construct").has_area()
+		and control("alert" + str(b.home)).has_area() and control("construct").has_area()
 		and wallet() == budget,
 		"Выбрана постройка %s, привязка к городу %d" % [app.L.t(Works.NAMES[b.kind]), b.home]
 	)
@@ -190,11 +281,21 @@ func build(kind: int, pos: Vector2, home: int) -> bool:
 	var s = app.game.s
 	var count: int = s.works.size()
 	var budget := wallet()
-	await button("construct")
-	await button("plan_tool_" + str(kind))
+	var tool := "plan_tool_" + str(kind)
+	if kind == Works.FORT:
+		await touch(control(tool).get_center())
+	else:
+		await button(tool)
+	check(
+		app.builder.active and app.builder.kind == kind and not app.builder.point.is_finite(),
+		"Выбор одним нажатием на полку"
+	)
 	if kind == Works.SHIPYARD:
 		await rejected(INLAND, "works.shore")
-	await click(app.sea.screen(pos))
+	if kind == Works.FORT:
+		await touch(app.sea.screen(pos))
+	else:
+		await click(app.sea.screen(pos))
 	var offer: Dictionary = app.builder.offer.duplicate()
 	if not check(
 		(
@@ -207,7 +308,14 @@ func build(kind: int, pos: Vector2, home: int) -> bool:
 		"Участок %s для %s — %s" % [pos, app.L.t(Works.NAMES[kind]), offer.err]
 	):
 		return false
-	await button("plan_ok")
+	if kind == Works.FORT:
+		var towns = app.builder.fort_sites(app.game, offer.pos, app.me, false)
+		check(towns == PackedInt32Array([home]) and wallet() == budget, "Предпросмотр защищает столицу")
+		controls_fit("Подтверждение форта")
+		await touch(control("plan_ok").get_center())
+		await create_timer(.55).timeout
+	else:
+		await button("plan_ok")
 	if not check(
 		(
 			not app.builder.active
@@ -232,6 +340,7 @@ func build(kind: int, pos: Vector2, home: int) -> bool:
 	var finger := kind == Works.MILL
 	if not await inspect_work(count, finger):
 		return false
+	check(not control("plan_upgrade").has_area(), "Текущая стройка не допускает улучшения")
 	if finger:
 		await touch(control("close").get_center())
 		await create_timer(.55).timeout
@@ -382,7 +491,6 @@ func buildings() -> bool:
 	for kind in range(Works.MILL, Works.SHIPYARD + 1):
 		if not await build(kind, LOTS[kind], home):
 			return false
-	await button("construct")
 	await button("plan_tool_1")
 	await rejected(INLAND, "works.already")
 	await key(KEY_ESCAPE)
@@ -467,6 +575,77 @@ func lose_land(home: int, landing: Vector2, defence: int) -> bool:
 	)
 
 
+func _upgrade_fort():
+	var g = app.game
+	var s = g.s
+	var player = s.f[app.me]
+	var home: int = g.capital(app.me)
+	var fort = s.works[2]
+	# Found a third town just outside the original circle, inside level II.
+	await button("construct")
+	await click(app.sea.screen(INLAND))
+	var offer: Dictionary = app.builder.offer
+	if not check(offer and not offer.err, "Место для третьего города"):
+		return
+	var third: int = offer.b
+	await button("plan_ok")
+	if not await advance(g.job_at(third).end) or not await inspect_work(2):
+		return
+	var marks = app.builder.fort_sites(g, fort.pos, app.me, true)
+	check(
+		marks.size() == 2 and home in marks and town_id in marks and third not in marks
+		and Works.fort_bonus(g, home) == 2 and Works.fort_bonus(g, third) == 0,
+		"Радиус I закрывает два своих города"
+	)
+	var stock: int = player.w
+	player.w = Works.UPGRADE_COST - 1
+	await frame()
+	check(not control("plan_upgrade").has_area(), "Нехватка одного дерева блокирует улучшение")
+	player.w = stock
+	await frame()
+	controls_fit("Улучшение форта")
+	if not check(control("plan_upgrade").has_area(), "Доступен переход на уровень II"):
+		return
+	var before = await picture()
+	await touch(control("plan_upgrade").get_center())
+	await create_timer(.55).timeout
+	if not check(
+		fort.get("upgrade_end", 0) == s.t + 12 and player.w == stock - 9
+		and not control("plan_upgrade").has_area() and app.builder.picked == 2,
+		"Улучшение касанием стоит 9 дерева и занимает 12 с"
+	):
+		return
+	if not await advance(fort.upgrade_end - 3):
+		return
+	check(
+		Works.level(g, fort) == 1 and Works.fort_bonus(g, third) == 0
+		and Works.fort_bonus(g, home) == 2 and not control("plan_upgrade").has_area(),
+		"До завершения работает первый радиус без повторного списания"
+	)
+	if not await advance(fort.upgrade_end):
+		return
+	var after = await picture()
+	marks = app.builder.fort_sites(g, fort.pos, app.me, true, Works.level(g, fort))
+	check(
+		Works.level(g, fort) == 2 and Works.fort_radius(g, 2) == Works.fort_radius(g) * 1.25
+		and marks.size() == 3 and third in marks and Works.fort_bonus(g, third) == 3
+		and Works.fort_bonus(g, home) == 3 and not control("plan_upgrade").has_area(),
+		"Уровень II защищает все три города и даёт +3 один раз"
+	)
+	if before and after:
+		var transform = root.get_final_transform() * app.get_global_transform_with_canvas()
+		var center = transform * app.sea.screen(fort.pos - Vector2(0, 25))
+		var bounds := Rect2i(Vector2i(center) - Vector2i(5, 5), Vector2i(10, 10))
+		check(
+			before.get_region(bounds).get_data() != after.get_region(bounds).get_data(),
+			"Новая башня возвышается над прежней стеной"
+		)
+	await button("close")
+	await click(app.sea.screen(fort.pos - Vector2(0, 31)))
+	check(app.builder.picked == 2, "Новая башня входит в область нажатия")
+	await button("close")
+
+
 func relocation_deadline():
 	await key(KEY_ESCAPE)
 	await button("leave")
@@ -499,6 +678,78 @@ func relocation_deadline():
 	)
 
 
+func _overview_plan():
+	await button("construct")
+	await click(app.sea.screen(TOWN))
+	app.game.draw(app.me)
+	await key(KEY_C)
+	check(
+		app.popup == "draft" and app.builder.point.is_finite() and not app.builder.active,
+		"Уходим из партии с незавершённым выбором под карточками"
+	)
+	await button("menu")
+	await button("leave")
+	await button("home")
+	await button("solo")
+	await button("world_size_3")
+	if not await launch_match("play_solo"):
+		return
+	await key(KEY_SPACE)
+	var g = app.game
+	var plan = app.builder
+	var home: int = g.capital(app.me)
+	check(not plan.active and not plan.point.is_finite(), "В новой партии нет прежнего плана")
+	await button("home")
+	await button("close")
+	g.s.f[app.me].w = 30
+	var budget := wallet()
+	var lot := Works.suggest(g, app.me, home, Works.FORT)
+	if not check(lot.is_finite(), "Есть участок для форта на большой карте"):
+		return
+	await button("plan_tool_3")
+	await click(app.sea.screen(lot))
+	var spot: Vector2 = plan.point
+	if not check(control("plan_ok").has_area(), "Подтверждение форта открыто"):
+		return
+	await key(KEY_0)
+	await key(KEY_ENTER)
+	check(
+		app.sea.overview and plan.point == spot and not control("plan_ok").has_area()
+		and control("plan_locate").has_area() and not g.s.works and wallet() == budget,
+		"Обзор оставляет метку и не принимает Enter"
+	)
+	await touch(app.sea.screen(spot) + Vector2(16, 0))
+	await create_timer(.55).timeout
+	check(
+		not app.sea.overview and plan.kind == Works.FORT and plan.point == spot
+		and control("plan_ok").has_area(), "Касание в обзоре приближает, не переносит форт"
+	)
+	g.draw(app.me)
+	await key(KEY_C)
+	await button("book")
+	await button("cards")
+	await key(KEY_ENTER)
+	check(app.popup == "draft" and not g.s.works and wallet() == budget, "Раздача защищает от Enter")
+	await key(KEY_2)
+	check(
+		app.popup == "" and plan.kind == Works.FORT and plan.point == spot
+		and control("plan_ok").has_area() and not g.s.works,
+		"Выбор карточки возвращает форт в прежней точке"
+	)
+	await button("plan_tool_1")
+	await key(KEY_ENTER)
+	check(
+		plan.kind == Works.MILL and not plan.point.is_finite()
+		and not control("plan_ok").has_area() and not g.s.works,
+		"Смена инструмента отменяет старую точку"
+	)
+	await click(app.sea.screen(spot))
+	await key(KEY_A)
+	await button("home")
+	await button("close")
+	check(not plan.active and not plan.point.is_finite(), "Переход к городу отменяет скрытый план")
+
+
 func run():
 	# The renderer opens its shader cache at startup. Keep its original path
 	# when the caller has already supplied a clean temporary profile.
@@ -520,6 +771,9 @@ func run():
 	if not await start_classic():
 		return finish()
 	await key(KEY_SPACE)
+	await _shelf_input()
 	if await relocate() and await charter() and await buildings():
+		await _upgrade_fort()
 		await relocation_deadline()
+		await _overview_plan()
 	finish()

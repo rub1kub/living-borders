@@ -5,6 +5,7 @@ const ROWS := 3
 const WIDTH := 780
 const STEP := 68
 var page := 0
+var history := false
 
 
 func _fronts(g, me: int) -> Array:
@@ -62,13 +63,20 @@ func _row(app, rect: Rect2, j: Dictionary):
 	var g = app.game
 	var incoming: bool = j.f != app.me
 	var other: int = j.f if incoming else g.s.who[j.b]
-	var label := L.t("army.marching")
+	var label := ""
 	if incoming:
 		label = L.t("army.capital_danger") if j.b == g.capital(app.me) else L.t("hud.under_attack")
 		if j.get("militia", false):
 			label = L.t("army.mobilized")
 	var name: String = g.country(other) if other >= 0 else L.t("army.neutral")
-	var strength := L.t("army.strength") % [j.power, g.defence(j.b)]
+	var state: Dictionary = g.forecast(j.b, j.power, j.end)
+	var strength := L.t("battle.incoming") % [j.power, state.defence]
+	if state.gap == 0:
+		label = L.t("battle.tie_short")
+	elif incoming and not state.wins:
+		label = L.t("battle.holding" if not j.get("militia", false) else "battle.ready")
+	elif not incoming:
+		label = L.t("battle.stopped" if not state.wins else "battle.risk" if state.militia else "battle.ahead")
 	var until: int = j.get("clash", j.end - 6) - g.s.t
 	var clock := (
 		L.t("army.approach") % until if until > 0 else L.t("army.fighting") % (j.end - g.s.t)
@@ -77,12 +85,25 @@ func _row(app, rect: Rect2, j: Dictionary):
 	var y := rect.position.y
 	app.btn(rect, "alert" + str(j.b), "")
 	app.text_at(x + 18, y + 25, g.title(j.b), 19, app.BONE, app.bold, 0, 228)
-	app.text_at(x + 18, y + 48, label, 16, app.RED if incoming else app.MINT, app.body, 0, 228)
+	app.text_at(x + 18, y + 48, label, 16, app.RED if incoming == state.wins else app.GOLD if state.militia else app.MINT, app.body, 0, 228)
 	app.diamond(Vector2(x + 271, y + 18), 6, app.C[other] if other >= 0 else app.LOW)
 	app.text_at(x + 286, y + 25, name, 18, app.BONE, app.bold, 0, 210)
 	app.text_at(x + 265, y + 48, strength, 16, app.LOW, app.body, 0, 231)
 	app.text_at(rect.end.x - 18, y + 25, clock, 18, app.BONE, app.bold, 2, 188)
 	app.text_at(rect.end.x - 18, y + 48, L.t("army.locate"), 16, app.GOLD, app.bold, 2, 188)
+
+
+func _past(app, rect: Rect2, record: Dictionary):
+	var x := rect.position.x + 18
+	var y := rect.position.y
+	var tint: Color = app.LOW
+	if not record.has("cause"):
+		tint = app.MINT if (record.attacker == app.me) == record.won else app.RED
+	app.btn(rect, "alert" + str(record.target), "")
+	app.text_at(x, y + 25, app.combat.result(app, record), 18, tint, app.bold, 0, 556)
+	app.text_at(x, y + 48, app.combat.reason(app, record), 16, app.BONE, app.body, 0, 556)
+	app.text_at(rect.end.x - 18, y + 25, app.fmt(record.time), 17, app.BONE, app.body, 2, 114)
+	app.text_at(rect.end.x - 18, y + 48, L.t("army.locate"), 16, app.GOLD, app.bold, 2, 118)
 
 
 func draw(app):
@@ -94,7 +115,10 @@ func draw(app):
 	for j in jobs:
 		if j.f == app.me:
 			away += j.units
-	var rows := mini(ROWS, jobs.size())
+	var reports: Array = p.reports
+	var past := not reports.is_empty() and (history or jobs.is_empty())
+	var entries := reports if past else jobs
+	var rows := mini(ROWS, entries.size())
 	var bell: int = p.cards[6]
 	var height := 426 + rows * STEP + (32 if bell else 0)
 	var panel: Rect2 = app.base_window(L.t("army.title"), WIDTH, height)
@@ -120,25 +144,34 @@ func draw(app):
 		var ring := L.t("army.bell_in") % (30 - g.s.t % 30)
 		_rule(app, x, y + 202, "bell", ring, L.t("army.free") % bell)
 
-	var pages := maxi(1, ceili(float(jobs.size()) / ROWS))
+	var pages := maxi(1, ceili(float(entries.size()) / ROWS))
 	page = clampi(page, 0, pages - 1)
 	y += 247
 	var header := L.t("army.orders") % jobs.size() if jobs else L.t("army.quiet")
-	app.text_at(x, y, header, 22, app.GOLD, app.bold, 0, 420)
+	if past:
+		header = L.t("army.recent")
+	app.text_at(x, y, header, 22, app.GOLD, app.bold, 0, 266)
+	if reports and jobs:
+		app.btn(Rect2(x + 276, y - 29, 220, 42), "army_history",
+			L.t("army.orders") % jobs.size() if past else L.t("army.recent"), false, 17)
 	if pages > 1:
 		app.btn(Rect2(x + w - 202, y - 29, 44, 42), "army_prev", "‹", false, 25, page == 0)
 		app.center(x + w - 101, y, "%d / %d" % [page + 1, pages], 17, app.BONE, app.bold, 105)
 		app.btn(Rect2(x + w - 44, y - 29, 44, 42), "army_next", "›", false, 25, page == pages - 1)
 	elif g.s.t < 50:
 		app.text_at(x + w, y, L.t("army.peace") % (50 - g.s.t), 18, app.MINT, app.bold, 2, 287)
-	for i in mini(rows, jobs.size() - page * ROWS):
-		_row(app, Rect2(x, y + 22 + i * STEP, w, 62), jobs[page * ROWS + i])
+	for i in mini(rows, entries.size() - page * ROWS):
+		var area := Rect2(x, y + 22 + i * STEP, w, 62)
+		if past:
+			_past(app, area, reports[page * ROWS + i])
+		else:
+			_row(app, area, jobs[page * ROWS + i])
 
 	y += 46 + rows * STEP
 	var actions := [L.t("hud.attack"), L.t("army.defend")]
 	var tips := [
 		L.t("army.attack_tip") % L.t("hud.launch_attack"),
-		L.t("army.defend_tip") % L.t("hud.militia")
+		L.t("army.defend_tip")
 	]
 	for i in 2:
 		app.text_at(x, y + i * 29, actions[i], 18, app.BONE, app.bold, 0, 106)

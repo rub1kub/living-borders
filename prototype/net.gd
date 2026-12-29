@@ -1,6 +1,6 @@
 extends Node
 const L = preload("res://i18n/catalog.gd")
-## A single authoritative ENet host. The lobby allocates a seat, never the client.
+## A single authoritative player host over a secure relay or a direct ENet link.
 const PORT := 28741
 const SOLO := 0
 const HOST := 1
@@ -38,7 +38,7 @@ var _deadline := 0
 var _recent := {}
 var comms
 var voice
-var _peer: ENetMultiplayerPeer
+var _peer: MultiplayerPeer
 var _sent_land := PackedByteArray()
 var _sent_revision := -1
 var _sent_villages := []
@@ -96,7 +96,7 @@ func _address() -> String:
 	return fallback
 
 
-func host(players: int, bots: int, bind_ip: String = "*") -> bool:
+func host(players: int, bots: int, bind_ip: String = "*", relay: MultiplayerPeer = null) -> bool:
 	leave()
 	var world = app.game.map_data
 	if (
@@ -108,12 +108,15 @@ func host(players: int, bots: int, bind_ip: String = "*") -> bool:
 	):
 		status = L.t("network.invalid_setup")
 		return false
-	_peer = ENetMultiplayerPeer.new()
-	_peer.set_bind_ip(bind_ip)
-	if _peer.create_server(PORT, players - 1) != OK:
-		_peer = null
-		status = L.t("network.couldn_t_open_port") % PORT
-		return false
+	if relay:
+		_peer = relay
+	else:
+		var direct := ENetMultiplayerPeer.new()
+		direct.set_bind_ip(bind_ip)
+		if direct.create_server(PORT, players - 1) != OK:
+			status = L.t("network.couldn_t_open_port") % PORT
+			return false
+		_peer = direct
 	mode = HOST
 	player_limit = players
 	bot_count = bots
@@ -131,24 +134,31 @@ func host(players: int, bots: int, bind_ip: String = "*") -> bool:
 	multiplayer.multiplayer_peer = null
 	multiplayer.server_relay = false
 	multiplayer.multiplayer_peer = _peer
-	local_ip = bind_ip if bind_ip != "*" else _address()
+	if relay:
+		relay.finished.connect(_relay_lost.bind(relay), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+	else:
+		local_ip = bind_ip if bind_ip != "*" else _address()
 	_broadcast_lobby()
 	return true
 
 
-func join(address: String) -> bool:
+func join(address: String, relay: MultiplayerPeer = null) -> bool:
 	leave()
 	var ip := address.strip_edges()
 	if ip.to_lower() == "localhost":
 		ip = "127.0.0.1"
-	if not ip.is_valid_ip_address():
-		status = L.t("network.enter_the_host_s_ip_address")
-		return false
-	_peer = ENetMultiplayerPeer.new()
-	if _peer.create_client(ip, PORT) != OK:
-		_peer = null
-		status = L.t("network.couldn_t_connect")
-		return false
+	if relay:
+		_peer = relay
+	else:
+		if not ip.is_valid_ip_address():
+			status = L.t("network.enter_the_host_s_ip_address")
+			return false
+		var direct := ENetMultiplayerPeer.new()
+		if direct.create_client(ip, PORT) != OK:
+			status = L.t("network.couldn_t_connect")
+			return false
+		_peer = direct
+		local_ip = ip
 	mode = CLIENT
 	app.running = false
 	app.speed = 1
@@ -413,18 +423,23 @@ func _local_result(accepted: bool) -> bool:
 	return accepted
 
 
-func play(kind: int, i: int, opt: int = 0) -> bool:
+func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
 	if not _can_play() or not _valid_command(kind, i, opt):
 		return false
+	if kind == Game.ATTACK:
+		var live: PackedInt64Array = app.game.march_terms(i, app.game.rate(app.me, i, kind, opt))
+		if live.is_empty() or (not terms.is_empty() and terms != live):
+			return false
+		terms = live
 	if mode == CLIENT:
-		return rpc_id(1, &"_command", kind, i, opt) == OK
-	return _local_result(app.game.act(app.me, kind, i, opt))
+		return rpc_id(1, &"_command", kind, i, opt, terms) == OK
+	return _local_result(app.game.act(app.me, kind, i, opt, terms))
 
 
 func _valid_command(kind: int, i: int, opt: int = 0) -> bool:
 	if kind == Game.GUARD:
 		return i == 0 and opt in [0, 1]
-	if kind == Game.ATTACK and opt not in [0, 1, 2]:
+	if kind == Game.ATTACK and opt not in [0, 1, 2, Game.SIEGE]:
 		return false
 	# SETTLE and MOVE require a world position. Only the host chooses the site ID.
 	return (
@@ -459,6 +474,14 @@ func play_work(kind: int, point: Vector2) -> bool:
 	if mode == CLIENT:
 		return rpc_id(1, &"_work", kind, point) == OK
 	return _local_result(app.game.work(app.me, kind, point))
+
+
+func play_upgrade(index: int) -> bool:
+	if not _can_play() or Game.Works.upgrade_quote(app.game, app.me, index).err:
+		return false
+	if mode == CLIENT:
+		return rpc_id(1, &"_upgrade", index) == OK
+	return _local_result(Game.Works.upgrade(app.game, app.me, index))
 
 
 func _valid_work(kind: int, point: Vector2) -> bool:
@@ -507,11 +530,17 @@ func _remote_result(id: int, accepted: bool):
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _command(kind: int, i: int, opt: int):
+func _command(kind: int, i: int, opt: int, terms: PackedInt64Array):
 	var id := multiplayer.get_remote_sender_id()
 	if not _accept_command(id) or not _valid_command(kind, i, opt):
 		return
-	_remote_result(id, app.game.act(_seats[id], kind, i, opt))
+	if kind == Game.ATTACK:
+		if terms.is_empty() or not app.game.act(_seats[id], kind, i, opt, terms):
+			_denied.rpc_id(id, true)
+			return
+		_queue_sync()
+	else:
+		_remote_result(id, app.game.act(_seats[id], kind, i, opt))
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -523,6 +552,14 @@ func _found(point: Variant, from: Variant):
 	if not _valid_found(seat, point, from):
 		return
 	_remote_result(id, app.game.found(seat, point, from))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _upgrade(index: Variant):
+	var id := multiplayer.get_remote_sender_id()
+	if not _accept_command(id) or not index is int:
+		return
+	_remote_result(id, Game.Works.upgrade(app.game, _seats[id], index))
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -542,9 +579,9 @@ func _claim(points: Variant):
 
 
 @rpc("authority", "call_remote", "reliable")
-func _denied():
+func _denied(march: bool = false):
 	if mode == CLIENT:
-		app.toast(L.t("network.order_expired_or_unavailable"))
+		app.toast(L.t("battle.recheck" if march else "network.order_expired_or_unavailable"))
 
 
 # One poll can deliver orders from several people. Coalesce their snapshots
@@ -764,6 +801,10 @@ func _valid_works(works: Variant, sites: int) -> bool:
 			or item.start < 0
 			or not item.get("end") is int
 			or item.end < item.start
+			or (item.has("upgrade_end") and (
+				item.kind != Game.Works.FORT or not item.upgrade_end is int
+				or item.upgrade_end < item.end + Game.Works.UPGRADE_TIME
+			))
 		):
 			return false
 	return true
@@ -893,6 +934,12 @@ func _snapshot(sequence: int, amount: int, size: int, packet: PackedByteArray, c
 		app.speed = 1
 		app.running = true
 		app.close_menu()
+
+
+func _relay_lost(transport: MultiplayerPeer):
+	if mode == HOST and _peer == transport:
+		leave()
+		app.disconnected(L.t("directory.lost"))
 
 
 func _failed():

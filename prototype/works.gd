@@ -7,9 +7,173 @@ const MILL := 1
 const STORE := 2
 const FORT := 3
 const SHIPYARD := 4
-const NAMES = ["hud.found_a_village", "rules.mill", "rules.storehouse", "works.fort", "works.shipyard"]
+const NAMES = [
+	"hud.found_a_village", "rules.mill", "rules.storehouse", "works.fort", "works.shipyard"
+]
 const COST = [0, 5, 5, 7, 8]
 const TIME = [0, 8, 8, 10, 12]
+const UPGRADE_COST := 9
+const UPGRADE_TIME := 12
+
+
+static func fort_radius(g, level: int = 1) -> float:
+	# Physical town spacing grows once beyond the classic bay. The larger
+	# worlds then add more towns, not progressively larger buildings.
+	return (84. if g.map_data.scale == 1 else 132.) * (1.25 if level == 2 else 1.)
+
+
+static func covers(g, pos: Vector2, i: int, level: int = 1) -> bool:
+	return (
+		i >= 0 and i < g.positions.size()
+		and pos.distance_squared_to(g.positions[i]) <= fort_radius(g, level) ** 2
+	)
+
+
+static func level(g, b: Dictionary, at: int = -1) -> int:
+	var finish: int = b.get("upgrade_end", 0)
+	return 2 if finish > 0 and finish <= (g.s.t if at < 0 else at) else 1
+
+
+static func _supplied(g, b: Dictionary, f: int) -> bool:
+	return (
+		b.f == f and b.home >= 0 and b.home < g.s.who.size()
+		and g._network(f).linked[b.home] and _owned(g, g.frontier.grid.index_of(b.pos), f)
+	)
+
+
+static func fort_bonus(g, i: int, at: int = -1) -> int:
+	# The home supplies the fort. Any town of the same country within its
+	# circle benefits, including one cut off from the capital. Never stack.
+	var s = g.s
+	if i < 0 or i >= s.who.size() or i == g.BEACON or s.who[i] < 0:
+		return 0
+	var owner: int = s.who[i]
+	var tick: int = s.t if at < 0 else at
+	var bonus := 0
+	for b in s.works:
+		if b.kind != FORT or b.f != owner or b.end > tick:
+			continue
+		var rank := level(g, b, tick)
+		if rank + 1 > bonus and covers(g, b.pos, i, rank) and _supplied(g, b, owner):
+			bonus = rank + 1
+			if rank == 2:
+				break
+	return bonus
+
+
+static func defended(g, i: int) -> bool:
+	return fort_bonus(g, i) != 0
+
+
+static func upgrade_quote(g, f: int, index: int) -> Dictionary:
+	var s = g.s
+	var q := {"err": "", "w": UPGRADE_COST, "time": UPGRADE_TIME}
+	if index < 0 or index >= s.works.size() or s.winner >= 0 or not g.alive(f):
+		q.err = L.t("rules.unavailable")
+		return q
+	var b = s.works[index]
+	if b.kind != FORT or b.end > s.t or not _supplied(g, b, f):
+		q.err = L.t("rules.unavailable")
+	elif b.get("upgrade_end", 0) > s.t:
+		q.err = L.t("works.fort_upgrading")
+	elif level(g, b) == 2:
+		q.err = L.t("works.fort_max")
+	elif s.f[f].w < q.w:
+		q.err = L.t("rules.wood_shortfall") % (q.w - s.f[f].w)
+	return q
+
+
+static func upgrade(g, f: int, index: int) -> bool:
+	var q := upgrade_quote(g, f, index)
+	if q.err:
+		return false
+	g.s.f[f].w -= q.w
+	g.s.works[index].upgrade_end = g.s.t + q.time
+	return true
+
+
+static func _owned(g, idx: int, f: int) -> bool:
+	return g.frontier.grid.site(idx) >= 0 and g.s.land[idx] == f + 1
+
+
+static func can_link(g, f: int, from: Vector2, to: Vector2) -> bool:
+	# Visit every grid edge crossed, including corner neighbours. Sampling
+	# points at a fixed interval can jump across a thin bay or hostile strip.
+	var grid = g.frontier.grid
+	var start: int = grid.index_of(from)
+	var finish: int = grid.index_of(to)
+	if f < 0 or f >= g.seats or not _owned(g, start, f) or not _owned(g, finish, f):
+		return false
+	var cell := Vector2i(start % grid.W, int(start / grid.W))
+	var goal := Vector2i(finish % grid.W, int(finish / grid.W))
+	var sx := signi(goal.x - cell.x)
+	var sy := signi(goal.y - cell.y)
+	var delta := to - from
+	var dx: float = grid.STEP / absf(delta.x) if sx else INF
+	var dy: float = grid.STEP / absf(delta.y) if sy else INF
+	var tx: float = ((cell.x + int(sx > 0)) * grid.STEP - from.x) / delta.x if sx else INF
+	var ty: float = ((cell.y + int(sy > 0)) * grid.STEP - from.y) / delta.y if sy else INF
+	var idx := start
+	while cell != goal:
+		var cross_x := cell.x != goal.x and (cell.y == goal.y or tx <= ty)
+		var cross_y := cell.y != goal.y and (cell.x == goal.x or ty <= tx)
+		if cross_x and cross_y and (not _owned(g, idx + sx, f) or not _owned(g, idx + sy * grid.W, f)):
+			return false
+		if cross_x:
+			cell.x += sx
+			idx += sx
+			tx += dx
+		if cross_y:
+			cell.y += sy
+			idx += sy * grid.W
+			ty += dy
+		if not _owned(g, idx, f):
+			return false
+	return true
+
+
+static func _fort_site(g, f: int, point: Vector2) -> bool:
+	for i in g.s.who.size():
+		if i != g.BEACON and g.s.who[i] == f and covers(g, point, i):
+			return true
+	for b in g.s.works:
+		if b.kind != FORT or b.f != f or b.end > g.s.t:
+			continue
+		var reach := fort_radius(g) + fort_radius(g, level(g, b))
+		if point.distance_squared_to(b.pos) > reach * reach or not _supplied(g, b, f):
+			continue
+		if can_link(g, f, point, b.pos):
+			return true
+	return false
+
+
+static func _site_error(g, f: int, kind: int, q: Dictionary) -> String:
+	var s = g.s
+	var point: Vector2 = q.pos
+	var distance := INF
+	var network = g._network(f)
+	for i in g.positions.size():
+		if s.who[i] < 0 and (i != g.BEACON or not s.beacon):
+			continue
+		var d: float = point.distance_squared_to(g.positions[i])
+		if d < CLEARANCE ** 2:
+			return L.t("works.distance")
+		if network.linked[i] and d < distance:
+			q.a = i
+			distance = d
+	for job in s.jobs:
+		if job.kind not in [g.SETTLE, g.MOVE]:
+			continue
+		if point.distance_squared_to(g.positions[job.b]) < CLEARANCE ** 2:
+			return L.t("works.distance")
+	if q.a < 0 or distance > pow(g.Plots.radius(g), 2):
+		return L.t("plot.far")
+	for other in s.works:
+		if point.distance_squared_to(other.pos) < 39.0 * 39.0:
+			return L.t("works.distance")
+		if kind != FORT and other.f == f and other.kind == kind and other.home == q.a:
+			return L.t("works.already")
+	return ""
 
 
 static func quote(g, f: int, kind: int, point: Vector2) -> Dictionary:
@@ -28,39 +192,18 @@ static func quote(g, f: int, kind: int, point: Vector2) -> Dictionary:
 	if s.land[idx] != f + 1:
 		q.err = L.t("works.own")
 		return q
-	var distance := INF
-	var network = g._network(f)
-	for i in g.positions.size():
-		if s.who[i] < 0 and (i != g.BEACON or not s.beacon):
-			continue
-		var d: float = point.distance_squared_to(g.positions[i])
-		if d < CLEARANCE ** 2:
-			q.err = L.t("works.distance")
-			return q
-		if network.linked[i] and d < distance:
-			q.a = i
-			distance = d
-	for job in s.jobs:
-		if job.kind in [g.SETTLE, g.MOVE] and point.distance_squared_to(g.positions[job.b]) < CLEARANCE ** 2:
-			q.err = L.t("works.distance")
-			return q
-	if q.a < 0 or distance > pow(g.Plots.radius(g), 2):
-		q.err = L.t("plot.far")
+	q.err = _site_error(g, f, kind, q)
+	if q.err:
 		return q
-	for other in s.works:
-		if point.distance_squared_to(other.pos) < 39.0 * 39.0:
-			q.err = L.t("works.distance")
-			return q
-		if other.f == f and other.kind == kind and other.home == q.a:
-			q.err = L.t("works.already")
-			return q
-	if kind == SHIPYARD:
+	if kind == FORT and not _fort_site(g, f, point):
+		q.err = L.t("works.fort_range")
+	elif kind == SHIPYARD:
 		var port := coast(grid, point)
 		if not port.is_finite():
 			q.err = L.t("works.shore")
 			return q
 		q.launch = port
-	if s.f[f].w < q.w:
+	if not q.err and s.f[f].w < q.w:
 		q.err = L.t("rules.wood_shortfall") % (q.w - s.f[f].w)
 	return q
 
@@ -91,6 +234,9 @@ static func commit(g, f: int, kind: int, point: Vector2) -> bool:
 
 
 static func assigned(g, f: int, i: int, kind: int) -> bool:
+	if kind == FORT:
+		var latest: int = g.s.t + maxi(TIME[FORT], UPGRADE_TIME)
+		return fort_bonus(g, i, latest) > 0 and g.s.who[i] == f
 	for work in g.s.works:
 		if work.kind == kind and work.home == i and work.f == f:
 			return true
@@ -99,16 +245,20 @@ static func assigned(g, f: int, i: int, kind: int) -> bool:
 
 static func suggest(g, f: int, i: int, kind: int) -> Vector2:
 	# The player can move or cancel this preview before paying anything.
+	if kind == FORT and (g.s.who[i] != f or assigned(g, f, i, kind)):
+		return Vector2.INF
 	for radius in [44., 35., 31., 61., 75.]:
 		for n in 16:
 			var p: Vector2 = g.positions[i] + Vector2.from_angle((n + 2.) * TAU / 16.) * radius
 			var q := quote(g, f, kind, p)
-			if q.a == i and not q.err:
+			if not q.err and (covers(g, p, i) if kind == FORT else q.a == i):
 				return p
 	return Vector2.INF
 
 
 static func active(g, i: int, kind: int) -> bool:
+	if kind == FORT:
+		return defended(g, i)
 	var s = g.s
 	for b in s.works:
 		if b.kind == kind and b.home == i and b.end <= s.t and b.f >= 0 and b.f == s.who[i]:

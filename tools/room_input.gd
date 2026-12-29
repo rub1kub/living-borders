@@ -9,6 +9,27 @@ func active(id: String) -> bool:
 	return app.buttons.any(func(entry): return entry[1] == id)
 
 
+func server_list() -> bool:
+	return check(
+		app.page == "servers" and app.net.mode == app.net.SOLO and not app.running
+		and not app.directory.online and not app.directory.busy and not app.addr.visible
+		and active("server_create") and active("join_page") and not active("host"),
+		"Список серверов предлагает создать комнату или войти по адресу"
+	)
+
+
+func open_setup() -> bool:
+	await button("online")
+	if not server_list():
+		return false
+	await button("server_create")
+	return check(
+		app.page == "network" and active("host") and not active("join_page")
+		and not app.directory.online,
+		"Создание локальной комнаты без подключения к каталогу"
+	)
+
+
 func roster(scale: int, people: int, bots: int) -> bool:
 	var r = app.room
 	return check(
@@ -52,8 +73,7 @@ func change(id: String, count: int):
 
 
 func limits() -> bool:
-	await button("online")
-	if not roster(9, 2, 2):
+	if not await open_setup() or not roster(9, 2, 2):
 		return false
 	await button("players_more")
 	for entry in app.buttons:
@@ -79,7 +99,9 @@ func limits() -> bool:
 	await disabled("players_more")
 	await disabled("bots_more")
 	await button("world_size_9")
-	return roster(9, 16, 0) and check(starts == app.room.capitals, "Восстановлены 16 стартовых позиций")
+	return roster(9, 16, 0) and check(
+		starts == app.room.capitals, "Восстановлены 16 стартовых позиций"
+	)
 
 
 func choose_map(kind: String, apply: bool = true) -> bool:
@@ -174,9 +196,19 @@ func map_changes() -> bool:
 	if not roster(9, 3, 0):
 		return false
 	await change("bots_more", 5)
+	return await _check_join_round_trip()
+
+
+func _check_join_round_trip() -> bool:
+	await key(KEY_ESCAPE)
+	if not server_list():
+		return false
 	await button("join_page")
 	check(app.page == "join" and app.net.mode == 0, "Страница ввода адреса без подключения")
 	await key(KEY_ESCAPE)
+	if not server_list():
+		return false
+	await button("server_create")
 	return roster(9, 3, 5)
 
 
@@ -199,7 +231,10 @@ func resume_then_change(old_world) -> bool:
 	while not active("play_solo") and Time.get_ticks_msec() - since < 30000:
 		await process_frame
 	return check(
-		active("play_solo") and app.page == "setup" and app.game.map_data == old_world and not app.running,
+		(
+			active("play_solo") and app.page == "setup"
+			and app.game.map_data == old_world and not app.running
+		),
 		(
 			"Для другого состава запуск доступен через %d мс, отменённый мир не запустился"
 			% (Time.get_ticks_msec() - since)
@@ -210,6 +245,9 @@ func resume_then_change(old_world) -> bool:
 func cancel_and_restart():
 	var old_world = app.game.map_data
 	await key(KEY_ESCAPE)
+	if not server_list():
+		return
+	await button("esc")
 	await button("solo")
 	if not check(
 		app.page == "setup" and app.room.solo_bots == 7 and app.room.kind == "world",
@@ -236,10 +274,16 @@ func cancel_and_restart():
 		return
 	if not await resume_then_change(old_world):
 		return
-	starts = app.room.capitals.duplicate()
+	await _restart_from_title()
+
+
+func _restart_from_title():
+	var starts: Array = app.room.capitals.duplicate()
 	await key(KEY_ESCAPE)
-	await button("online")
-	if not roster(9, 3, 5):
+	if not await open_setup() or not roster(9, 3, 5):
+		return
+	await button("esc")
+	if not server_list():
 		return
 	await key(KEY_ESCAPE)
 	await button("solo")
@@ -271,6 +315,7 @@ func run():
 		printerr("Не удалось запустить main.gd")
 		failed += 1
 		return finish()
+	app.directory.configure("")
 	if await limits() and await mixed() and await map_changes():
 		await cancel_and_restart()
 	finish()

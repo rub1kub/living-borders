@@ -1,0 +1,35 @@
+[Unit]
+Description=Tide multiplayer directory and relay
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/tide-rooms
+LoadCredential=server.key:/etc/tide-rooms/server.key
+ExecStart=/opt/tide-rooms/venv/bin/python -IB /opt/tide-rooms/rooms.py --bind 0.0.0.0 --port 28743 --cert /opt/tide-rooms/rooms.pem --key %d/server.key
+Restart=on-failure
+RestartSec=5s
+MemoryHigh=160M
+MemoryMax=240M
+CPUQuota=35%
+TasksMax=12
+LimitNOFILE=192
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

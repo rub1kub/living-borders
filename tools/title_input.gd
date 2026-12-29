@@ -36,6 +36,79 @@ func advances(game) -> bool:
 	return check(app.game == game and game.s.t > before, "Часы демонстрации идут")
 
 
+func _available(id: String) -> bool:
+	for b in app.buttons:
+		if b[1] == id and app.hit(b[0].get_center()) == id:
+			return true
+	return false
+
+
+func _server_browser(game) -> bool:
+	# Exercise the normal directory parser without connecting to any service.
+	var directory = app.directory
+	directory.configure("")
+	await button("online")
+	if not check(
+		spectating("servers") and not directory.busy and not directory.online
+		and directory.rooms.is_empty() and not _available("server_refresh")
+		and _available("join_page") and _available("server_create") and not _available("host"),
+		"Сетевое меню без каталога оставляет создание и прямой вход"
+	):
+		return false
+	controls_fit("Пустой список")
+	var paused_at: int = game.s.t
+	var rooms := []
+	for n in 7:
+		rooms.append({
+			"name": "Длинное имя %d" % (n + 1),
+			"code": "test-%04d" % (n + 1),
+			"map": "classic" if n % 2 == 0 else "wall",
+			"scale": 1, "players": 2 if n == 0 else 1,
+			"limit": 2, "bots": 1, "beacon": false, "team": 0
+		})
+	directory._read_rooms(rooms)
+	await frame()
+	if not check(
+		directory.rooms.size() == 7 and not _available("server_join_TEST0001")
+		and _available("server_join_TEST0002") and not _available("server_join_TEST0006")
+		and _available("server_next") and not _available("server_prev"),
+		"У полной комнаты нет входа, на первой странице пять комнат"
+	):
+		return false
+	await button("server_next")
+	check(
+		_available("server_prev") and not _available("server_next")
+		and _available("server_join_TEST0006") and not _available("server_join_TEST0002"),
+		"Вторая страница предлагает только оставшиеся комнаты"
+	)
+	controls_fit("Вторая страница серверов")
+	await button("server_prev")
+	check(_available("server_join_TEST0002"), "Возврат на первую страницу")
+	await button("server_next")
+	await button("server_join_TEST0006")
+	check(
+		spectating("servers") and not directory.busy and app.notice == app.L.t("directory.local_only"),
+		"Без каталога выбор кода объясняет ограничение и не запускает подключение"
+	)
+	directory._read_rooms(rooms.slice(0, 2))
+	await frame()
+	check(
+		_available("server_join_TEST0002") and not _available("server_next")
+		and not _available("server_prev") and game.s.t == paused_at,
+		"После обновления виден оставшийся список, демонстрация на паузе"
+	)
+	await key(KEY_ESCAPE)
+	if not check(spectating("title") and app.game == game, "Esc возвращает ту же демонстрацию"):
+		return false
+	await button("online")
+	check(
+		spectating("servers") and directory.rooms.is_empty() and not _available("server_join_TEST0002"),
+		"Повторное открытие не показывает старые комнаты"
+	)
+	await button("esc")
+	return check(spectating("title") and app.game == game, "Кнопка возврата закрывает список")
+
+
 func wheel_up(point: Vector2):
 	var pos = root.get_final_transform() * app.get_global_transform_with_canvas() * point
 	for pressed in [true, false]:
@@ -212,6 +285,8 @@ func run():
 		return finish()
 	var game = app.game
 	if not live_title() or not await advances(game):
+		return finish()
+	if not await _server_browser(game) or not await advances(game):
 		return finish()
 	if not await watch_controls(game) or not await watch_map(game):
 		return finish()

@@ -79,6 +79,7 @@ func run():
 	if DisplayServer.get_name() != "headless":
 		await check_render()
 	sea.frontier.free()
+	sea.districts.free()
 	sea.free()
 	print("Convoys: %d checks, %d failed" % [checks, failures])
 	quit(1 if failures else 0)
@@ -130,7 +131,6 @@ func check_render():
 		var x := 120 + side * 48
 		check_sprite(image, "boat", x, 30, left, 5)
 		check_sprite(image, "cart", x, 52, left, 3)
-		check_sprite(image, "person1", x + 4, 75, left)
 		check_sprite(image, "cart", x, 88, left)
 		check_sprite(image, "boat", x, 112 + roundi(sin((1.5 - side) * TAU / .19)), left)
 	# The real-time clock advances while the simulation is paused.
@@ -166,12 +166,12 @@ func paint():
 	for side in 2:
 		var x := 120 + side * 48
 		var p = sea.point_on(r, side, .5)
-		for row in 3:
+		# Army sprite sequences are covered separately in battle_visual.gd.
+		for row in 2:
 			tick = 5.
 			sea._tiles.fill(0 if row == 0 else 1)
 			sea.draw_set_transform(Vector2(x, 29 + 23 * row) - p)
-			var kind := Game.ATTACK if row == 2 else Game.SETTLE
-			sea.convoy({"a": side, "b": 1 - side, "f": 0, "kind": kind, "start": 0, "end": 10})
+			sea.convoy({"a": side, "b": 1 - side, "f": 0, "kind": Game.SETTLE, "start": 0, "end": 10})
 		tick = 15. * (side + .465)
 		sea.draw_set_transform(Vector2(x, 88) - p)
 		sea._shuttle(0, 1)

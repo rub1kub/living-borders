@@ -70,6 +70,30 @@ const GATEHOUSE := [
 	".............#######............."
 ]
 
+# A copper-roofed keep rises behind the existing curtain wall during the upgrade.
+const KEEP := [
+	".......#.......",
+	"......#p#......",
+	"......#O#......",
+	".....#hRr#.....",
+	"....#hoRrr#....",
+	"...#hORRrrr#...",
+	"..#hORrRrrrd#..",
+	".#hORRRrrrdrd#.",
+	"#ttttoooobbbbb#",
+	"###############",
+	".#55444443322#.",
+	".#4##44##33#2#.",
+	".#4#Y43#Y32#2#.",
+	".#4##33##32#2#.",
+	".#54444433222#.",
+	".#43333322211#.",
+	".#43#3322#221#.",
+	".#33#3222#211#.",
+	".#33332221111#.",
+	".#############."
+]
+
 const SHIPWRIGHT := [
 	"..........................###",
 	".......................###hp#",
@@ -136,6 +160,7 @@ var _planks: Array[Texture2D] = []
 var _post: Texture2D
 var _skiff: Texture2D
 var _mill_body: Texture2D
+var _keep: Texture2D
 
 
 func _pixels(rows: Array) -> Image:
@@ -161,6 +186,7 @@ func _prepare(sea) -> void:
 		ImageTexture.create_from_image(_pixels(GATEHOUSE)),
 		ImageTexture.create_from_image(_pixels(SHIPWRIGHT))
 	]
+	_keep = ImageTexture.create_from_image(_pixels(KEEP))
 	_post = ImageTexture.create_from_image(_pixels(["###", "#p#", "#o#", "#b#", "#d#"]))
 	_skiff = ImageTexture.create_from_image(
 		_pixels(["..#######..", "##ttbttbt##", "#phhhthhhp#", ".#tooboot#.", "..#######.."])
@@ -226,7 +252,45 @@ func paint(sea) -> void:
 		if not window.has_point(work.pos):
 			continue
 		var progress := 1. - clampf((work.end - now) / maxf(1., work.end - work.start), 0., 1.)
-		_draw_work(sea, work.kind, work.pos.round(), work.f, work.launch, now, progress)
+		var tower := 0.
+		if work.kind == FORT and work.get("upgrade_end", 0) > 0:
+			var duration: float = sea.model.Works.UPGRADE_TIME
+			tower = clampf(1. - (work.upgrade_end - now) / duration, 0., 1.)
+		_draw_work(sea, work.kind, work.pos.round(), work.f, work.launch, now, progress, tower)
+
+
+func fort_area(
+	sea, pos: Vector2, radius: float, towns: PackedInt32Array, supplied: bool, ready: bool,
+	extension := 0.
+) -> void:
+	if not sea.visible_world.grow(maxf(radius, extension)).has_point(pos):
+		return
+	# Keep the terrain visible inside the ring. Stroke width tracks the screen,
+	# so zooming into a town does not turn the perimeter into a wide solid band.
+	var scale := clampf(sea.get_viewport_transform().get_scale().x, .64, 1.)
+	var unit := 1. / maxf(.5, sea.factor * scale)
+	var tint := Color("a5ddbf") if ready else Color("f0d08d") if supplied else Color("b8bcb6")
+	sea.draw_circle(pos, radius, Color(tint, .11 if supplied else .045))
+	sea.draw_arc(pos, radius, 0., TAU, 128, Color(INK, .42), unit * 4., true)
+	sea.draw_arc(pos, radius, 0., TAU, 128, Color(tint, .86), unit * 1.8, true)
+	if extension > radius:
+		var marks := PackedVector2Array()
+		for n in 64:
+			marks.append(pos + Vector2.from_angle(TAU * n / 64.) * extension)
+			marks.append(pos + Vector2.from_angle(TAU * (n + .55) / 64.) * extension)
+		sea.draw_multiline(marks, Color("e7c785cc"), 2. * unit, true)
+	var icon: Texture2D = sea.app.icons["guard"]
+	var span := clampf(21. * unit, 9., 23.)
+	for i in towns:
+		var town: Vector2 = sea.model.positions[i]
+		if not sea.visible_world.has_point(town):
+			continue
+		var badge := (town + Vector2(16., 3.)).round()
+		sea.draw_arc(town, 19., .62, PI - .62, 24, Color(tint, .9), unit * 2.5, true)
+		sea.draw_circle(badge, span * .63, INK, true, -1., true)
+		sea.draw_circle(badge, span * .63, tint, false, unit * 1.5, true)
+		var size := icon.get_size() * span / maxf(icon.get_width(), icon.get_height())
+		sea.draw_texture_rect(icon, Rect2((badge - size * .5).round(), size.round()), false)
 
 
 func preview(sea, kind: int, pos: Vector2, f: int, valid: bool, launch: Vector2) -> void:
@@ -253,12 +317,22 @@ func preview(sea, kind: int, pos: Vector2, f: int, valid: bool, launch: Vector2)
 				sea.line(p - d, p + d, color, 3. if color == INK else 1.5)
 
 
-func icon(app, kind: int, center: Vector2, size: float) -> void:
+func icon(app, kind: int, center: Vector2, size: float, level := 1) -> void:
 	if size <= 0. or kind < MILL or kind > YARD:
 		return
 	_prepare(app.sea)
 	var tex := _buildings[kind]
 	var dims := tex.get_size()
+	if kind == FORT and level == 2:
+		var scale := size / 34.
+		var crown := (_keep.get_size() * scale).round()
+		var anchor := center + Vector2(0., 17. * scale)
+		var corner := anchor - Vector2(crown.x * .5, 34. * scale)
+		app.draw_texture_rect(_keep, Rect2(corner.round(), crown), false)
+		dims = (dims * scale).round()
+		var base := anchor - Vector2(dims.x * .5, dims.y)
+		app.draw_texture_rect(tex, Rect2(base.round(), dims), false)
+		return
 	if kind == YARD:
 		# Leave room for the sail beside the hoist even on the smallest menu.
 		var unit := size / 40.
@@ -289,7 +363,7 @@ func _stamp(sea, tex: Texture2D, p: Vector2, tint: Color, side: int, fraction: f
 
 
 func _draw_work(
-	sea, kind: int, p: Vector2, f: int, launch: Vector2, now: float, progress: float
+	sea, kind: int, p: Vector2, f: int, launch: Vector2, now: float, progress: float, tower: float
 ) -> void:
 	var side := -1 if kind == YARD and launch.round().x < p.x else 1
 	var detailed: bool = sea.detail >= .82
@@ -309,8 +383,13 @@ func _draw_work(
 		if f >= 0 and sea.detail >= 1.1:
 			_worker(sea, p, phase)
 		return
+	if tower > 0.:
+		_stamp(sea, _keep, p - Vector2(0, 14), tint, 1, tower)
+		if tower < 1. and detailed:
+			sea.parish.img(sea, "scaff", p + Vector2(13, -7), false, tint)
 	if f >= 0:
-		_flag(sea, p + FLAGS[kind] * Vector2(side, 1), sea.INKS[f], phase)
+		var flag: Vector2 = Vector2(0, -34) if tower >= 1. else FLAGS[kind] * Vector2(side, 1)
+		_flag(sea, p + flag, sea.INKS[f], phase)
 	if kind == MILL and detailed and f >= 0:
 		if _rotors.is_empty():
 			_prepare_mill()

@@ -12,6 +12,8 @@ class Hud extends "res://main.gd":
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sea.hide()
 		sea.add_child(sea.frontier)
+		sea.add_child(sea.districts)
+		add_child(discord)
 		add_child(sea)
 		add_child(soft_light)
 		add_child(music)
@@ -26,7 +28,7 @@ class Hud extends "res://main.gd":
 		net._seats = {1: 0}
 		page = ""
 		running = true
-		game.s.jobs = [{"f": 1, "kind": Game.ATTACK, "b": game.capital(0), "power": 6, "end": 10}]
+		game.s.jobs = [{"f": 1, "kind": Game.ATTACK, "b": game.capital(0), "power": 6, "start": 0, "clash": 4, "end": 10}]
 
 	func _process(delta):
 		time += delta

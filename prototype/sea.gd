@@ -45,6 +45,8 @@ const Landscape = preload("res://maps/landscape.gd")
 const DARKEST = Color("172e2b")
 const WHITE = Color("fff1cd")
 var app
+var districts = preload("res://districts.gd").new()
+var walls = preload("res://walls.gd").new()
 var structures = preload("res://structures_view.gd").new()
 var battle = preload("res://battle_view.gd").new()
 var card_style = preload("res://card_style.gd").new()
@@ -109,6 +111,7 @@ func setup(w):
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	frontier.setup(terrain, INKS)
 	add_child(frontier)
+	districts.setup(self)
 	for radius in [10, 18, 28]:
 		rings[radius] = make_ring(radius)
 	for k in ["keep", "town", "house"]:
@@ -146,6 +149,7 @@ func set_world(data, ready_image: Image = null):
 		else Landscape.paint(_tiles, sites, data.seed, data.scale, data.edges, ready_image)
 	)
 	frontier.set_world(terrain, world_scale)
+	districts.set_world(self)
 	active = -1
 	hover = -1
 	wave.clear()
@@ -627,19 +631,31 @@ func building(i, f, p):
 		sprite(("keep" if home else "town") + key, p)
 		flag(p - (Vector2(3, 38) if home else Vector2(7, 22)), f, home)
 		return
+	var quiet: bool = model.s.villages[i].alert < 0
 	if home:
 		for pos in [Vector2(-23, -6), Vector2(24, -5), Vector2(-17, 4), Vector2(17, 5)]:
 			sprite("house" + key, p + pos)
 		sprite("keep" + key, p)
 		flag(p - Vector2(3, 38), f, true)
-		smoke(p + Vector2(22, -19))
-		smoke(p + Vector2(-21, -19))
+		if quiet:
+			smoke(p + Vector2(22, -19))
+			smoke(p + Vector2(-21, -19))
 	else:
 		sprite("house" + key, p + Vector2(-12, 2))
 		sprite("town" + key, p)
 		flag(p - Vector2(7, 22), f, false)
-		smoke(p + Vector2(6, -17))
+		if quiet:
+			smoke(p + Vector2(6, -17))
 	var b = model.s.build[i]
+	var job = model.job_at(i)
+	if job and job.kind == Game.BUILD:
+		var site: Vector2 = p + Vector2(31 if home else 17, 2)
+		if parish.solid(self, i, site):
+			var tex: Texture2D = sprites[["", "mill", "store", "tower"][job.opt]]
+			var corner := site - Vector2(floorf(tex.get_width() * .5), tex.get_height())
+			var progress: float = (app.now() - job.start) / maxf(1., job.end - job.start)
+			parish.raise_frame(self, tex, Rect2(corner.round(), tex.get_size()), progress)
+			return
 	if b > 0:
 		var an = p + Vector2(31 if home else 17, 2)
 		sprite(["", "mill", "store", "tower"][b], an)
@@ -774,13 +790,19 @@ func _faces_left(r, start: int, u: float) -> bool:
 	return left
 
 
+func _arrival(j) -> int:
+	if j.kind == Game.SETTLE:
+		# A founding order includes both the trip and building on the new plot.
+		return j.start + maxi(1, roundi((j.end - j.start) * .54))
+	return j.end
+
+
 func convoy(j):
 	var r = paths[path_id(j.a, j.b)]
-	var clash: int = j.get("clash", j.end)
-	var stop: int = clash if j.kind == Game.ATTACK else j.end
+	var stop := _arrival(j)
+	if j.kind == Game.SETTLE and app.now() >= stop:
+		return
 	var u = clampf((app.now() - j.start) / maxf(1., stop - j.start), 0, 1)
-	if j.kind == Game.ATTACK:
-		u *= maxf(.15, 1.0 - 26.0 / r.steps)
 	if not visible_world.intersects(r.bounds):
 		return
 	var p = point_on(r, j.a, u)
@@ -800,17 +822,14 @@ func convoy(j):
 		line(p - Vector2(9, 0), p + Vector2(9, 0), Color("b5e7de"))
 		sprite("boat", p + Vector2(0, 1), Color.WHITE, left)
 		flag(p + Vector2(1 if left else -1, -15), j.f, false)
-	elif j.kind == Game.ATTACK:
-		for n in 3:
-			var frame = "person" + str((int(app.now() * 7) + n) % 2)
-			sprite(frame, p + Vector2((n - 1) * 4, n % 2 * 3), Color.WHITE, left)
-		flag(p + Vector2(-1 if left else 1, -7), j.f, false)
 	else:
 		sprite("cart", p, Color.WHITE, left)
 		flag(p + Vector2(4 if left else -3, -7), j.f, false)
 
 
 func _shuttle(i: int, home: int):
+	if model.s.villages[i].alert >= 0 or model.s.villages[home].alert >= 0:
+		return
 	# A 15-second leg includes a short stop to unload at either end.
 	var trip := fposmod(app.now() + i * .41, 30.)
 	var travel := fposmod(trip, 15.) / 15.
@@ -936,6 +955,9 @@ func _draw():
 			if j.kind == Game.MOVE:
 				moving[j.a] = true
 			track(paths[path_id(j.a, j.b)], j.a, INKS[j.f], true)
+	districts.sync(origin_px)
+	if not overview:
+		walls.draw(self)
 	for i in visible_sites if not overview else []:
 		var p = sites[i]
 		var f = s.who[i]
@@ -961,8 +983,13 @@ func _draw():
 			card_style.crown(self, i, f, p)
 		else:
 			var j = model.job_at(i)
-			if j and j.kind == 0 and app.now() > j.start + 4:
-				parish.img(self, "scaff", p)
+			if j and j.kind == Game.SETTLE and app.now() >= _arrival(j) and detail >= .62:
+				var tex: Texture2D = sprites["town" + str(j.f)]
+				var corner: Vector2 = p - Vector2(floorf(tex.get_width() * .5), tex.get_height())
+				var start := _arrival(j)
+				var progress: float = (app.now() - start) / maxf(1., j.end - start)
+				parish.raise_frame(self, tex, Rect2(corner.round(), tex.get_size()), progress)
+				continue
 			line(p + Vector2(-4, 1), p + Vector2(5, 1), Color("705739"), 2)
 			line(p + Vector2(0, -7), p, DARKEST, 2)
 			line(p + Vector2(-3, -6), p + Vector2(3, -6), Color("6e4834"), 4)
@@ -980,7 +1007,7 @@ func _draw():
 	parish.finish(self)
 	structures.paint(self)
 	for j in s.jobs:
-		if j.kind == Game.ATTACK and app.now() >= j.get("clash", j.end):
+		if j.kind == Game.ATTACK:
 			battle.paint(self, j)
 		elif j.a != j.b:
 			convoy(j)

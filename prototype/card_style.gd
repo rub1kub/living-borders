@@ -29,12 +29,14 @@ var _countries := {}
 var _sources := {}
 var _tiles := {}
 var _motifs := {}
+var _trees := {}
+var _cottages := {}
 
 
 func ground(sea, i: int, f: int, p: Vector2) -> void:
 	if f < 0 or sea.overview:
 		return
-	var look := _look(sea, f)
+	var look := look_for(sea, f)
 	if not look.active:
 		return
 	var home: bool = i == sea.model.capital(f)
@@ -59,21 +61,24 @@ func ground(sea, i: int, f: int, p: Vector2) -> void:
 func crown(sea, i: int, f: int, p: Vector2) -> void:
 	if f < 0 or sea.overview:
 		return
-	var look := _look(sea, f)
+	var look := look_for(sea, f)
 	if not look.active:
 		return
 	var home: bool = i == sea.model.capital(f)
 	var frame := _frame(sea, look, home)
 	var b: int = sea.model.s.build[i] if sea.detail >= .62 else 0
+	var order = sea.model.job_at(i)
+	if order and order.kind == sea.Game.BUILD and sea.detail >= .62:
+		b = order.opt
 	if not frame.front.has(b):
 		frame.front[b] = _front(sea, frame.face, home, b)
 	if frame.front[b]:
 		sea.draw_texture(frame.front[b], p.round() - Vector2(ORIGIN))
-	if sea.detail >= 1.4 and sea.factor >= 1.5:
+	if sea.app.options.life and (sea.detail >= 1.4 or (look.winter and sea.detail >= .82)):
 		_breeze(sea, look, i, p, home)
 
 
-func _look(sea, f: int) -> Dictionary:
+func look_for(sea, f: int) -> Dictionary:
 	var cards = sea.model.s.f[f].cards
 	var cached = _countries.get(f)
 	if cached and cached.cards == cards:
@@ -91,13 +96,82 @@ func _look(sea, f: int) -> Dictionary:
 	var look := {
 		"cards": cards.duplicate(), "n": n, "paint": paint, "frames": {},
 		"active": n.count(0) != 9,
-		"winter": mini(n[TRAIL], mini(n[SHORE], n[DRIFT])),
-		"grove": mini(n[SEED], mini(n[POST], n[THICKET])),
-		"assembly": mini(n[BELL], mini(n[WAGON], n[GOLD]))
+		"winter": mini(3, sea.model.family(f, 0)),
+		"grove": mini(3, sea.model.family(f, 1)),
+		"assembly": mini(3, sea.model.family(f, 2))
 	}
+	# A first card tints the inner yard. Complete sets spread along the
+	# neighbourhoods. The artwork saturates without limiting card gameplay.
+	var frost := _cover(n, TRAIL, look.winter)
+	var leaves := _cover(n, SEED, look.grove)
+	var brass := _cover(n, BELL, look.assembly)
+	look.radius = 41. + 54. * maxf(frost, maxf(leaves, brass))
+	look.climate = Color(frost, leaves, brass, (f + 1.) / 16.)
+	look.sets = int(look.winter > 0) + 2 * int(look.grove > 0) + 4 * int(look.assembly > 0)
 	look.beds = _beds(look)
 	_countries[f] = look
 	return look
+
+
+func _cover(counts: PackedInt32Array, first: int, tier: int) -> float:
+	if tier:
+		return .85 + .05 * tier
+	var copies := 0
+	var kinds := 0
+	for k in range(first, first + 3):
+		copies += counts[k]
+		kinds += int(counts[k] > 0)
+	return .19 * kinds + .05 * copies
+
+
+# All countries can share these small district variants. Keep the original
+# door, wall, timber outlines and chimney instead of tinting the whole sprite.
+func cottage(sea, sets: int, kind: int, original: Texture2D) -> Texture2D:
+	if not sets:
+		return original
+	var key := sets * 5 + kind
+	if _cottages.has(key):
+		return _cottages[key]
+	var tex: Texture2D = sea.sprites.house0 if kind == 4 else original
+	var img := tex.get_image()
+	img.convert(Image.FORMAT_RGBA8)
+	if img.has_mipmaps():
+		img.clear_mipmaps()
+	for x in img.get_width():
+		var depth := 0
+		for y in range(roundi(img.get_height() * .6)):
+			var color := img.get_pixel(x, y)
+			if color.a == 0. or color.v < .26:
+				continue
+			var step := clampi(roundi((color.v - .29) * 7.), 0, 5)
+			var palette := MOSS if sets & 2 else BRASS
+			if sets & 4 and (depth >= 3 or x % 5 == 1):
+				palette = BRASS
+			if sets & 1 and (depth < 2 or sets == 1 or step > 3):
+				palette = FROST
+				step = maxi(step, 4 if depth == 0 else 2)
+			img.set_pixel(x, y, palette[step])
+			depth += 1
+	_cottages[key] = ImageTexture.create_from_image(img)
+	return _cottages[key]
+
+
+func tree(sea, sets: int, wide: bool) -> Texture2D:
+	var key := (sets & 3) * 2 + int(wide)
+	if not _trees.has(key):
+		var oak: bool = sets & 2 and wide
+		var canopy: Array = sea.Landscape.OAK if oak else sea.Landscape.PINE
+		var colors := PackedColorArray()
+		for hex in sea.Landscape.CROWNS[4 if sets & 1 else 2 if oak else 1]:
+			colors.append(Color(hex))
+		if sets & 1:
+			colors[3] = FROST[3]
+			colors[4] = FROST[5]
+			if sets & 2:
+				colors[2] = MOSS[2]
+		var img: Image = sea.Landscape._tree(canopy, colors, 12 if wide else 9)
+		_trees[key] = ImageTexture.create_from_image(img)
+	return _trees[key]
 
 
 func _frame(sea, look: Dictionary, home: bool) -> Dictionary:
@@ -499,15 +573,17 @@ func _breeze(sea, look: Dictionary, i: int, p: Vector2, home: bool) -> void:
 	var petals := n[SEED] + int(look.grove)
 	if not (snow or petals):
 		return
-	var span := 34 if home else 23
-	var height := 43 if home else 29
+	var span := (61 if home else 48) if look.winter else (34 if home else 23)
+	var height := (60 if home else 49) if look.winter else (43 if home else 29)
 	var t: float = sea.clock
-	for j in mini(7, 2 + snow + petals):
-		var phase := fposmod(t * (.14 + .013 * (j % 3)) + i * .173 + j * .367, 1.)
-		var x := sin(j * 4.4 + i) * span + sin(phase * 9. + j) * 3. + 6. * phase
-		var q := p + Vector2(x, (phase - 1.) * height)
-		if absf(x) < 8.:
+	var flakes := (12 if sea.detail >= 1.4 else 7) if look.winter else mini(7, 2 + snow + petals)
+	for j in flakes:
+		var phase := fposmod(t * (.10 + .011 * (j % 3)) + i * .173 + j * .367, 1.)
+		var x := sin(j * 4.4 + i) * span + sin(phase * 8. + j) * 3. + 5. * phase
+		var floor_y := float((j * 23 + i) % 61 - 11) if look.winter else 0.
+		var q := p + Vector2(x, floor_y + (phase - 1.) * height)
+		if absf(x) < 8. or (look.winter and sea._water(Vector2i(q))):
 			continue
 		var c: Color = FROST[5] if snow and (not petals or j % 2) else PALETTE.f
-		c.a = .87 * smoothstep(0., .15, phase) * (1. - smoothstep(.78, 1., phase))
+		c.a = .78 * smoothstep(0., .19, phase) * (1. - smoothstep(.69, 1., phase))
 		sea.draw_rect(Rect2(q.round(), Vector2.ONE), c)

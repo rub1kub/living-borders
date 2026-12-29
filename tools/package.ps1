@@ -1,13 +1,29 @@
 [CmdletBinding()]
 param(
     [string]$Tools = (Join-Path $env:TEMP 'Godot_Isles'),
-    [ValidateSet('Both','Windows','Linux')][string]$Target = 'Both'
+    [ValidateSet('Both','Windows','Linux')][string]$Target = 'Both',
+    [string]$Go = '',
+    [string]$DirectoryUrl = $env:TIDE_DIRECTORY,
+    [string]$DirectoryCA = $env:TIDE_DIRECTORY_CA,
+    [string]$DiscordId = $env:TIDE_DISCORD_ID,
+    [string]$OutputDirectory = ''
 )
 # Requires Godot 4.8 stable x86_64 Windows (including console launcher) and the
 # requested official release templates, extracted to $Tools. Run from PowerShell.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build'
+if ($OutputDirectory) {
+    if ($OutputDirectory -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') { throw 'Specify a folder name inside build/' }
+    $build = Join-Path $build $OutputDirectory
+}
+if ($DiscordId -and $DiscordId -notmatch '^[1-9][0-9]{16,19}$') { throw 'Invalid public Discord application ID' }
+if ($DiscordId -and !$Go) { $Go = (Get-Command go -ErrorAction Stop).Source }
+if ($DirectoryUrl -and $DirectoryUrl -notmatch '^wss://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$') {
+    throw 'Release directory needs a wss:// host without credentials, query parameters or path'
+}
+if ($DirectoryCA -and !$DirectoryUrl) { throw 'A directory URL is required with a CA certificate' }
+$utf8 = New-Object System.Text.UTF8Encoding($false)
 $source = Join-Path $root 'prototype'
 $work = Join-Path $Tools 'package'
 $templates = Join-Path $work 'editor_data/export_templates/4.8.stable'
@@ -38,6 +54,22 @@ $stage = Join-Path $work ('stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
 Get-ChildItem -LiteralPath $source -Force | Where-Object { $_.Name -notin '.godot','.git' } |
     Copy-Item -Recurse -Destination $stage
+# Inject only public connection data into this throwaway export stage.
+$extra = @('', '[tide]')
+if ($DirectoryUrl) {
+    $extra += 'directory/url="' + $DirectoryUrl + '"'
+    if ($DirectoryCA) {
+        $cert = (Get-Content -Raw -LiteralPath $DirectoryCA -Encoding ascii).Trim()
+        if ($cert -notmatch '\A-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\z') {
+            throw 'Expected exactly one public PEM certificate'
+        }
+        $extra += 'directory/ca="' + ($cert -replace '\r?\n','\n') + '\n"'
+    }
+}
+if ($DiscordId) { $extra += 'discord/application_id="' + $DiscordId + '"' }
+if ($extra.Count -gt 2) {
+    [IO.File]::AppendAllText((Join-Path $stage 'project.godot'), ($extra -join "`n") + "`n", $utf8)
+}
 function Invoke-PrilivEditor([string[]]$Arguments, [string]$Step) {
     $log = Join-Path $stage ($Step + '.log')
     $all = & $editor --headless --quiet --path $stage --log-file $log @Arguments 2>&1
@@ -81,7 +113,28 @@ $notices = @("$gameName / Original game and artwork", (Get-Content -LiteralPath 
 foreach ($font in Get-ChildItem -LiteralPath (Join-Path $source 'fonts') -Filter '*.txt') {
     $notices += Get-Content -LiteralPath $font.FullName -Raw -Encoding UTF8
 }
-$utf8 = New-Object System.Text.UTF8Encoding($false)
+if ($Go) {
+    $compiler = (Get-Command $Go -CommandType Application -ErrorAction Stop).Source
+    $goRoot = & $compiler env GOROOT
+    if ($LASTEXITCODE -ne 0) { throw 'Go toolchain not available' }
+    $notices += 'Go runtime / https://go.dev/'
+    $notices += (Get-Content -LiteralPath (Join-Path $goRoot 'LICENSE') -Raw -Encoding UTF8)
+    Push-Location -LiteralPath (Join-Path $PSScriptRoot 'discord')
+    $previous = @($env:GOOS, $env:GOARCH, $env:CGO_ENABLED)
+    try {
+        $env:GOARCH = 'amd64'
+        $env:CGO_ENABLED = '0'
+        foreach ($platform in $platforms.Keys) {
+            $env:GOOS = $platform.ToLowerInvariant()
+            $rpc = if ($env:GOOS -eq 'windows') { 'tide-rpc.exe' } else { 'tide-rpc' }
+            & $compiler build -trimpath -buildvcs=false -ldflags '-s -w' -o (Join-Path $build $rpc) .
+            if ($LASTEXITCODE -ne 0) { throw "Failed to compile the Discord helper for $platform" }
+        }
+    } finally {
+        $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $previous
+        Pop-Location
+    }
+}
 [System.IO.File]::WriteAllText((Join-Path $build 'LICENSES.txt'), ($notices -join ([Environment]::NewLine * 2)), $utf8)
 Write-Host 'Importing assets...'
 Invoke-PrilivEditor @('--import') 'import'

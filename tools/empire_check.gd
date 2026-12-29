@@ -120,7 +120,8 @@ func final_duel(g):
 	check(g.s.totals[f] == 0, "time not banked before cumulative phase")
 	g.tick([])
 	check(g.s.totals[f] == 12 and g.s.held == 12, "last country banks its own time")
-	if not check(g.act(f, Game.ATTACK, target), "last seat attacks opposing capital"):
+	# A one-point lead is no longer enough against default auto-defence.
+	if not check(g.act(f, Game.ATTACK, target, 2), "last seat sends a reinforced attack"):
 		return
 	var finish: int = g.job_at(target).end
 	check(finish - g.s.t >= 25, "capital gets a full warning before arrival")

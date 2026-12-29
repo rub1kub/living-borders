@@ -162,6 +162,9 @@ func probes():
 	for t in g.job_at(Game.BEACON).end - g.s.t + 1:
 		g.tick([])
 	assert(g.s.who[Game.BEACON] == 0 and g.defence(Game.BEACON) == 3)
+	# Exercise the cumulative clock through two uncontested changes of hands.
+	for seat in [0, 1]:
+		assert(g.act(seat, Game.GUARD, 0, 0))
 	assert(g.act(1, Game.ATTACK, Game.BEACON))
 	for t in g.job_at(Game.BEACON).end - g.s.t + 1:
 		g.tick([])

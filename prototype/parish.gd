@@ -34,6 +34,7 @@ var _bay: Image
 var _dry_bay := BitMap.new()
 var actors = []
 var tick := 0.
+var dusk := 0.
 
 
 func _load_art():
@@ -254,7 +255,8 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 			homes.append(door)
 			_block(mask, Rect2i(index - Vector2i(12, 10), Vector2i(25, 21)))
 			break
-		if homes.size() >= LIMIT:
+		# Keep four dry, unoccupied garden lots after the last possible home.
+		if homes.size() >= LIMIT + 4:
 			break
 	plan.homes = homes
 	plan.paths = paths
@@ -398,6 +400,10 @@ func begin(sea):
 					spots[i] = null
 		_works = works.size()
 	tick = sea.app.now() if sea.app.running or sea.app.page in ["title", "watch"] else sea.clock
+	dusk = 0.
+	if sea.app.options.day and not sea.overview and sea.detail >= 1. and (sea.app.running or sea.app.page == "watch"):
+		var hour := fposmod(tick, sea.day.CYCLE)
+		dusk = smoothstep(59., 87., hour) * (1. - smoothstep(114., 134., hour))
 
 
 # Each strip is cut as the first farmer reaches it. New shoots mature before
@@ -450,11 +456,55 @@ func _yard_ground(sea, i, plan, stage, v):
 			sea.draw_polyline(road, Color("e5c78c9e") if worn else Color("dbad6b80"), 1.)
 		if j == 0 and sea.detail >= 1.05:
 			_field(sea, plan.marks[0], H.phase(v, 0, time))
-	var job = sea.model.job_at(i)
-	if job and job.kind == sea.model.BUILD:
-		var annex: Vector2 = sea.sites[i] + Vector2(31 if i in sea.map_data.capitals else 17, 2)
-		if solid(sea, i, annex):
-			img(sea, "scaff", annex)
+
+
+# Mark out the footprint, lift beams, then reveal masonry and roofing from
+# the ground up. The same site works for a family hut or a founding party.
+func raise_frame(sea, tex: Texture2D, rect: Rect2, progress: float):
+	var u := clampf(progress, 0., 1.)
+	var q := Vector2(rect.get_center().x, rect.end.y).round()
+	var w := minf(20., rect.size.x)
+	var h := minf(17., rect.size.y)
+	var rows := clampi(roundi(h * (.15 + u * 1.9)), 1, int(h))
+	var work := Rect2(q - Vector2(w * .5, rows), Vector2(w, rows))
+	sea.draw_texture_rect_region(art.scaff, work, Rect2(0, 17 - rows, 19, rows))
+	var fraction := smoothstep(.22, .97, u)
+	if fraction > 0.:
+		var built := maxi(1, roundi(rect.size.y * fraction))
+		var src := maxi(1, roundi(tex.get_height() * fraction))
+		sea.draw_texture_rect_region(tex,
+			Rect2(rect.position.x, rect.end.y - built, rect.size.x, built),
+			Rect2(0, tex.get_height() - src, tex.get_width(), src))
+	if sea.detail < 1.15 or u > .93:
+		return
+	# A short timber sling rises beside the frame, once per lift.
+	var post := q + Vector2(ceilf(w * .5), 0.)
+	var high := post - Vector2(0, rows + 2)
+	var load := post + Vector2(-3, -roundf(fposmod(u * 3., 1.) * rows))
+	sea.line(post, high, Color("624331"), 1.)
+	sea.line(high - Vector2(5, 0), high, Color("995831"), 2.)
+	sea.line(high - Vector2(3, 0), load, Color("594532"))
+	sea.draw_rect(Rect2(load - Vector2(3, 0), Vector2(7, 2)), Color("704128"))
+	sea.draw_rect(Rect2(load - Vector2(3, 0), Vector2(6, 1)), Color("e1ab66"))
+
+
+func _garden(sea, plan, back: bool, origin: Vector2, owner: int):
+	if not (plan.sets & 3) or sea.detail < .72:
+		return
+	# Grow in actual vacant lots. When a family moves in, the garden gives
+	# way to its house without occupying a lane or the neighbour's land.
+	for lot in range(4, plan.homes.size(), 3):
+		if lot < plan.target:
+			continue
+		var p: Vector2 = plan.homes[lot] - Vector2(0, 3)
+		if (p.y < origin.y) != back:
+			continue
+		var cell: int = sea.model.frontier.grid.index_of(p)
+		if cell < 0 or sea.model.s.land[cell] not in [0, owner + 1]:
+			continue
+		var tex: Texture2D = sea.card_style.tree(sea, plan.sets, lot % 4 < 2)
+		sea.line(p - Vector2(3, 0), p + Vector2(4, 0), Color("2a382f69"), 2)
+		sea.draw_texture(tex, (p - Vector2(tex.get_width() * .5, tex.get_height())).round())
 
 
 # The order of lots is stable. Only new homes go through framing, and work
@@ -479,6 +529,7 @@ func _houses(sea, i, plan, stage, back, elapsed):
 	var f: int = sea.model.s.who[i]
 	var owner: Texture2D = sea.sprites["house" + str(f)]
 	var quiet: bool = sea.model.s.villages[i].alert < 0
+	_garden(sea, plan, back, sea.sites[i], f)
 	if back:
 		for lot in plan.target:
 			if lot >= plan.built and elapsed - plan.since < (lot - plan.built) * 1.45:
@@ -497,22 +548,27 @@ func _houses(sea, i, plan, stage, back, elapsed):
 		sea.line(q + Vector2(-5, 1), q + Vector2(6, 1), Color("bb8c55ab"), 2)
 		sea.line(q + Vector2(-5, 0), q + Vector2(5, 0), Color("2834288a"), 2)
 		var rect := Rect2(q - Vector2(6, 10), Vector2(12, 10))
-		if building:
-			var rows := mini(17, 5 + int(age * 6))
-			var height := roundi(rows * 10. / 17.)
-			sea.draw_texture_rect_region(
-				art.scaff, Rect2(q - Vector2(6, height), Vector2(12, height)), Rect2(0, 17 - rows, 19, rows)
-			)
-			continue
 		var chimney := Vector2.ZERO
+		var kind := 4
 		if stage >= 2 and (lot % 4 == 0 or (stage == 3 and lot % 4 == 1)):
-			sea.draw_texture_rect(owner, rect, false)
 			chimney = Vector2(2, -9)
 		else:
-			var kind: int = (lot * 3 + i + lot / 4) % 4
-			sea.draw_texture_rect(art["hut" + str(kind)], rect, false)
+			kind = (lot * 3 + i + lot / 4) % 4
 			if kind in [0, 2]:
 				chimney = Vector2(2 if kind == 0 else -1, -9)
+		var tex: Texture2D = owner if kind == 4 else art["hut" + str(kind)]
+		if plan.sets:
+			tex = sea.card_style.cottage(sea, plan.sets, kind, tex)
+		if building:
+			raise_frame(sea, tex, rect, age / 5.)
+			continue
+		sea.draw_texture_rect(tex, rect, false)
+		if dusk > 0. and plan.lit > 0. and lot % 4 != 2:
+			var glow := smoothstep(.04, .72, dusk - fposmod(lot * .33 + i * .17, .34)) * float(plan.lit)
+			if glow > 0.:
+				var window := q + Vector2(2 if kind in [1, 3] else -2, -3)
+				sea.day._glow(sea, window, 7, glow * .46)
+				sea.draw_rect(Rect2(window, Vector2(1, 2)), Color(1., .85, .47, glow))
 		if quiet and sea.detail >= 1.6 and chimney != Vector2.ZERO and lot % 5 == 0:
 			sea.smoke(q + chimney)
 
@@ -525,6 +581,10 @@ func yard(sea, i, back):
 	var plan: Dictionary = spots[i]
 	var elapsed: float = (floorf(tick) if v.alert >= 0 else tick) - v.born - v.paused
 	if back:
+		var f: int = sea.model.s.who[i]
+		plan.sets = sea.card_style.look_for(sea, f).sets
+		plan.lit = 1. - smoothstep(.2, 1.8, tick - v.alert) if v.alert >= 0 else (
+			smoothstep(.2, 2.8, tick - v.safe) if v.safe >= 0 else 1.)
 		_grow(plan, stage, v, elapsed)
 		_yard_ground(sea, i, plan, stage, v)
 	_houses(sea, i, plan, stage, back, elapsed)
@@ -538,6 +598,8 @@ func yard(sea, i, back):
 			continue
 		sea.line(q - Vector2(3, 0), q + Vector2(5, 0), Color("1d302988"), 2.)
 		if j == 4:
+			if dusk > 0.:
+				sea.day._glow(sea, q - Vector2(0, 3), 17, .73 * dusk * plan.lit)
 			img(
 				sea,
 				"fire" + str(int(tick * 5 + i) % 3),
@@ -552,6 +614,8 @@ func yard(sea, i, back):
 			)
 		else:
 			img(sea, WORK[j], q)
+			if j == 3 and dusk > 0.:
+				sea.day._glow(sea, q - Vector2(0, 5), 12, .53 * dusk * plan.lit)
 		if sea.detail >= 1.5 and j < 2:
 			_stock(sea, v, q + Vector2(0, 2), j)
 	if not back:

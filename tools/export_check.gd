@@ -1,0 +1,229 @@
+extends Node
+## Test-only autoload in a disposable copy of the release. See check_export.ps1.
+## The template ignores --script. Keep the original main scene and embedded PCK.
+## -- --silent host|guest [--coop] (two human seats, optionally against 14 bots).
+## --relay uses the configured service and a private room. Set TIDE_ROOM_CODE
+## for the guest only. Plain loopback explicitly disables directory lookups.
+const LOOPBACK := "127.0.0.1"
+const TIMEOUT_MS := 90000
+var app
+var host := false
+var coop := false
+var relay := false
+var began := 0
+var states := PackedStringArray()
+var guest_states := PackedStringArray()
+var matched := false
+
+
+func _ready():
+	began = Time.get_ticks_msec()
+	var args := OS.get_cmdline_user_args()
+	if (
+		DisplayServer.get_name() != "headless" or AudioServer.get_driver_name() != "Dummy"
+		or not OS.has_feature("template") or not OS.has_feature("release")
+		or "--silent" not in args or (("host" in args) == ("guest" in args))
+	):
+		return failed("use a headless release, Dummy audio and -- --silent host|guest [--coop]")
+	if not OS.get_user_data_dir().begins_with(OS.get_executable_path().get_base_dir() + "/"):
+		return failed("profile must be inside the temporary copy")
+	host = "host" in args
+	coop = "--coop" in args
+	relay = "--relay" in args
+	var version: String = ProjectSettings.get_setting("application/config/version", "")
+	states.append(version)
+	print("BOOT export ", OS.get_name(), " ", Engine.get_architecture_name(), " ", version,
+		" ", "coop" if coop else "duel")
+	await get_tree().process_frame
+	app = get_tree().current_scene
+	if not app or app.scene_file_path != "res://main.tscn" or not app.muted or app.net.PORT != 28741:
+		return failed("main scene, silent mode or port")
+	if relay:
+		if not app.get("directory") or not app.directory.configured:
+			return failed("relay not configured")
+	elif app.get("directory") != null:
+		app.directory.configure("")
+	run()
+
+
+func failed(label: String):
+	printerr("FAIL export ", label)
+	get_tree().quit(1)
+
+
+func wait_for(condition: Callable) -> bool:
+	while not condition.call():
+		if not app.is_processing() and app.net.mode == app.net.SOLO:
+			return false  # A failed handshake or a lost server cannot recover mid-test.
+		if Time.get_ticks_msec() - began > TIMEOUT_MS:
+			return false
+		await get_tree().process_frame
+	return true
+
+
+func fingerprint():
+	var g = app.game
+	var residents := 0
+	for i in g.s.who.size():
+		if g.s.who[i] >= 0 and i != g.BEACON:
+			residents += g.s.villages[i].n
+	var line := "STATE %d %d %d %d %d %d" % [
+		g.s.t, hash(g.map_data.tiles), hash(g.s.land), hash(g.s.who), hash(g.positions), residents
+	]
+	states.append(line)
+	print(line)
+
+
+# The test node exchanges observations only. All commands go through the game.
+@rpc("any_peer", "call_remote", "reliable")
+func report(values: PackedStringArray):
+	if host and multiplayer.get_remote_sender_id() > 1:
+		guest_states = values
+
+
+@rpc("authority", "call_remote", "reliable")
+func accepted():
+	matched = true
+
+
+func colony() -> Vector2:
+	var g = app.game
+	var home: Vector2 = g.positions[g.capital(app.me)]
+	for d in [97., 125., 155., 205.]:
+		for n in 16:
+			var pos: Vector2 = home + d * Vector2.from_angle(n * TAU / 16.)
+			if not g.plot(app.me, pos).err:
+				return pos
+	return Vector2.INF
+
+
+func run():
+	var link = app.net
+	var bots := 14 if coop else 0
+	app.nickname = "Мая" if host else "River"
+	if host:
+		app.tap("online", Vector2.ZERO)
+		if app.page == "servers":
+			app.tap("server_create", Vector2.ZERO)
+		if app.page != "network" or app.room.get("bind_ip") == null:
+			return failed("direct lobby setup")
+		if relay:
+			app.tap("private", Vector2.ZERO)
+			if not app.directory.online or app.directory.public_room:
+				return failed("expected a private relay room")
+		else:
+			app.room.bind_ip = LOOPBACK
+		app.tap("world_size_9", Vector2.ZERO)
+		for i in absi(bots - app.room.bots):
+			app.tap("bots_more" if app.room.bots < bots else "bots_less", Vector2.ZERO)
+		app.tap("team_2" if coop else "team_0", Vector2.ZERO)
+		app.room.beacon = false
+		if (not relay and app.room.bind_ip != LOOPBACK) or app.room.players != 2 or app.room.bots != bots:
+			return failed("loopback or player count")
+		app.tap("host", Vector2.ZERO)
+		if not await wait_for(func(): return app.page not in ["loading", "connecting"]):
+			return failed("world generation")
+		if app.page != "lobby" or (not relay and link.local_ip != LOOPBACK):
+			return failed("host lobby " + link.status)
+	elif relay:
+		var room_id := OS.get_environment("TIDE_ROOM_CODE")
+		if not app.directory.normalized(room_id):
+			return failed("provide the private test room in TIDE_ROOM_CODE")
+		app.directory.join(app, room_id)
+		if not await wait_for(func(): return app.page == "lobby"):
+			return failed("join private room")
+	else:
+		app.reset()
+		if not link.join(LOOPBACK):
+			return failed("join")
+		app.open_menu("lobby")
+	# Advance the real host manually so neither window can miss a checkpoint.
+	app.set_process(false)
+	if host:
+		print("READY export", " " + app.directory.code if relay else "")
+		if not await wait_for(func(): return link.humans == 2) or not link.start_game():
+			return failed("start")
+	if not await wait_for(func(): return app.running):
+		return failed("running")
+	var g = app.game
+	if (
+		g.s.t != 0 or g.seats != 2 + bots or g.positions.size() != 541 or g.s.beacon
+		or g.s.team_mode != (g.COOP if coop else g.FREE_FOR_ALL) or g.allied(0, 1) != coop
+		or link.humans != 2 or link.bot_count != bots or app.me != (0 if host else 1)
+	):
+		return failed("world and teams")
+	if g.country(0) != "Мая" or g.country(1) != "River":
+		return failed("nicknames")
+	if host:
+		# The lobby randomizes the game independently of the map. Reproduce
+		# Game._init(seed, world)'s opening rolls before the first real tick.
+		g.rng.seed = 12071
+		for seat in g.seats:
+			g.timers[seat] = g.rng.randi_range(6, 12)
+	fingerprint()
+	# Toggle the real starting setting. GUARD defaults changed after 0.5.
+	var guard: bool = not g.s.f[1].guard
+	if not host:
+		var point := colony()
+		if not point.is_finite() or not link.play(g.GUARD, 0, int(guard)) or not link.play_found(point):
+			return failed("orders")
+		link.comms._open(app)
+		link.comms._submit("North")
+		link.comms.close()
+	else:
+		if not await wait_for(func():
+			return g.s.f[1].guard == guard and g.s.plots.size() == 1 and link.comms._messages.size() == 1
+		):
+			return failed("authoritative orders and chat")
+		for k in 15:
+			g.tick(link.bots())
+		link.sync()
+	if not await wait_for(func(): return g.s.t == 15):
+		return failed("first draw")
+	fingerprint()
+	if link.comms._messages.size() != 1:
+		return failed("chat delivery")
+	var msg = link.comms._messages[0]
+	if msg.text != "North" or msg.team != coop or msg.seat != 1:
+		return failed("chat routing")
+	if g.count(1) != 2 or g.s.f[1].guard != guard:
+		return failed("charter or guard")
+	var me: Dictionary = g.s.f[1]
+	if me.hand.size() != 3 or (host and g.s.f[0].hand.size() != 3):
+		return failed("first hand")
+	var card: int = me.hand[0]
+	if not host:
+		if not g.s.f[0].hand.is_empty() or not link.play(g.PICK, card, me.draft):
+			return failed("private draft")
+	else:
+		if not await wait_for(func(): return g.s.f[1].last == card):
+			return failed("guest choice")
+		for k in 15:
+			g.tick(link.bots())
+		link.sync()
+	if not await wait_for(func(): return g.s.t == 30):
+		return failed("second delivery")
+	fingerprint()
+	if g.s.f[1].last != card or g.s.f[1].cards[card] != 1 or not g.s.f[1].hand.is_empty():
+		return failed("chosen card")
+	if not host:
+		if not link.play(g.PIN, card):
+			return failed("pin")
+		if not await wait_for(func(): return g.s.f[1].pin == card):
+			return failed("pin receipt")
+		report.rpc_id(1, states)
+		if not await wait_for(func(): return matched):
+			return failed("host did not confirm checkpoints")
+	else:
+		if not await wait_for(func(): return not guest_states.is_empty()):
+			return failed("guest did not report checkpoints")
+		if g.s.f[1].pin != card:
+			return failed("pin confirmation")
+		if guest_states != states:
+			return failed("version or checkpoint mismatch, guest " + str(guest_states))
+		accepted.rpc()
+		if not await wait_for(func(): return link.humans == 1):
+			return failed("guest departure")
+	print("PASS export ", "host" if host else "guest", " ", OS.get_name())
+	link.leave()
+	get_tree().quit()

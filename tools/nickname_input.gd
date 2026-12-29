@@ -24,10 +24,16 @@ func run():
 	app = scene.instantiate()
 	root.add_child(app)
 	await frame()
+	app.directory.configure("")
 	var field: LineEdit = app.profile.field
 	check(not field.visible, "Название страны скрыто в главном меню")
 	await button("online")
-	check(field.visible and not field.placeholder_text.is_empty(), "В комнате можно ввести ник")
+	check(app.page == "servers" and not field.visible, "Имя не перекрывает список серверов")
+	await button("server_create")
+	check(
+		app.page == "network" and field.visible and not field.placeholder_text.is_empty(),
+		"В комнате можно ввести ник"
+	)
 	await click(field.get_rect().get_center())
 	if not check(field.has_focus(), "Клик открывает редактор ника"):
 		return finish()
@@ -35,8 +41,13 @@ func run():
 	check(field.text == " Ёж 42 " and field.has_focus(), "Кириллица и цифры остаются при перерисовке")
 	await key(KEY_ENTER)
 	check(app.nickname == "Ёж 42" and persisted(), "Enter сохраняет название без пробелов по краям")
+	await key(KEY_ESCAPE)
+	check(app.page == "servers" and not field.visible, "Выход из создания комнаты скрывает редактор")
 	await button("join_page")
-	check(app.addr.has_focus() and field.visible, "При подключении фокус на IP")
+	check(
+		app.page == "join" and app.addr.has_focus() and field.visible and field.text == "Ёж 42",
+		"При подключении фокус на адресе, ник перенесён из создания комнаты"
+	)
 	await key(KEY_TAB)
 	if not check(field.has_focus(), "Tab переводит фокус на ник"):
 		return finish()
@@ -44,11 +55,17 @@ func run():
 	await key(KEY_TAB)
 	check(app.addr.has_focus() and app.nickname == "Evergreen", "Ник редактируется до подключения")
 	await key(KEY_ESCAPE)
+	check(
+		app.page == "servers" and not field.visible and not app.addr.visible and not app.addr.has_focus(),
+		"При возврате к списку скрыты оба поля"
+	)
+	await button("server_create")
 	check(app.page == "network" and field.text == "Evergreen", "Сохраняется при возврате в комнату")
 	await button("atlas")
 	check(not field.visible, "Имя не перекрывает атлас")
 	await key(KEY_ESCAPE)
 	await key(KEY_ESCAPE)
+	await button("esc")
 	await button("solo")
 	check(field.visible and field.text == "Evergreen", "Один ник для сетевой и одиночной игры")
 	await button("world_size_1")

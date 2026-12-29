@@ -224,9 +224,10 @@ func _commission(g, f: int, style: int) -> bool:
 		if crossings:
 			var priority: int = [35, 22, 20, 56][style] + 5 * crossings + 10 * int(port)
 			options.append([priority, i, Works.SHIPYARD])
-		if forts < (1 if towns.size() < 10 else 2) and (border or port or (i == capital and style == WARDEN)):
+		var exposed: bool = border or port or (i == capital and style == WARDEN)
+		if forts < (1 if towns.size() < 10 else 2) and exposed:
 			var defence: int = g.defence(i)
-			if defence < 7:
+			if defence < 7 and not Works.assigned(g, f, i, Works.FORT):
 				var priority: int = [31, 30, 55, 27][style] + 12 * int(border) + 8 * int(port)
 				options.append([priority - defence, i, Works.FORT])
 		if i == capital and (style == STEWARD or absi(gap) >= 5):
@@ -418,7 +419,8 @@ func _plan(g, f, style, m: Memory):
 					value += 8
 				if enemy_capital in g.adj[i] and enemy_capital not in nearby:
 					value += 32 if duel or style == PIONEER else 14
-			if under_attack and threat.a == i and (s.beacon or threat.power > g.defence(capital)):
+			if (under_attack and threat.a == i
+					and (s.beacon or g.forecast(capital, threat.power, threat.end).wins)):
 				value += 90
 				critical = true
 			if owner == leader:
@@ -471,14 +473,17 @@ func _plan(g, f, style, m: Memory):
 		var price = g.rate(f, i, kind, opt)
 		if price.err:
 			continue
-		# After a repulse, pay the normal price for a stronger expedition
-		# only when it can overcome militia and leave a home reserve.
+		# Commit to a defended objective or a second attempt without peeking
+		# at the enemy's budget. Do not turn the last chance into a late arrival.
 		var setback = m.failures.get(i)
-		if kind == g.ATTACK and setback and not under_attack:
-			var extra: int = g.defence(i) + 3 - price.power
-			if extra in [1, 2] and s.f[f].u >= price.u + extra + 2:
+		if kind == g.ATTACK and owner >= 0 and not under_attack and (
+			setback or i == g.capital(owner) or i == g.BEACON
+		):
+			var deadline: int = g.HOLD - s.held if holder >= 0 and not holding else -1
+			var extra: int = g.suggest_attack(f, i, 2, deadline)
+			if extra:
 				var heavier = g.rate(f, i, kind, extra)
-				if not heavier.err and s.f[f].g >= heavier.g + 4:
+				if s.f[f].u >= heavier.u + 2 and s.f[f].g >= heavier.g + 4 and s.f[f].w >= heavier.w:
 					opt = extra
 					price = heavier
 		if not s.beacon and style == PILOT and owner != f and g.cross(price.a, i):
@@ -488,17 +493,18 @@ func _plan(g, f, style, m: Memory):
 			# Try another road until the town is secure or its militia arrives.
 			var incoming = g.job_at(price.a)
 			if (incoming.get("kind", -1) == g.ATTACK and incoming.end <= s.t + price.time
-					and incoming.power > g.defence(price.a)):
+					and g.forecast(price.a, incoming.power, incoming.end).wins):
 				continue
 		if kind == g.ATTACK:
-			if _fort_due(g, i, s.t + price.time) and price.power <= g.defence(i) + 2:
+			var prediction = g.forecast(i, price.power, s.t + price.time)
+			if not prediction.wins:
 				continue
 			# Resolve arrivals before the victory check, including a last-second capture.
 			if not holding and holder >= 0 and s.held + price.time > g.HOLD:
 				continue
 			if setback and setback.retry > s.t and setback.origin == price.a:
 				# An improved crossing may now beat even a raised militia.
-				if price.power <= g.defence(i) + 2:
+				if prediction.militia:
 					if not critical:
 						continue
 					# Prefer the other route, but never rule out a last chance.
@@ -631,12 +637,32 @@ func _severs_supply(g, f, target):
 	return true
 
 
-func _fort_due(g, town: int, arrival: int) -> bool:
-	# Defence already includes finished forts. New ones count on the
-	# completion tick, even when an order was launched before completion.
-	for b in g.s.works:
-		if (b.kind == Works.FORT and b.home == town and b.f == g.s.who[town]
-				and b.end > g.s.t and b.end <= arrival):
+func _upgrade_in_time(g, f: int, m: Memory, job: Dictionary, battle: Dictionary) -> bool:
+	var s = g.s
+	var p = s.f[f]
+	if (
+		s.works.is_empty() or not battle.wins or job.b == g.BEACON
+		or s.t < m.next_work or job.end < s.t + Works.UPGRADE_TIME
+		or p.w < WOOD_RESERVE + Works.UPGRADE_COST or p.g < 8
+		or m.projects >= (2 if g.map_data.scale == 1 else 4)
+	):
+		return false
+	# Save timber for the capital. Away from home, prefer a cheaper call-up
+	# whenever the available squads suffice. Never stack overlapping forts.
+	var home: int = g.capital(f)
+	if job.b != home and (
+		(p.u >= 2 and battle.militia) or g.job_at(home).get("kind", -1) == g.ATTACK
+	):
+		return false
+	if battle.gap > 3 - Works.fort_bonus(g, job.b, job.end):
+		return false
+	for index in s.works.size():
+		var b = s.works[index]
+		if b.kind != Works.FORT or b.f != f or not Works.covers(g, b.pos, job.b, 2):
+			continue
+		if Works.upgrade(g, f, index):
+			m.next_work = s.t + WORK_DELAY[styles[f]]
+			m.projects += 1
 			return true
 	return false
 
@@ -655,12 +681,10 @@ func _defend(g, f, style, m: Memory):
 			continue
 		if j.b != g.BEACON:
 			m.aggressors[j.f] = {"site": j.b, "until": j.start + (100 if style == WARDEN else 67)}
-		if g.s.f[f].u < 2:
-			continue
-		var deficit = j.power - g.defence(j.b)
-		if _fort_due(g, j.b, j.end):
-			deficit -= 2
-		if deficit < 1 or deficit > 2:
+		var battle = g.forecast(j.b, j.power, j.end)
+		if _upgrade_in_time(g, f, m, j, battle):
+			return true
+		if g.s.f[f].u < 2 or not battle.militia:
 			continue
 		var rank := 1
 		var chance := 28 if g.s.beacon and j.b in g.adj[g.BEACON] else 12

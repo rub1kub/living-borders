@@ -28,6 +28,8 @@ func fixture():
 	for f in g.seats:
 		g.s.f[f].u = g.cap(f)
 	g.s.f[0].u = 6
+	# Manual call-ups are the baseline. The automated cases enable it in the UI.
+	g.act(0, Game.GUARD, 0, 0)
 	app.game = g
 	await frame()
 	check(g.s.jobs.is_empty() and g.connected(0).size() == 4, "Four linked towns ready")
@@ -325,7 +327,7 @@ func expedition(site: int, extra: int):
 	var base = g.rate(0, site, Game.ATTACK)
 	if not check(not base.err and base.u + 2 <= p.u, "Route allows a full expedition to %d" % site):
 		return
-	for invalid in [-1, 3, 999]:
+	for invalid in [-1, 4, 999]:
 		check(
 			(
 				g.rate(0, site, Game.ATTACK, invalid).err != ""
@@ -340,14 +342,17 @@ func expedition(site: int, extra: int):
 	if not check(
 		(
 			app.selected == site
-			and app.assault_extra == 0
-			and not visible_button("march_less")
-			and visible_button("march_more")
+			and app.assault_extra == 2
+			and visible_button("march_less")
+			and not visible_button("march_more")
 			and visible_button("confirm")
 		),
-		"Selecting another rival starts with no extra squads"
+		"Start with a force that can overcome militia"
 	):
 		return
+	await button("march_less")
+	await button("march_less")
+	check(app.assault_extra == 0 and not visible_button("march_less"), "The cheaper expedition is always selectable")
 	p.u = base.u + 1
 	await button("march_more")
 	check(
@@ -417,6 +422,97 @@ func expedition(site: int, extra: int):
 		),
 		"Expedition launches with the quoted strength, cost and clock"
 	)
+
+
+func changing_march():
+	var g = await fixture()
+	var p = g.s.f[0]
+	p.u = g.cap(0)
+	if not check(g.act(0, Game.ATTACK, 7, 2), "Landing for an assault on the north"):
+		return
+	await advance(g, g.job_at(7).end)
+	p.u = 5
+	var small = g.rate(0, 5, Game.ATTACK)
+	p.u = 6
+	var regular = g.rate(0, 5, Game.ATTACK)
+	var siege = g.rate(0, 5, Game.ATTACK, Game.SIEGE)
+	check(siege.power == 8 and small.power == siege.power and small.w == siege.w
+		and siege.u == 5 and regular.u == 6 and regular.power == 6 and regular.w < siege.w,
+		"One more squad cannot remove the siege or its timber-free alternative")
+	app.look_at_site(5)
+	await frame()
+	if not check(visible_button("march_siege") and app.assault_extra == Game.SIEGE,
+			"Recommend an affordable siege that can beat militia"):
+		return
+	await button("march_siege")
+	check(app.assault_extra == 0 and visible_button("confirm"), "Choose the ordinary march instead")
+	await button("march_siege")
+	g.act(0, Game.GUARD, 0, 1)
+	check(g.act(1, Game.ATTACK, 2), "Home defence will need two squads")
+	await frame()
+	var point := Vector2.INF
+	for entry in app.buttons:
+		if entry[1] == "confirm":
+			point = entry[0].get_center()
+	if not check(point.is_finite(), "Find the actual send button"):
+		return
+	var planned: PackedInt64Array = app.combat.shown
+	var pointer = root.get_final_transform() * app.get_global_transform_with_canvas() * point
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = pointer
+		event.global_position = pointer
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		Input.parse_input_event(event)
+		await frame()
+		if down:
+			await advance(g, g.s.t + 2)
+	check(g.job_at(2).get("militia", false) and p.u == 4 and not g.job_at(5)
+		and app.selected == 5 and app.notice == app.L.t("battle.recheck"),
+		"Auto defence during a click does not silently change the expedition")
+	var after := funds(p)
+	check(not g.act(0, Game.ATTACK, 5, Game.SIEGE, planned) and funds(p) == after
+		and not app.net.play(Game.ATTACK, 5, Game.SIEGE, planned) and funds(p) == after,
+		"An out-of-date offer spends nothing on either host or client")
+	await button("confirm")
+	check(g.job_at(5).get("units", 0) == 4, "The updated march can be explicitly accepted")
+
+
+func reports():
+	var g = await fixture()
+	check(g.act(0, Game.ATTACK, 3, 2), "March ends on a draft")
+	g.s.next = g.job_at(3).end
+	await advance(g, g.s.next)
+	var history: Array = g.s.f[0].reports
+	check(not g.s.f[0].hand.is_empty() and history.size() == 1 and history[0].won
+			and app.notice == app.combat.report(app, history[0]),
+		"Battle result stays visible when a new hand arrives")
+	check(not app.net._public_countries(g.s.f)[0].has("reports"), "Personal history stays private")
+	await button("army")
+	check(visible_button("alert3"), "Read a finished battle from the army screen")
+	await button("alert3")
+	check(app.selected == 3 and app.popup == "", "Locate the town of the finished battle")
+	await button("close")
+	g = await fixture()
+	if not check(g.act(1, Game.ATTACK, 2) and g.act(0, Game.ATTACK, 7, 2) and g.job_at(7).a == 2,
+			"A staging town is threatened while its expedition is away"):
+		return
+	await advance(g, g.job_at(2).end)
+	history = g.s.f[0].reports
+	check(not g.job_at(7) and history.size() == 2 and history[0].get("cause") == "source"
+		and history[0].source == 2 and history[0].target == 7 and history[1].target == 2,
+		"The history keeps both the lost town and the cancelled march")
+	check(app.notice.contains(g.title(2)) and app.notice.contains(g.title(7)),
+		"Both towns named on cancellation")
+	for n in 8:
+		g._remember(0, {"time": n, "target": 7, "source": 2, "cause": "source"})
+	check(history.size() == 6 and history.back().time == 2 and history.front().time == 7,
+		"History keeps the six latest entries")
+	await button("army")
+	await button("army_next")
+	check(app.army.page == 1 and visible_button("army_prev"), "Earlier battle page")
+	await button("close")
 
 
 func fort_response(attacker: int, site: int, extra: int):
@@ -590,6 +686,8 @@ func run():
 	await reserves()
 	await expedition(3, 2)
 	await expedition(16, 1)
+	await changing_march()
+	await reports()
 	await fort_response(3, 1, 0)
 	await fort_response(1, 2, 2)
 	await last_fort()

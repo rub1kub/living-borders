@@ -15,6 +15,10 @@ export_credentials.cfg
 *.p12
 *.pfx
 *.pem
+*.key
+*.crt
+/tools/discord/tide-rpc
+/tools/discord/tide-rpc.exe
 .env
 .env.*
 

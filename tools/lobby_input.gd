@@ -44,6 +44,15 @@ func has_button(id: String) -> bool:
 	return app.buttons.any(func(entry): return entry[1] == id)
 
 
+func server_list() -> bool:
+	return check(
+		app.page == "servers" and not app.running and app.net.mode == app.net.SOLO
+		and not app.directory.online and not app.directory.busy and not app.addr.visible
+		and has_button("server_create") and has_button("join_page") and not has_button("host"),
+		"Server list offers both LAN entry points"
+	)
+
+
 func expect(condition: Callable, label: String) -> bool:
 	var until := Time.get_ticks_msec() + WAIT_MS
 	while not condition.call() and Time.get_ticks_msec() < until:
@@ -63,6 +72,10 @@ func lobby_ok(amount: int) -> bool:
 		(
 			app.page == "lobby"
 			and not app.running
+			and not app.directory.online
+			and app.directory.code.is_empty()
+			and app.directory.invitation(app) == LOOPBACK
+			and has_button("invite")
 			and net.status == caption
 			and net.humans == amount
 			and net.player_limit == 2
@@ -79,6 +92,13 @@ func lobby_ok(amount: int) -> bool:
 
 
 func create_room() -> bool:
+	await button("server_create")
+	if not check(
+		app.page == "network" and has_button("host") and not has_button("join_page")
+		and not app.directory.online, "Host setup defaults to LAN"
+	):
+		return false
+	controls_fit("network")
 	await button("world_size_3")
 	await button("world_size_9")
 	await button("players_more")
@@ -196,7 +216,7 @@ func join_room() -> bool:
 	await key(KEY_ESCAPE)
 	if not check(
 		(
-			app.page == "network" and not app.running and not app.net.preparing
+			app.page == "servers" and not app.running and not app.net.preparing
 			and app.net.mode == app.net.SOLO and app.net.load_id != ticket
 		),
 		"Escape during map loading invalidates the old connection"
@@ -206,6 +226,8 @@ func join_room() -> bool:
 
 
 func enter_lobby() -> bool:
+	if not server_list():
+		return false
 	await button("join_page")
 	if not check(app.page == "join" and app.addr.visible and app.addr.has_focus(), "Address field focused"):
 		return false
@@ -347,9 +369,8 @@ func leave_match():
 	):
 		return
 	await button("online")
-	check(
-		app.page == "network" and has_button("host") and has_button("join_page"), "Can open multiplayer again"
-	)
+	if not server_list():
+		return
 	await button("esc")
 	await button("settings")
 	check(app.page == "settings" and language_matches(locale, not hosting), "Language retained after leaving")
@@ -389,6 +410,8 @@ func run():
 		"Started in an isolated profile"
 	):
 		return finish()
+	# Never contact the directory configured by the developer or a release build.
+	app.directory.configure("")
 	if not hosting:
 		await button("settings")
 		await button("language")
@@ -396,9 +419,9 @@ func run():
 	if not check(language_matches(locale, not hosting), "Active locale: " + locale):
 		return finish()
 	await button("online")
-	if not check(app.page == "network", "Opened multiplayer from title"):
+	if not server_list():
 		return finish()
-	controls_fit("network")
+	controls_fit("server browser")
 	var ready = await create_room() if hosting else await join_room()
 	if ready and await inspect_match():
 		await leave_match()

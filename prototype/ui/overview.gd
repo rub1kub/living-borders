@@ -35,8 +35,8 @@ func draw(app):
 		taken.append(Rect2((app.size.x - span) * .5, 78, span, 48))
 	if app.paused:
 		taken.append(Rect2(app.size.x * .5 - 83, 118 if announcing else 79, 166, 52))
-	if app.selected >= 0:
-		taken.append(Rect2(app.size.x * .5 - 428, app.size.y - 190, 856, 190))
+	if app.selected >= 0 or app.builder.active or app.builder.picked >= 0:
+		taken.append(Rect2(app.size.x * .5 - 428, app.size.y - 266, 856, 266))
 	for i in order:
 		var pt = sea.screen(game.positions[i])
 		taken.append(Rect2(pt - Vector2(11, 11), Vector2(22, 22)))

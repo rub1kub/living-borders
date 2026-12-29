@@ -127,7 +127,7 @@ func last_route():
 	print("Last-landing militia delays ", response.keys())
 
 
-func repelled(supplied: bool = false):
+func repelled(supplied: bool = false, ready: bool = false):
 	var g = Game.new(79)
 	g.s.t = 175
 	g.s.who[3] = 0
@@ -137,16 +137,24 @@ func repelled(supplied: bool = false):
 		for town in [1, 2, 4]:
 			g.s.who[town] = 0
 		g.s.f[0].g = 25
-	g.s.f[0].u = g.cap(0)
+	# One recruitment at t=180. Without a reserve the first expedition is
+	# vulnerable to militia. A fully supplied seat should spot that risk.
+	g.s.f[0].u = g.cap(0) if ready else 5
 	g.timers[0] = 180
 	for tick in 5:
 		g.tick([0])
 	var siege = g.job_at(5)
 	if not check(siege.get("kind", -1) == Game.ATTACK, "opportunity to take an exposed capital"):
 		return
+	if ready:
+		check(siege.power > g.defence(5) + 2 and g.s.f[0].u >= 2 and not g.act(1, Game.MILITIA, 5),
+			"fund the first decisive expedition against a capital without sacrificing home defence")
+		return
 	check(g.act(1, Game.MILITIA, 5), "repel the assault")
 	g.timers[0] = siege.end
 	while g.s.t < siege.end:
+		if g.s.t == siege.end - 1:
+			g.s.f[0].u = g.cap(0) if supplied else 2
 		g.tick([0])
 	if supplied:
 		var retry = g.job_at(5)
@@ -384,6 +392,8 @@ func _initialize():
 	last_route()
 	repelled()
 	repelled(true)
+	repelled(true, true)
+	repelled(false, true)
 	retaliation()
 	roads()
 	common_threat()

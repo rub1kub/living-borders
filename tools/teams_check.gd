@@ -212,6 +212,8 @@ func route(g, f: int, sites: Array):
 
 func capture(g, attacker: int, owner: int) -> bool:
 	var target: int = g.capital(owner)
+	if not check(g.act(owner, Game.GUARD, 0, 0), "manual defence for the scripted defeat"):
+		return false
 	if not check(g.act(attacker, Game.ATTACK, target), "start siege %d -> %d" % [attacker, owner]):
 		return false
 	var end: int = g.job_at(target).end

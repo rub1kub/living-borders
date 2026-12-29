@@ -69,7 +69,7 @@ func act(g, f, i, opt):
 		for j in s.jobs.duplicate():
 			var target = s.who[j.b]
 			if j.kind == g.ATTACK and target >= 0 and g.edge(j.f, target) == id:
-				g.cancel(j)
+				g.cancel(j, true)
 		g.note("event.truce", [g.capital(f), g.capital(i)])
 	else:
 		sender.g -= cost.x

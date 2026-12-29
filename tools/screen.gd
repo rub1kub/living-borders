@@ -39,6 +39,8 @@ func loaded():
 
 func rooms():
 	app.tap("online", Vector2.ZERO)
+	await snap("servers")
+	app.tap("server_create", Vector2.ZERO)
 	await snap("room_create")
 	app.tap("team_1", Vector2.ZERO)
 	await snap("room_teams")
@@ -54,6 +56,7 @@ func rooms():
 	app.tap("atlas", Vector2.ZERO)
 	app.tap("map_world", Vector2.ZERO)
 	await snap("atlas_huge")
+	app.tap("esc", Vector2.ZERO)
 	app.tap("esc", Vector2.ZERO)
 	app.tap("esc", Vector2.ZERO)
 	app.tap("solo", Vector2.ZERO)
@@ -278,10 +281,32 @@ func district():
 		g.tick([])
 	app.frac = .55
 	await snap("battle")
-	app.tap("rally0", Vector2.ZERO)
+	app.tap("alert0", Vector2.ZERO)
 	await snap("rally")
+	app.tap("close", Vector2.ZERO)
 	while g.s.t < 180:
 		g.tick([])
+	app.notice = ""
+	app.tap("army", Vector2.ZERO)
+	await snap("battle_history")
+	app.tap("army", Vector2.ZERO)
+	app.look_at_site(3)
+	await snap("march")
+	app.tap("close", Vector2.ZERO)
+	assert(g.act(0, g.ATTACK, 3, 2))
+	while g.job_at(3):
+		g.tick([])
+	g.s.f[0].u = g.cap(0)
+	assert(g.act(0, g.ATTACK, 8, 2))
+	while g.job_at(8):
+		g.tick([])
+	g.s.f[0].u = 6
+	app.look_at_site(g.capital(1))
+	assert(app.assault_extra == g.SIEGE)
+	app.notice = ""
+	await snap("siege")
+	app.tap("close", Vector2.ZERO)
+	app.sea.focus = home + Vector2(5, 18)
 	g.s.f[0].cards = [1, 1, 2, 1, 1, 1, 0, 1, 2]
 	app.notice = ""
 	app.sea.zoom = 3.35

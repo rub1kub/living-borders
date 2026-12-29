@@ -17,10 +17,10 @@ class TrackedGame:
 	extends Game
 	var orders := 0
 
-	func act(f, kind, i, opt = 0):
+	func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
 		if f == 0:
 			orders += 1
-		return super.act(f, kind, i, opt)
+		return super.act(f, kind, i, opt, terms)
 
 
 class Reader:
@@ -51,6 +51,8 @@ func fixture() -> bool:
 	g.s.t = 60
 	g.s.next = 140
 	for seat in 4:
+		# Scripted elimination requires a deliberately unguarded capital.
+		g.s.f[seat].guard = false
 		g.set_nick(seat, ["Север", "East", "Союзник", "West"][seat])
 	# Northern landing threatens us. Our ally holds routes to both enemy capitals.
 	for i in [8, 3]:

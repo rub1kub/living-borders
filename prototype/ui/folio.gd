@@ -1,6 +1,5 @@
 extends RefCounted
 ## Menus draw directly over the living archipelago.
-const Rules = preload("res://match_rules.gd")
 const L = preload("res://i18n/catalog.gd")
 const PANEL_WIDTH := 492
 const TRACK_INSET := 42
@@ -26,11 +25,13 @@ const SWITCH = {
 	"life": "menu.wildlife"
 }
 var app
+var servers = preload("res://ui/servers.gd").new()
 var back_to = "title"
 var leave_back = "pause"
 var field_ready = false
 var settings_back = "title"
 var audio_tab := false
+var discord_tab := false
 
 
 func _fog(a, b, left, right):
@@ -143,9 +144,16 @@ func _settings():
 	app.text_at(x + 30, y + 52, L.t("menu.settings"), 37, app.BONE, app.head, 0, 203)
 	app.btn(Rect2(x + 248, y + 18, 158, 42), "language", L.t("common.language"), false, 17)
 	app.btn(Rect2(x + 420, y + 18, 46, 42), "esc", "×", false, 23)
-	app.btn(Rect2(x + 29, y + 78, 211, 44), "settings_game", L.t("menu.game_tab"), not audio_tab, 18)
-	app.btn(Rect2(x + 252, y + 78, 211, 44), "settings_audio", L.t("menu.audio_tab"), audio_tab, 18)
-	if audio_tab:
+	var desktop := OS.get_name() in ["Windows", "Linux", "macOS"]
+	var width := 139 if desktop else 211
+	app.btn(Rect2(x + 29, y + 78, width, 44), "settings_game", L.t("menu.game_tab"), not audio_tab and not discord_tab, 17)
+	app.btn(Rect2(x + (177 if desktop else 252), y + 78, width, 44), "settings_audio",
+		L.t("menu.audio_tab"), audio_tab, 17)
+	if desktop:
+		app.btn(Rect2(x + 324, y + 78, width, 44), "settings_discord", "Discord", discord_tab, 17)
+	if discord_tab and desktop:
+		_discord(x, y)
+	elif audio_tab:
 		_switch(x, y + 158, "sound", L.t("menu.all_sounds"))
 		_switch(x, y + 202, "mic", L.t("voice.switch"))
 		_divider(x, y + 228)
@@ -166,6 +174,20 @@ func _settings():
 	_divider(x, y + 581)
 	app.btn(Rect2(x + 29, y + 602, 202, 49), "reset_options", L.t("menu.reset"), false, 18)
 	app.btn(Rect2(x + 243, y + 602, 220, 49), "esc", L.t("menu.done"), true, 18)
+
+
+func _discord(x: float, y: float):
+	_switch(x, y + 163, "discord", L.t("presence.switch"))
+	_divider(x, y + 194)
+	var state: String = app.discord.status if app.options.discord else "off"
+	app.diamond(Vector2(x + 38, y + 230), 6, app.MINT if state in ["active", "connected"] else app.LOW)
+	app.text_at(x + 57, y + 237, L.t("presence." + state), 19, app.BONE, app.bold, 0, 392)
+	app.wrap_text(x + 30, y + 274, L.t("presence.privacy"), 432, 17, app.LOW, 23)
+	_divider(x, y + 351)
+	app.text_at(x + 30, y + 394, L.t("presence.overlay"), 23, app.GOLD, app.head, 0, 422)
+	var info := "presence.windows" if OS.get_name() == "Windows" else "presence.unsupported"
+	app.wrap_text(x + 30, y + 428, L.t(info), 428, 17, app.BONE, 23)
+	app.btn(Rect2(x + 29, y + 509, 434, 45), "overlay_help", L.t("presence.help"), false, 17)
 
 
 func _divider(x, y):
@@ -258,7 +280,11 @@ func _help():
 
 
 func _join():
-	var p = _frame(530, 477, L.t("menu.join_lobby"), L.t("menu.enter_the_host_s_ip_address"))
+	var online: bool = app.directory.configured
+	var message := L.t("directory.entry" if online else "directory.ip")
+	var p = _frame(596, 477, message, L.t("directory.hint" if online else "directory.ip_hint"))
+	if app.addr.placeholder_text != message:
+		app.addr.placeholder_text = message
 	app.addr.position = p + Vector2(-178, 148)
 	app.addr.size = Vector2(356, 52)
 	app.profile.draw(app, Rect2(p + Vector2(-178, 246), Vector2(356, 48)), true)
@@ -271,57 +297,6 @@ func _join():
 		)
 	_action(p, "join_now", L.t("menu.connect"), 315, true)
 	_action(p, "esc", L.t("menu.back"), 387)
-
-
-func _lobby():
-	var net = app.net
-	var host = net.mode == net.HOST
-	var p = _frame(604, 495, L.t("menu.lobby"), net.status)
-	var ready = net.player_limit > 0 and net.humans == net.player_limit
-	if net.player_limit > 0:
-		var map_title = net.map_name
-		if map_title.is_empty():
-			map_title = L.t("atlas.continents" if net.map_kind == "random" else "atlas." + net.map_kind)
-		map_title += "   ·   " + L.t("hud.beacon" if net.beacon else "room.capitals")
-		if net.team_mode:
-			var side = 1 if net.team_mode == app.Game.COOP else app.me % 2 + 1
-			map_title = L.t("teams.lobby") % [map_title, side]
-		app.center(p.x, p.y + 181, map_title, 26, app.GOLD, app.head, 530)
-		app.center(
-			p.x,
-			p.y + 215,
-			(
-				L.t("room.summary")
-				% [L.t(Rules.NAMES[net.map_scale]), Rules.towns(net.map_scale), net.bot_count]
-			),
-			18,
-			app.BONE,
-			app.body,
-			520
-		)
-		for i in net.player_limit:
-			var pos = Vector2(p.x + (i - (net.player_limit - 1) * .5) * 26, p.y + 251)
-			app.diamond(pos, 9, app.C[i] if i < net.humans else app.LINE)
-			if i >= net.humans:
-				app.diamond(pos, 6, app.INK)
-	if net.preparing:
-		app.center(p.x, p.y + 321, net.load_progress(), 19, app.GOLD, app.bold, 548)
-		for i in 5:
-			app.diamond(
-				Vector2(p.x + (i - 2) * 18, p.y + 354),
-				4,
-				app.GOLD if i == int(app.time * 4) % 5 else app.LINE
-			)
-	elif host:
-		var caption = (
-			L.t("menu.ready_to_start") if ready else L.t("room.waiting") % [net.humans, net.player_limit]
-		)
-		app.center(p.x, p.y + 291, caption, 17, app.GOLD, app.bold, 556)
-		app.center(p.x, p.y + 319, L.t("menu.share_your_ip_with_friends_udp"), 16, app.LOW, app.body, 554)
-		_action(p, "begin", L.t("menu.start_match"), 342, true, not ready)
-	else:
-		app.center(p.x, p.y + 338, L.t("menu.the_host_will_start_the_match"), 19, app.BONE, app.body, 540)
-	_action(p, "esc", L.t("menu.leave_lobby"), 409)
 
 
 func _result():
@@ -447,7 +422,12 @@ func draw():
 		"join":
 			_join()
 		"lobby":
-			_lobby()
+			servers.draw_lobby(app)
+		"servers":
+			servers.draw(app)
+		"connecting":
+			var pos = _frame(548, 262, L.t("directory.label"), app.directory.status)
+			_action(pos, "esc", L.t("menu.back"), 165)
 		"result":
 			_result()
 		"leave":
@@ -455,6 +435,29 @@ func draw():
 
 
 func handle(key: String):
+	if app.page == "connecting":
+		if key == "esc":
+			app.directory.open(app)
+		return
+	if app.page == "servers":
+		match key:
+			"server_create":
+				app.directory.stop()
+				app.room.open(app, true)
+			"server_prev", "server_next":
+				servers.page_by(-1 if key == "server_prev" else 1)
+			"server_refresh":
+				app.directory.refresh()
+			"join_page":
+				app.directory.stop()
+				app.open_menu("join")
+				app.addr.call_deferred("grab_focus")
+			"esc":
+				app.home()
+			_:
+				if key.begins_with("server_join_"):
+					app.directory.join(app, key.trim_prefix("server_join_"))
+		return
 	if key == "atlas":
 		app.atlas.open()
 		return
@@ -468,15 +471,20 @@ func handle(key: String):
 	if app.page == "settings":
 		if key == "esc":
 			app.open_menu(settings_back)
-		elif key in ["settings_game", "settings_audio"]:
+		elif key in ["settings_game", "settings_audio", "settings_discord"]:
 			audio_tab = key == "settings_audio"
+			discord_tab = key == "settings_discord"
+		elif key == "overlay_help" and discord_tab:
+			OS.shell_open("https://support.discord.com/hc/articles/217659737")
 		elif key == "reset_options":
 			app.restore_options()
 		elif key == "language":
 			app.set_option("language", L.next_code())
 		elif key.begins_with("toggle_"):
 			var k = key.trim_prefix("toggle_")
-			if (audio_tab and k in ["sound", "mic"]) or (not audio_tab and SWITCH.has(k)):
+			if (audio_tab and k in ["sound", "mic"]) or (discord_tab and k == "discord") or (
+				not audio_tab and not discord_tab and SWITCH.has(k)
+			):
 				app.set_option(k, not app.options[k])
 		elif key.begins_with("less_") or key.begins_with("more_"):
 			var k = key.substr(5)
@@ -493,13 +501,18 @@ func handle(key: String):
 			else:
 				app.room.open(app, false)
 		"online":
-			app.room.open(app, true)
+			servers.offset = 0
+			app.directory.open(app)
+		"invite":
+			if app.page == "lobby":
+				app.directory.invite(app)
 		"rules":
 			back_to = app.page
 			app.open_menu("help")
 		"settings":
 			settings_back = app.page
 			audio_tab = false
+			discord_tab = false
 			app.open_menu("settings")
 		"observe_match":
 			app.observe_match()
@@ -513,14 +526,7 @@ func handle(key: String):
 		"quit":
 			app.get_tree().quit()
 		"join_now":
-			app.profile.commit(app)
-			app.net.leave()
-			app.reset()
-			var ok = app.net.join(app.addr.text)
-			if ok:
-				app.open_menu("lobby")
-			else:
-				app.toast(app.net.status)
+			app.directory.join(app, app.addr.text)
 		"begin":
 			app.net.start_game()
 		"esc":
@@ -532,10 +538,10 @@ func handle(key: String):
 				"leave":
 					app.open_menu(leave_back)
 				"join":
-					app.open_menu("network")
+					app.directory.open(app)
 				"lobby":
 					app.net.leave()
-					app.open_menu("network")
+					app.directory.open(app)
 				"result":
 					if app.net.mode == 1 and app.game.s.winner < 0:
 						handle("leave")

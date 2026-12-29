@@ -21,6 +21,7 @@ const COOP := 2
 const SETTLE = 0
 const BUILD = 1
 const ATTACK = 2
+const SIEGE := 3  # Attack option alongside the three ordinary march sizes.
 const PICK = 3
 const PIN = 4
 const TREATY = 9
@@ -194,7 +195,8 @@ func _init(seed_value = 0, world = null):
 				"auto": -1,
 				"last": -1,
 				"move": 0,
-				"guard": false,
+				"guard": true,
+				"reports": [],
 				"settled": false,
 				"draft": 0
 			}
@@ -573,8 +575,8 @@ func cap(f):
 	return 5 + _network(f).towns.size()
 
 
-func defence(i):
-	var extra = 2 if job_at(i).get("militia", false) else 0
+func _defence(i: int, fort: int, militia: bool) -> int:
+	var extra := 2 if militia else 0
 	if i == BEACON:
 		return 3 + extra
 	var f = s.who[i]
@@ -585,11 +587,30 @@ func defence(i):
 		v += 1
 	if s.build[i] == 3:
 		v += 2
-	if Works.active(self, i, Works.FORT):
-		v += 2
+	v += fort
 	if not is_crop(i) and i != capital(f):
 		v += s.f[f].cards[5]
 	return v + extra
+
+
+func defence(i: int) -> int:
+	return _defence(i, Works.fort_bonus(self, i), job_at(i).get("militia", false))
+
+
+## Public preview and final resolution. Only count reinforcements already
+## ordered. The opponent's reserve and standing order are private in PvP.
+func forecast(i: int, power: int, end_at: int) -> Dictionary:
+	var raised: bool = job_at(i).get("militia", false)
+	var fort := Works.fort_bonus(self, i, end_at)
+	var resistance := _defence(i, fort, raised)
+	var gap := power - resistance
+	return {
+		"defence": resistance,
+		"gap": gap,
+		"wins": gap > 0,
+		"militia": s.who[i] >= 0 and not raised and gap > 0 and gap <= 2,
+		"fort_due": fort > 0 and end_at > s.t and fort > Works.fort_bonus(self, i)
+	}
 
 
 func job_at(i):
@@ -635,6 +656,14 @@ func rate(f, i, kind, opt = 0):
 			res.err = L.t("rules.militia_already_raised")
 		elif p.u < 2:
 			res.err = L.t("rules.need_2_free_squads")
+		else:
+			# Validate again on the host. A fort order or lost supply line
+			# may have changed the outcome since the client pressed Rally.
+			var battle := forecast(i, job.power, job.end)
+			if not battle.wins:
+				res.err = L.t("battle.holding")
+			elif not battle.militia:
+				res.err = L.t("battle.short") % [job.power, battle.defence + 2]
 		return res
 	if kind == BUILD:
 		res.a = i
@@ -683,24 +712,40 @@ func rate(f, i, kind, opt = 0):
 		var resistance = defence(i)
 		res.u = maxi(1, resistance + 1 - extra)
 		res.power = res.u + extra
-		if res.u > p.u and p.u >= 3 and p.u + extra + 3 > resistance:
+		res.siege = 0
+		if opt == SIEGE:
+			# A timber siege can still be chosen when another squad joins the
+			# ranks. Keep surplus squads at home and show the entire surcharge.
+			if res.u < 4 or p.u < 3:
+				res.err = L.t("rules.unavailable")
+			else:
+				var crew := mini(res.u - 1, p.u)
+				res.siege = res.u + 2 - crew
+				res.u = crew
+				res.g = 2
+				res.power = crew + extra + res.siege
+				res.w = 5 + 3 * (res.siege - 3)
+				res.time += 6 + mini(25, 3 * (res.siege - 3))
+		elif res.u > p.u and p.u >= 3 and p.u + extra + 3 > resistance:
 			res.u = p.u
 			res.w += 5
 			res.time += 6
-			res.power = res.u + extra + 3
+			res.siege = 3
+			res.power = res.u + extra + res.siege
 		elif res.u > cap(f) and p.u >= 3:
 			# A long siege consumes timber and leaves time to reinforce.
 			# High defence stacks must not make the last capital invulnerable.
 			var siege = resistance + 1 - (p.u + extra)
 			res.u = p.u
+			res.siege = siege
 			res.power = resistance + 1
 			res.w += 3 * siege
 			res.time += mini(25, 3 * siege)
 		elif res.u > cap(f):
 			res.err = L.t("rules.siege_or_troops_needed")
-		if opt < 0 or opt > 2:
+		if opt < 0 or opt > SIEGE:
 			res.err = L.t("rules.unavailable")
-		else:
+		elif opt != SIEGE:
 			# A heavier expedition can overcome militia. It costs rations
 			# and spends longer on the road, giving the defender time to build.
 			res.u += opt
@@ -731,7 +776,43 @@ func rate(f, i, kind, opt = 0):
 	return res
 
 
-func act(f, kind, i, opt = 0):
+# Compare every route at its own arrival time. New fortifications can be
+# completed during a longer march. Never inspect the opponent's private orders.
+func suggest_attack(f: int, i: int, reserve := 2, deadline := -1) -> int:
+	if i < 0 or i >= s.who.size() or s.who[i] == f or (i != BEACON and s.who[i] < 0) or job_at(i):
+		return 0
+	var best := 0
+	var score := -1
+	for opt in [0, 1, 2, SIEGE]:
+		var offer: Dictionary = rate(f, i, ATTACK, opt)
+		if offer.err or (deadline >= 0 and offer.time > deadline):
+			continue
+		var result := forecast(i, offer.power, s.t + offer.time)
+		if not result.wins:
+			continue
+		var safe: bool = s.f[f].u - offer.u >= reserve
+		var value := (2 if not result.militia else 0) + (1 if safe else 0)
+		if value > score:
+			best = opt
+			score = value
+		if score == 3:
+			break
+	return best
+
+
+# The offer on the screen stays binding through a press, release and network
+# transit. Recheck what the player would spend, where it leaves from, who
+# owns the target and which defence was shown. Time advancing alone is fine.
+func march_terms(i: int, offer: Dictionary) -> PackedInt64Array:
+	if offer.err:
+		return PackedInt64Array()
+	var battle := forecast(i, offer.power, s.t + offer.time)
+	return PackedInt64Array([
+		i, s.who[i], offer.a, offer.u, offer.power, offer.g, offer.w, offer.time, battle.defence
+	])
+
+
+func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
 	if not alive(f) or s.winner >= 0:
 		return false
 	var p = s.f[f]
@@ -753,6 +834,8 @@ func act(f, kind, i, opt = 0):
 		return false
 	var offer = rate(f, i, kind, opt)
 	if offer.err != "":
+		return false
+	if kind == ATTACK and not terms.is_empty() and terms != march_terms(i, offer):
 		return false
 	if kind == MOVE:
 		p.move -= 1
@@ -780,12 +863,27 @@ func start_job(f, kind, i, opt, offer, drawn = false):
 			"clash": s.t + offer.time - 6 if kind == ATTACK else -1,
 			"units": offer.u,
 			"power": offer.power,
+			"siege": offer.get("siege", 0),
 			"drawn": drawn
 		}
 	)
 
 
-func cancel(j):
+# Private, bounded history. Each side keeps its own view even if multiple
+# battles end on the same tick or the public event log rolls over.
+func _remember(f: int, report: Dictionary):
+	var history: Array = s.f[f].reports
+	history.push_front(report)
+	if history.size() > 6:
+		history.pop_back()
+
+
+func cancel(j, truce := false):
+	if j.kind == ATTACK and alive(j.f):
+		var cause := "truce" if truce else "source" if s.who[j.a] != j.f else "target"
+		_remember(j.f, {"time": s.t, "target": j.b, "source": j.a, "cause": cause})
+		if cause == "source":
+			note("event.lost_origin", [j.b, j.a])
 	var p = s.f[j.f]
 	p.u = mini(cap(j.f), p.u + j.units)
 	if j.kind == MOVE:
@@ -812,8 +910,7 @@ func finish(j):
 		cancel(j)
 		return
 	# Read the defender's militia before removing the job to which it belongs.
-	var resistance = defence(i) if j.kind == ATTACK else 0
-	var blocked = j.kind == ATTACK and j.power <= resistance
+	var outcome := forecast(i, j.power, j.end) if j.kind == ATTACK else {}
 	s.jobs.erase(j)
 	if j.kind == BUILD:
 		s.build[i] = j.opt
@@ -828,15 +925,23 @@ func finish(j):
 	if j.kind == SETTLE:
 		s.villages[i] = Hearth.town(i, false, s.t)
 	if j.kind == ATTACK:
+		var report := {
+			"time": s.t, "target": i, "source": j.a, "attacker": f, "defender": old,
+			"won": outcome.wins, "power": j.power, "defence": outcome.defence,
+			"militia": j.get("militia", false)
+		}
+		_remember(f, report)
+		if old >= 0:
+			_remember(old, report)
 		p.u = mini(cap(f), p.u + maxi(j.units - 2, 0))
-		if blocked:
+		if not outcome.wins:
 			note("event.repelled", [i])
 			return
 		if i == BEACON:
 			s.held = s.totals[f] if s.t >= cumulative_at else 0
 			note("event.beacon_taken", [capital(f)])
 		elif i == capital(old):
-			s.defeats[old] = {"f": f, "at": s.t, "from": j.a, "power": j.power, "defence": resistance}
+			s.defeats[old] = {"f": f, "at": s.t, "from": j.a, "power": j.power, "defence": outcome.defence}
 			frontier.fallen(s, old)
 			for b in s.who.size():
 				if s.who[b] == old:
@@ -866,25 +971,34 @@ func finish(j):
 				freeze(i, b, 20 * p.cards[1])
 
 
-func _reinforce():
-	# The host uses the same standing order in solo and PvP. Only spend
-	# squads if two extra defenders can actually change this battle.
-	var threatened: Array = []
-	for job in s.jobs:
+func _reinforce(bots):
+	# Only the host spends reserves. AI seats make their own decisions in
+	# planner.turn(). Use arrival time and then issue order to break ties.
+	var threats: Array[Vector3i] = []
+	var reserved := {}
+	for n in s.jobs.size():
+		var job = s.jobs[n]
 		if job.kind != ATTACK or job.get("militia", false):
 			continue
 		var f: int = s.who[job.b]
-		if f < 0 or not s.f[f].guard or s.t < job.start + 2:
+		if f < 0 or f in bots or not s.f[f].guard or s.f[f].u < 2:
 			continue
-		var gap: int = job.power - defence(job.b)
-		if gap < 1 or gap > 2:
+		if not forecast(job.b, job.power, job.end).militia:
 			continue
-		if job.b == capital(f):
-			threatened.push_front(job)
-		else:
-			threatened.append(job)
-	for job in threatened:
-		act(s.who[job.b], MILITIA, job.b)
+		var home: bool = job.b == capital(f)
+		if s.t < job.start + 2:
+			# A village raid one tick earlier must not drain the last two
+			# squads while the capital's own response is still pending.
+			if home:
+				reserved[f] = 2
+			continue
+		threats.append(Vector3i(0 if home else 1 if job.b == BEACON else 2, job.end, n))
+	threats.sort()
+	for threat in threats:
+		var town: int = s.jobs[threat.z].b
+		var f: int = s.who[town]
+		if s.f[f].u >= 2 + reserved.get(f, 0):
+			act(f, MILITIA, town)
 
 
 func tick(bots):
@@ -897,7 +1011,7 @@ func tick(bots):
 			s.bridges.erase(h)
 	treaties.tick(self, bots)
 	if s.jobs:
-		_reinforce()
+		_reinforce(bots)
 	for j in s.jobs.duplicate():
 		if j.end <= s.t:
 			finish(j)

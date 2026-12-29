@@ -42,6 +42,8 @@ func report(mode: int, actions: Array) -> String:
 
 func capture(winner: int, loser: int, power: int):
 	var g = app.game
+	# Use an explicitly unguarded capital to exercise both result panels.
+	g.s.f[loser].guard = false
 	var attack := {"a": g.capital(winner), "time": 14, "u": 3, "power": power}
 	g.start_job(winner, g.ATTACK, g.capital(loser), 0, attack, true)
 	g.s.t += attack.time - 1

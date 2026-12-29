@@ -145,14 +145,18 @@ func handle(app, key: String):
 		"host", "play_solo":
 			launch(app, key == "host")
 			return
-		"join_page":
-			app.open_menu("join")
-			app.addr.call_deferred("grab_focus")
+		"public", "private", "direct":
+			if online and (app.directory.configured or key == "direct"):
+				app.directory.online = key != "direct"
+				app.directory.public_room = key == "public"
 			return
 		"esc":
+			if online:
+				app.directory.open(app)
+			else:
+				app.open_menu("title")
 			online = false
 			_starts()
-			app.open_menu("title")
 			return
 	_starts()
 
@@ -263,7 +267,9 @@ func _start(app, world, ready_image):
 	app.game.s.beacon = beacon
 	app.game.set_teams(team_mode(), humans())
 	if online:
-		if app.net.host(players, bots, bind_ip):
+		if app.directory.online and bind_ip == "*":
+			app.directory.host(app)
+		elif app.net.host(players, bots, bind_ip):
 			app.open_menu("lobby")
 		else:
 			app.open_menu("network")
@@ -333,7 +339,7 @@ func draw(a):
 		var disabled := n > 0 and (total() <= 2 or (n == 2 and bots == 0))
 		a.btn(Rect2(x + 158 + n * slot, y + 536, slot - 9, 45),
 			"team_" + str(n), L.t(MODES[n]), n == mode, 17, disabled)
-	var note = L.t("teams.desc" + str(mode))
+	var note := L.t("teams.desc2" if mode == 2 else "teams.desc0")
 	if total() == 2:
 		note = L.t("teams.duel")
 	elif mode == 1:
@@ -345,7 +351,14 @@ func draw(a):
 	if _failure:
 		a.wrap_text(x + 35, y + 638, L.t(_failure), 498, 17, a.RED, 21)
 	elif online:
-		a.btn(Rect2(x + 33, y + 621, 284, 55), "join_page", L.t("menu.join_by_ip"), false, 18)
+		var d = a.directory
+		if d.configured:
+			a.btn(Rect2(x + 34, y + 621, 153, 55), "public", L.t("directory.share"), d.online and d.public_room, 17)
+			a.btn(Rect2(x + 197, y + 621, 162, 55), "private", L.t("directory.secret"), d.online and not d.public_room, 17)
+			a.btn(Rect2(x + 369, y + 621, 144, 55), "direct", L.t("directory.direct"), not d.online, 17)
+		else:
+			a.btn(Rect2(x + 34, y + 621, 164, 55), "esc", L.t("menu.back"), false, 17)
+			a.center(x + 363, y + 654, L.t("directory.direct"), 17, a.LOW, a.body, 293)
 	else:
 		a.btn(Rect2(x + 33, y + 621, 164, 55), "esc", L.t("menu.back"), false, 18)
 	var finishing := worker != null and (not _cancelled or _draft_key != _key())

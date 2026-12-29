@@ -293,12 +293,13 @@ func send_found():
 	assert(not net.play_found(requested, -2) and not net.play_found(requested, game.s.who.size()))
 	assert(not net.play_found(requested, other))
 	assert(not net.play(Game.GUARD, 0, 2) and not net.play(Game.GUARD, 1, 1))
+	assert(game.s.f[me].guard)
 	if me == 1:
-		assert(net.play(Game.GUARD, 0, 1))
+		assert(net.play(Game.GUARD, 0, 0))
 	if geometry and not test_host:
 		# Exercise the server guards independently of play() and play_found().
-		net._command.rpc_id(1, Game.SETTLE, game.adj[home][0], 0)
-		net._command.rpc_id(1, Game.MOVE, 1, home)
+		net._command.rpc_id(1, Game.SETTLE, game.adj[home][0], 0, PackedInt64Array())
+		net._command.rpc_id(1, Game.MOVE, 1, home, PackedInt64Array())
 		net._found.rpc_id(1, Vector2(NAN, 0), -1)
 		net._found.rpc_id(1, requested, other)
 		net._found.rpc_id(1, requested, "0")
@@ -339,9 +340,9 @@ func check_first_deal():
 		assert(game.s.offers.size() == int(me == 1 and game.seats >= 3))
 	var mine = game.s.f[me]
 	assert(mine.hand.size() == 3)
-	assert(mine.guard == (me == 1))
+	assert(mine.guard == (me != 1))
 	if me == 1:
-		assert(net.play(Game.GUARD, 0, 0))
+		assert(net.play(Game.GUARD, 0, 1))
 	if geometry:
 		geometry.record(game)
 	picked = true
@@ -414,7 +415,7 @@ func _process(_dt):
 	if not sent:
 		send_found()
 	if test_host and game.s.jobs.size() == players and game.s.t == 0:
-		assert(game.s.f[1].guard)
+		assert(not game.s.f[1].guard)
 		for job in game.s.jobs:
 			assert(job.kind == Game.SETTLE and job.a == game.capital(job.f))
 			assert(job.b in game.s.plots and game.positions[job.b] not in game.map_data.sites)
@@ -434,7 +435,7 @@ func _process(_dt):
 	if game.s.deal == 1 and not picked:
 		check_first_deal()
 	if picked and not game.s.f[me].hand and not seen_all:
-		assert(not game.s.f[me].guard)
+		assert(game.s.f[me].guard)
 		seen_all = true
 		print("PASS seat ", me, " settled and picked ", game.s.f[me].cards)
 		if me > 1:
@@ -452,7 +453,7 @@ func _process(_dt):
 			assert(net.play(Game.PIN, game.s.f[me].last))
 			confirmed = true
 		if test_host and game.s.f[1].pin >= 0:
-			assert(not game.s.f[1].guard)
+			assert(game.s.f[1].guard)
 			if geometry:
 				assert(geometry.expected.size() == 2 and geometry.expected == geometry.received)
 				print("PASS exact positions, roads and ferries before and after relocation")
