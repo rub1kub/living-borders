@@ -5,10 +5,10 @@ const Ages = preload("res://chronicle.gd")
 const MATERIALS := ["gold", "food", "wood", "guard"]
 const NAMES := ["reserve.gold", "reserve.wheat", "reserve.wood"]
 const BRANCHES := ["era.army", "era.power", "era.resist"]
-const DETAILS := ["era.supply", "era.push", "era.protect"]
+const DETAILS := ["dev.supply", "dev.attack", "dev.defence"]
 var bounds := Rect2()
-var hovered := false
-var dialog = preload("res://ui/dialog_layout.gd").new()
+var dialog := preload("res://ui/dialog_layout.gd").new()
+
 
 static func compact(n: int) -> String:
 	if n < 10000:
@@ -18,6 +18,15 @@ static func compact(n: int) -> String:
 	var unit := int(n / divisor)
 	var tenth := int(n % divisor * 10 / divisor)
 	return (str(unit) + (("." + str(tenth)) if unit < 100 and tenth else "") + L.t(suffix))
+
+
+## Group long balances and costs without rounding any digits in the panel.
+static func _amount(n: int) -> String:
+	var digits := str(n)
+	if n >= 10000:
+		for pos in range(digits.length() - 3, 0, -3):
+			digits = digits.insert(pos, " ")
+	return digits
 
 
 func draw(a, attack: bool):
@@ -39,7 +48,7 @@ func draw(a, attack: bool):
 		a.draw_rect(Rect2(29, 64, 40, 3), a.C[f])
 	else:
 		a.icon("banner", 48, 50, 37)
-	hovered = false
+	var hovered := false
 	for j in 4:
 		var x := 72. + j * lane
 		var hot: bool = a.target(Rect2(x, 19, lane, 62), "army" if j == 3 else "stock")
@@ -73,6 +82,15 @@ func draw(a, attack: bool):
 		details(a, false)
 
 
+## Keep the switch and the close button in the same place on both pages.
+func _side(a, development: bool) -> Rect2:
+	var title := L.t("era.header" if development else "reserve.head")
+	var b := dialog.side(a, title, 552., 600.)
+	dialog.btn(Rect2(b.end.x - 197, b.position.y + 10, 130, 42),
+		"stock" if development else "progress", L.t("reserve.head" if development else "era.action"))
+	return b
+
+
 func details(a, full := true):
 	var g = a.game
 	var f: int = a.me
@@ -81,65 +99,144 @@ func details(a, full := true):
 	var stocks := g.Economy.capacity(g, f) as Vector3i
 	var limits := [stocks.z, stocks.x, stocks.y]
 	var flows: Array = [g.gold_income(f)] + g.income(f)
-	var b := Rect2(22, 87, 500, 239)
+	var b: Rect2
+	var brief: bool = not full and a.get_viewport_transform().x.x < .6
 	if full:
-		b = dialog.popup(a, L.t("reserve.head"), 655, 388)
+		b = _side(a, false)
 	else:
+		# The hover preview shares the space below the HUD with notifications.
+		var top := 125 if a.notice != "" and a.time < a.until else 87
+		b = Rect2(22, top, 500, 239)
 		dialog.fit(a, b.size, .01)
 		a.panel(b)
-	var x := b.position.x + 25
-	var y := b.position.y + (92 if full else 29)
-	var w := b.size.x - 50.
-	dialog.text_at(x, y, L.t("reserve.next") % [g.INCOME - g.s.t % g.INCOME], 17, a.BONE, a.bold, 0, w*.33)
-	for j in 3:
-		var title := ["reserve.count", "reserve.flow", "reserve.limit"][j] as String
-		dialog.text_at(x+w*(.53+.235*j),y,L.t(title),16,a.LOW,a.body,2,w*.22)
+	var x := b.position.x + 20
+	var header := b.position.y + (88 if full else 29)
+	var w := b.size.x - 40.
+	var title_size := 18 if full else 16
+	var row_size := 22 if full else 18
+	var count := x + w * .52
+	var income := x + w * .72
+	var timer := L.t("dev.quick_next" if brief else "reserve.next") % [g.INCOME - g.s.t % g.INCOME]
+	dialog.text_at(x, header, timer, title_size, a.BONE, a.bold, 0, w * .30)
+	dialog.text_at(count, header, L.t("reserve.head" if brief else "reserve.count"), title_size, a.LOW, a.body, 2, w * .21)
+	dialog.text_at(income, header, L.t("dev.yield") % g.INCOME, title_size, a.LOW, a.body, 2, w * .18)
+	dialog.text_at(x + w, header, L.t("dev.quick_limit" if brief else "reserve.limit"), title_size, a.LOW, a.body, 2, w * .26)
 	for k in 3:
-		y += 38
-		dialog.icon(MATERIALS[k], x+12, y-7, 25)
-		dialog.text_at(x+33,y,L.t(NAMES[k]),18,a.GOLD if k == 0 else a.BONE,a.bold,0,w*.31-33)
-		dialog.text_at(x+w*.53,y,str(funds[k]),19,a.BONE,a.bold,2,w*.22)
-		dialog.text_at(x+w*.765,y,"+"+str(flows[k]),18,a.MINT if flows[k] else a.LOW,a.bold,2,w*.21)
-		dialog.text_at(x+w,y,str(limits[k]),18,a.GOLD if funds[k] > limits[k] else a.LOW,a.body,2,w*.21)
-	dialog.draw_line(Vector2(x,y+16),Vector2(x+w,y+16),a.LINE)
-	dialog.text_at(x,y+44,L.t("reserve.surplus"),17,a.BONE,a.body,0,w)
-	dialog.text_at(x,y+71,L.t("reserve.cost"),17,a.LOW,a.body,0,w)
+		var y := header + (46 + 79 * k if full else 38 * (k + 1))
+		dialog.icon(MATERIALS[k], x + 15, y - 8, 33 if full else 25)
+		dialog.text_at(x + 40, y, L.t(NAMES[k]), row_size, a.GOLD if k == 0 else a.BONE, a.bold, 0, w * .28 - 40)
+		dialog.text_at(count, y, _amount(funds[k]), row_size, a.BONE, a.bold, 2, w * .23)
+		dialog.text_at(income, y, "+" + str(flows[k]), row_size, a.MINT if flows[k] else a.LOW, a.bold, 2, w * .18)
+		dialog.text_at(x + w, y, str(limits[k]), row_size, a.GOLD if funds[k] > limits[k] else a.LOW, a.body, 2, w * .26)
+		if full:
+			var hint := "dev.limit_" if funds[k] > limits[k] else "dev."
+			dialog.text_at(x + 40, y + 29, L.t(hint + MATERIALS[k]), 19, a.LOW, a.body, 0, w - 40)
 	if full:
-		dialog.btn(Rect2(x,y+104,w*.43,48),"home",L.t("reserve.town"),false,18)
-		dialog.btn(Rect2(x+w*.45,y+104,w*.55,48),"progress",L.t("era.header"),true,18)
+		_note(a, x, b.position.y + 376, w, "science", "dev.surplus", "dev.keep")
+		_note(a, x, b.position.y + 452, w, "army", "dev.hire", "dev.hire_need")
+		dialog.btn(Rect2(x, b.end.y - 74, w, 54), "home", L.t("reserve.town"), false, 20)
+	else:
+		dialog.text_at(x, b.end.y - 52, L.t("dev.quick_surplus" if brief else "reserve.surplus"), 17, a.BONE, a.body, 0, w)
+		dialog.text_at(x, b.end.y - 25, L.t("dev.quick_hire" if brief else "reserve.cost"), 17, a.LOW, a.body, 0, w)
+
+
+func _note(a, x: float, y: float, width: float, icon: String, title: String, detail: String):
+	dialog.icon(icon, x + 15, y - 6, 32)
+	dialog.text_at(x + 40, y, L.t(title), 19, a.BONE, a.body, 0, width - 40)
+	dialog.text_at(x + 40, y + 28, L.t(detail), 18, a.LOW, a.body, 0, width - 40)
 
 
 func progress(a):
 	var g = a.game
 	var p: Dictionary = g.s.f[a.me]
-	var b: Rect2 = dialog.popup(a, L.t("era.header"), 768, 534)
-	var x := b.position.x + 36
-	var y := b.position.y + 102
-	var w := b.size.x - 72.
-	dialog.icon("era", x + 21, y - 6, 42)
-	dialog.text_at(x + 56,y,Ages.title(p.era),24,a.GOLD,a.head,0,262)
-	dialog.text_at(x+w,y,L.t("era.science") % [p.tech, Ages.threshold(p.era), Ages.rate(g,a.me)],18,a.BONE,a.bold,2,343)
-	a.draw_rect(dialog.box(Rect2(x,y+18,w,5)),Color("385150"))
-	a.draw_rect(dialog.box(Rect2(x,y+18,w*Ages.progress(g,a.me),5)),a.GOLD)
-	var current: String = L.t("era.boon" + str(p.era % 8)) if p.era else L.t("era.base")
-	dialog.text_at(x,y+55,L.t("era.benefit"),17,a.LOW,a.body,0,218)
-	dialog.text_at(x+w,y+55,current,18,a.BONE,a.bold,2,457)
-	dialog.text_at(x,y+86,L.t("era.next") % Ages.title(p.era+1),17,a.LOW,a.body,0,310)
-	dialog.text_at(x+w,y+86,L.t("era.boon"+str((p.era+1)%8)),18,a.MINT,a.bold,2,370)
+	var b := _side(a, true)
+	var x := b.position.x + 20
+	var y := b.position.y
+	var w := b.size.x - 40.
+	var info := Ages.forecast(g, a.me)
+	var duration: String = a.fmt(info.eta)
+	if info.eta >= 3600:
+		duration = "%d:%s" % [info.eta / 3600, a.fmt(info.eta % 3600)]
+	var col := w * .5 - 8
+	var next := x + w - col
+	dialog.text_at(x, y + 76, L.t("dev.now"), 18, a.LOW, a.body, 0, col)
+	dialog.icon("era", next + 10, y + 69, 23)
+	dialog.text_at(next + 28, y + 76, L.t("dev.eta") % duration, 18, a.LOW, a.body, 0, col - 28)
+	for i in 2:
+		var era: int = p.era + i
+		var left := x if i == 0 else next
+		var benefit := _benefit(era) if era else L.t("dev.first")
+		dialog.text_at(left, y + 103, Ages.title(era), 22, a.GOLD if i == 0 else a.BONE, a.bold, 0, col)
+		dialog.text_at(left, y + 128, benefit, 18, a.BONE if i == 0 else a.MINT, a.body, 0, col)
+	dialog.text_at(x, y + 164, L.t("dev.research") % [p.tech, Ages.threshold(p.era)], 20, a.BONE, a.bold, 0, 201)
+	dialog.text_at(x + 212, y + 164, L.t("dev.steady") % [info.steady, g.INCOME], 18, a.BONE, a.body, 0, 154)
+	dialog.text_at(x + w, y + 164, L.t("dev.collection") % [info.next_in, info.gain], 18, a.MINT, a.bold, 2, 139)
+	a.draw_rect(dialog.box(Rect2(x, y + 174, w, 6)), Color("385150"))
+	a.draw_rect(dialog.box(Rect2(x, y + 174, w * Ages.progress(g, a.me), 6)), a.GOLD)
+	var sources := PackedStringArray([L.t("dev.base") % Ages.BASE_RESEARCH])
+	for key in ["urban", "academies", "cards"]:
+		if info[key]:
+			sources.append(L.t("dev." + key) % info[key])
+	dialog.text_at(x, y + 204, "    ".join(sources), 18, a.BONE, a.body, 0, w)
+	if info.surplus or not info.cards:
+		var extra := L.t("dev.surplus_gain") % info.surplus if info.surplus else L.t("dev.other")
+		dialog.text_at(x, y + 227, extra, 18, a.MINT if info.surplus else a.LOW, a.body, 0, w)
+	dialog.text_at(x, y + 250, L.t("dev.academy"), 18, a.LOW, a.body, 0, w)
+	# Leave out a town goal that cannot fit on a small map. The capital
+	# and the Beacon cannot count as additional linked towns.
+	if info.target <= g.s.who.size() - 2:
+		dialog.text_at(x, y + 273, L.t("dev.accelerate") % [info.towns, info.target], 18, a.LOW, a.body, 0, w)
+	dialog.text_at(x, y + 308, L.t("dev.skills"), 23, a.BONE, a.head, 0, w - 170)
+	dialog.text_at(x + w - 35, y + 308, _amount(p.gold), 21, a.GOLD, a.bold, 2, 130)
+	dialog.icon("gold", x + w - 14, y + 301, 28)
 	for j in 3:
-		var row := y+118+j*93
-		var price := Ages.cost(p,j)
-		var ready: bool = p.gold >= price
-		dialog.draw_line(Vector2(x,row),Vector2(x+w,row),Color("344b4d"))
-		dialog.icon(["army","attack","defence"][j],x+20,row+46,38)
-		var label := L.t(BRANCHES[j])
-		if p.skills[j]:
-			label += "  " + L.t("era.rank") % p.skills[j]
-		dialog.text_at(x+55,row+36,label,21,a.BONE,a.bold,0,443)
-		dialog.text_at(x+55,row+65,L.t(DETAILS[j]),17,a.LOW,a.body,0,452)
-		var box := Rect2(x+w-172,row+19,172,54)
-		dialog.btn(box,"train_"+str(j),"",false,18,not ready)
-		var ink: Color = a.BONE if ready else a.LOW
-		dialog.text_at(box.position.x+12,row+53,L.t("era.train"),17,ink,a.bold,0,81)
-		dialog.icon("gold",box.end.x-65,row+46,23)
-		dialog.text_at(box.end.x-12,row+53,str(price),18,a.GOLD if ready else a.LOW,a.bold,2,38)
+		_training(a, Rect2(x, y + 319 + j * 91, w, 91), j)
+
+
+func _benefit(era: int) -> String:
+	var phase := era % Ages.NAMES.size()
+	match phase:
+		2: return L.t("dev.cover")
+		3: return L.t("dev.trade")
+		6: return L.t("dev.navy")
+	return L.t("era.boon" + str(phase))
+
+
+func _training(a, row: Rect2, branch: int):
+	var g = a.game
+	var p: Dictionary = g.s.f[a.me]
+	var info := Ages.training(g, a.me, branch)
+	var level: int = p.skills[branch]
+	var x := row.position.x
+	var y := row.position.y
+	var detail := ""
+	match branch:
+		0:
+			if info.next_recruits > info.recruits:
+				detail = L.t("dev.recruits") % [info.recruits, info.next_recruits]
+			else:
+				detail = L.t("dev.recruit_rank") % (level + 2)
+		1:
+			detail = L.t("dev.march")
+		2:
+			detail = L.t("dev.defended")
+	var change := L.t(DETAILS[branch]) % [info.before, info.after]
+	var box := Rect2(row.end.x - 151, y + 9, 151, 72)
+	var content := box.position.x - x - 52
+	dialog.icon(["army", "attack", "defence"][branch], x + 15, y + 20, 32)
+	dialog.text_at(x + 40, y + 27, L.t(BRANCHES[branch]), 21, a.BONE, a.bold, 0, 140)
+	dialog.text_at(x + 189, y + 27, L.t("era.rank") % level, 18, a.LOW, a.body, 0, content - 149)
+	dialog.text_at(x + 40, y + 52, change, 19, a.MINT, a.bold, 0, content)
+	dialog.text_at(x + 40, y + 76, detail, 18, a.BONE, a.body, 0, content)
+	var ready: bool = info.available and info.shortfall == 0
+	dialog.btn(box, "train_" + str(branch), "", false, 18, not ready)
+	var cx := box.get_center().x
+	var price := _amount(info.price)
+	var price_width := minf(102., price.length() * 15.)
+	dialog.icon("gold", cx - price_width * .5 - 3, y + 31, 25)
+	dialog.center(cx + 14, y + 38, price, 21, a.GOLD, a.bold, price_width)
+	var action := L.t("era.train")
+	if not ready:
+		action = L.t("dev.short") % _amount(info.shortfall) if info.available else L.t("dev.closed")
+	dialog.center(cx, y + 64, action, 19 if ready else 17, a.BONE if ready else a.LOW,
+		a.bold if ready else a.body, box.size.x - 12)

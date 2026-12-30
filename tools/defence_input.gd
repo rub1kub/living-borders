@@ -7,7 +7,7 @@ func shield() -> Vector2:
 	return Vector2(r.end.x - (r.size.x - 53.) / 8., r.get_center().y)
 
 
-func fixture():
+func fixture(wars := true):
 	var g = Game.new(143, app.chosen_world)
 	g.s.beacon = false
 	g.s.t = 34
@@ -30,6 +30,10 @@ func fixture():
 	for f in g.seats:
 		g.s.f[f].u = g.cap(f)
 	g.s.f[0].u = 6
+	if wars:
+		for f in range(1, g.seats):
+			if not g.act(0, Game.TREATY, f, g.treaties.WAR):
+				check(false, "Failed to declare war on %d" % f)
 	# Manual call-ups are the baseline. The automated cases enable it in the UI.
 	g.act(0, Game.GUARD, 0, 0)
 	app.game = g
@@ -173,7 +177,10 @@ func overlay_rally():
 	var g = await fixture()
 	check(g.act(3, Game.ATTACK, 1), "Attack during army review")
 	await frame()
+	await capture_frame("army_before_alert")
+	check(app.hit(shield()) == "army", "The reserve remains clickable during the warning")
 	await click(shield())
+	await capture_frame("army_during_alert")
 	check(app.popup == "army" and visible_button("rally1"), "Top warning above the army window")
 	await button("rally1")
 	check(
@@ -321,6 +328,199 @@ func funds(p) -> Vector3i:
 	return Vector3i(p.g, p.w, p.u)
 
 
+func declaration():
+	var g = Game.new(143, app.chosen_world)
+	g.s.t = 49
+	app.game = g
+	app.look_at_site(g.capital(1))
+	await frame()
+	check(not visible_button("declare_1") and not visible_button("confirm"),
+		"Opening peace blocks war and march")
+	g.s.beacon = true
+	g.s.t = g.open_at - 12
+	g.s.next = g.open_at + 30
+	check(g.act(0, Game.SETTLE, 3), "Settle beside the empty Beacon")
+	await advance(g, g.open_at)
+	app.look_at_site(Game.BEACON)
+	await frame()
+	check(visible_button("confirm") and not app.combat.shown.is_empty() and g.s.wars.is_empty(),
+		"Unowned Beacon can be claimed without starting a war")
+	g = await fixture(false)
+	var p = g.s.f[0]
+	var initial := funds(p)
+	var treaty: int = g.edge(0, 1)
+	app.look_at_site(5)
+	await frame()
+	check(visible_button("bridgehead") and visible_button("declare_1")
+			and visible_button("talk1") and not visible_button("confirm") and app.combat.shown.is_empty(),
+		"Neutral capital has a peaceful approach, diplomacy and separate declaration")
+	app.look_at_site(3)
+	await frame()
+	check(not visible_button("bridgehead") and not visible_button("confirm")
+			and not visible_button("march_less") and not g.act(0, Game.ATTACK, 3),
+		"Neutral towns never quote a march")
+	g.s.truce[treaty] = g.s.t + 10
+	await frame()
+	check(not visible_button("declare_1") and visible_button("talk1") and not visible_button("confirm"),
+		"Truce blocks declaration but keeps talks available")
+	g.s.truce.erase(treaty)
+	g.s.alliances[treaty] = [0, 1, g.s.t + 50]
+	await frame()
+	check(not visible_button("declare_1") and not visible_button("confirm") and visible_button("talk1"),
+		"Alliance also blocks aggression")
+	g.s.alliances.erase(treaty)
+	await frame()
+	var first := Vector2.INF
+	for b in app.buttons:
+		if b[1] == "declare_1":
+			first = b[0].get_center()
+	if not check(first.is_finite(), "First declaration step reachable"):
+		return
+	await click(first)
+	check(app.war_prompt == 1 and visible_button("war_back") and app.hit(first) == "war_back"
+			and not g.at_war(0, 1) and funds(p) == initial,
+		"Double tap cannot declare war")
+	await click(first)
+	check(app.war_prompt == -1 and not g.at_war(0, 1), "Cancellation keeps neutrality")
+	await button("close")
+	await button("normal")
+	await drag_path(PackedVector2Array([app.sea.screen(g.positions[2]), app.sea.screen(g.positions[3])]))
+	check(app.selected == 3 and app.march_origin == 2 and visible_button("declare_1")
+			and not app.sketching and not app.quote and funds(p) == initial,
+		"Dragging into a neutral town selects a staging town without attacking or buying land")
+	await button("declare_1")
+	await button("declare_1")
+	check(g.at_war(0, 1) and app.war_prompt == -1 and visible_button("confirm")
+			and not visible_button("declare_1") and not g.job_at(3) and funds(p) == initial,
+		"Confirmed declaration does not spend troops or send an expedition")
+	var planned = g.rate(0, 3, Game.ATTACK, app.assault_extra, 2)
+	check(g.route(0, 3) != 2 and app.combat.shown == g.march_terms(3, planned),
+		"Declaration keeps the selected origin instead of another adjacent town")
+	await button("confirm")
+	check(g.job_at(3).get("a", -1) == 2, "Expedition starts at the selected town")
+
+
+func _finger(index: int, p: Vector2, down: bool):
+	var e := InputEventScreenTouch.new()
+	e.position = root.get_final_transform() * app.get_global_transform_with_canvas() * p
+	e.index = index
+	e.pressed = down
+	Input.parse_input_event(e)
+	await frame()
+
+
+func drawing_and_marching():
+	await button("normal")
+	app.close_panel()
+	var g = await fixture(false)
+	var p = g.s.f[0]
+	var initial := funds(p)
+	var ward: Vector2 = g.positions[3]
+	var ring := PackedVector2Array()
+	for delta in [Vector2(-10,-10), Vector2(10,-10), Vector2(10,10), Vector2(-10,10), Vector2(-10,-10)]:
+		ring.append(app.sea.screen(ward + delta))
+	await drag_path(ring)
+	check(visible_button("claim_city") and not visible_button("claim_ok") and not app.quote.cells
+		and app.quote.town == 3 and not app.net.play_claim(app.line_points), "A foreign plot suggests its town without claiming it")
+	await capture_frame("blocked_plot")
+	await button("claim_city")
+	check(app.selected == 3 and visible_button("declare_1") and not g.s.wars and funds(p) == initial,
+		"Following the suggestion spends nothing and starts no war")
+	await button("close")
+	check(g.act(1, Game.TREATY, 0, g.treaties.WAR), "Opponent declares a war")
+	app.observe()
+	var expiry: float = app._war_until
+	check(expiry > app.time and app._war_message.contains(g.country(1)), "War notice names the aggressor")
+	await frame()
+	app.observe()
+	check(expiry == app._war_until, "Repeated updates cannot replay the declaration")
+	await capture_frame("war_notice")
+	await drag_path(ring)
+	check(visible_button("claim_city") and not visible_button("claim_ok") and not app.net.play_claim(app.line_points),
+		"War alone never grants a province")
+	await key(KEY_ESCAPE)
+	await button("normal")
+	var a: Vector2 = app.sea.screen(g.positions[2])
+	var b: Vector2 = app.sea.screen(ward)
+	var line := PackedVector2Array([a, a.lerp(b, .5), b])
+	var end: Vector2 = await begin_drag_path(line)
+	check(app.march.source == 2 and app.march.target == 3 and not app.march._shown.is_empty(),
+		"Release price and route are visible before ordering a march")
+	await frame()
+	var district: PackedInt32Array = app.sea.battle.preview(app.sea)
+	check(not district.is_empty() and district == g.frontier.capture_preview(g, 3, 0),
+		"A held order highlights exactly the district won by this march")
+	await capture_frame("march_quote")
+	await key(KEY_ESCAPE)
+	await end_drag_path(end)
+	check(app.march.source < 0 and not app.quote and not app.sketching and not g.job_at(3)
+		and funds(p) == initial, "Esc cancels a held march and the pending brush")
+	end = await begin_drag_path(line)
+	check(g.act(0, Game.TREATY, 3, g.treaties.WAR), "A second real war exists")
+	g.s.who[3] = 3
+	await frame()
+	await end_drag_path(end)
+	check(not g.job_at(3) and funds(p) == initial, "Never redirect a held march to a new owner")
+	g.s.who[3] = 1
+	await frame()
+	# A second finger means zoom, even if the first finger is over a live target.
+	await _finger(0, a, true)
+	var touch := InputEventScreenDrag.new()
+	touch.index = 0
+	touch.position = root.get_final_transform() * app.get_global_transform_with_canvas() * b
+	touch.relative = root.get_final_transform().basis_xform(b - a)
+	Input.parse_input_event(touch)
+	await frame()
+	check(app.march.target == 3, "Touch shows the same march preview")
+	await _finger(1, a, true)
+	await _finger(0, b, false)
+	await _finger(1, a, false)
+	check(not app.pinch and app.march.source < 0 and not app.sketching and not app.quote
+		and not g.job_at(3) and funds(p) == initial, "A second finger cancels instead of sending troops")
+	await create_timer(.55).timeout
+	end = await begin_drag_path(line)
+	var displayed: PackedInt64Array = app.march._shown
+	if check(displayed.size() == 10, "A fresh quote is displayed after the pinch"):
+		await end_drag_path(end)
+		check(g.job_at(3).get("a", -1) == 2 and p.u == initial.z - displayed[3]
+			and not app.quote and not app.sketching, "Releasing the drag sends the displayed squads exactly once")
+		check(g.s.who[3] == 1 and g.s.land[g.frontier.grid.index_of(ward)] == 2, "The defender keeps the town during the march")
+	else:
+		await key(KEY_ESCAPE)
+		await end_drag_path(end)
+
+
+func march_panel():
+	var g = await fixture()
+	var original: Vector2i = root.size
+	var settings: Dictionary = app.options.duplicate()
+	root.size = Vector2i(960, 540)
+	await frame()
+	for lang in ["ru", "en"]:
+		for limits in [[65, 90], [80, 100], [110, 115]]:
+			app.options.language = lang
+			app.options.ui = limits[0]
+			app.options.text = limits[1]
+			app.apply_options()
+			app.look_at_site(3)
+			await frame()
+			var offer = g.rate(0, 3, Game.ATTACK, app.assault_extra)
+			check(visible_button("confirm") and visible_button("talk1") and visible_button("march_less")
+					and app.combat.shown == g.march_terms(3, offer),
+				"Small-screen march controls %s %d/%d" % [lang, limits[0], limits[1]])
+		var words = ["1 отряд", "2 отряда", "5 отрядов", "11 отрядов", "21 отряд"] if lang == "ru" else [
+			"1 squad", "2 squads", "5 squads", "11 squads", "21 squads"
+		]
+		var counts := [1, 2, 5, 11, 21]
+		for n in counts.size():
+			check(app.combat._squads(counts[n]) == words[n], "Squad count " + words[n])
+	app.options = settings
+	root.size = original
+	app.apply_options()
+	await frame()
+	await button("close")
+
+
 func expedition(site: int, extra: int):
 	var g = await fixture()
 	await button("normal")
@@ -419,7 +619,7 @@ func expedition(site: int, extra: int):
 			and battle.units == q.u
 			and battle.power == q.power
 			and battle.end == g.s.t + q.time
-			and battle.clash == battle.end - 6
+			and battle.clash == battle.end - Game.CLASH_SECONDS
 			and funds(p) == initial - funds(q)
 		),
 		"Expedition launches with the quoted strength, cost and clock"
@@ -438,6 +638,12 @@ func changing_march():
 	p.u = 6
 	var regular = g.rate(0, 5, Game.ATTACK)
 	var siege = g.rate(0, 5, Game.ATTACK, Game.SIEGE)
+	p.artillery = 1
+	var mobile = g.rate(0, 5, Game.ATTACK, Game.SIEGE)
+	var strength: String = app.L.t("combat.siege") % siege.siege + "   " + app.L.t("combat.guns") % Game.Muster.SUPPORT
+	check(mobile.mobile == 1 and app.combat._support(mobile) == strength and p.artillery == 1,
+		"Mobile artillery shown once, still unspent during preview")
+	p.artillery = 0
 	check(siege.power == 8 and small.power == siege.power and small.w == siege.w
 		and siege.u == 5 and regular.u == 6 and regular.power == 6 and regular.w < siege.w,
 		"One more squad cannot remove the siege or its timber-free alternative")
@@ -689,6 +895,9 @@ func run():
 	await district_defence(false)
 	await district_defence(true)
 	await reserves()
+	await declaration()
+	await drawing_and_marching()
+	await march_panel()
 	await expedition(3, 2)
 	await expedition(16, 1)
 	await changing_march()

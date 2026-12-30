@@ -176,7 +176,7 @@ func claim_on_continents() -> bool:
 		(
 			gained == 56
 			and app.claim_preview.size() == gained
-			and app.quote.towns.is_empty()
+			and app.quote.town == -1 and app.game.count(app.me) == 1
 			and app.quote.err.is_empty()
 		),
 		"Контур без городов, ожидается 56 клеток, расчёт %d, выделено %d" % [gained, app.claim_preview.size()]

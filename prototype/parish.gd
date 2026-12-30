@@ -1,6 +1,7 @@
 extends RefCounted
 ## The first six work sites match Hearth.role. The housing lots fill outwards.
 const H = preload("res://hearth.gd")
+const Units = preload("res://sprite_scale.gd")
 const WORK = ["stack", "logs", "wagon", "market", "fire", "hive", "well"]
 const OUTBOUND = [0, 5, 5, 1, 2, 0]
 const RETURNING = [3, 4, 5, 1, 2, 0]
@@ -13,16 +14,22 @@ const LAYOUT = [
 	Vector2(40, 29),
 	Vector2(-23, 10)
 ]
-const WIDTHS = [8, 7, 8, 10, 4, 6, 6]
+const WIDTHS = [8, 6, 6, 9, 4, 4, 5]
 # Reserve the actual bends of the roads and the lanes walked by residents.
 # Each bit is one possible centre of a house, expanded for half its footprint.
 const SIDE := 84
 const AREA := Rect2i(0, 0, SIDE * 2 + 1, SIDE * 2 + 1)
-const LOT := Vector2i(6, 5)
+const LOT := Units.LOT
+const ROAD_GAP := LOT + Vector2i(3, 3)
 const LIMIT := 21
-const SHIFTS := [Vector2i.ZERO, Vector2i(0, -4), Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4)]
+const SHIFTS := [
+	Vector2i.ZERO, Vector2i(0, -4), Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4),
+	Vector2i(-5, 5), Vector2i(5, 5), Vector2i(5, -5), Vector2i(-5, -5)
+]
 
 var art = {}
+var _bounds := {}
+var _houses_by_texture := {}
 var spots = []
 var _offsets: Array[Vector2] = []
 var _extra: Array[Vector2] = []
@@ -33,6 +40,7 @@ var _works := 0
 var _bay: Image
 var _dry_bay := BitMap.new()
 var actors = []
+var _foreground := []
 var tick := 0.
 var dusk := 0.
 
@@ -59,13 +67,21 @@ func _load_art():
 		for k in 2:
 			var s = "villager%d_%d" % [j, k]
 			art[s] = load("res://art/craft/" + s + ".png")
+	for key in art:
+		var size: Vector2 = Units.PERSON if key.begins_with("villager") else Units.PROPS.get(key, art[key].get_size())
+		_bounds[key] = Units.bounds(Vector2.ZERO, size)
 
 
 func setup(sea):
 	spots.clear()
 	actors.clear()
+	_foreground.clear()
 	if art.is_empty():
 		_load_art()
+		# Shared by regular shipments, settling convoys and travelling camps.
+		sea.sprites.cart = Units.cart(sea.sprites.cart)
+		for key in ["person0", "person1"]:
+			sea.sprites[key] = Units.guard(sea.sprites[key])
 	spots.resize(sea.sites.size())
 	_routes.clear()
 	_revision = -1
@@ -82,10 +98,10 @@ func setup(sea):
 		for y in [12, 24, 36, 48, 0, -12]:
 			for x in [0, -14, 14, -28, 28, -42, 42, -56, 56]:
 				_extra.append(Vector2(x, y))
-		for row in range(-6, 7):
-			for col in range(-5, 6):
-				var q := Vector2i(col * 14 + posmod(row * 5, 9) - 4, row * 12)
-				if q.length_squared() < 76 * 76:
+		for row in range(-4, 5):
+			for col in range(-4, 5):
+				var q := Vector2i(col * 18 + posmod(row * 7, 13) - 6, row * 18)
+				if q.length_squared() < SIDE * SIDE:
 					_blocks.append(q)
 		_blocks.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
 
@@ -195,7 +211,7 @@ func _streets(sea, p: Vector2, roads: Array, occupied: Array) -> BitMap:
 			var steps := maxi(1, ceili(a.distance_to(b) / 4.))
 			for n in steps + 1:
 				var xy := Vector2i(a.lerp(b, float(n) / steps).round()) - origin
-				_block(mask, Rect2i(xy - Vector2i(9, 8), Vector2i(19, 17)))
+				_block(mask, Rect2i(xy - ROAD_GAP, ROAD_GAP * 2 + Vector2i.ONE))
 	var area := Rect2(origin, AREA.size)
 	if _revision != sea.model.plot_revision:
 		_route_index(sea)
@@ -209,7 +225,7 @@ func _streets(sea, p: Vector2, roads: Array, occupied: Array) -> BitMap:
 		var length: int = route.steps
 		for k in range(maxi(0, at - 136), mini(length, at + 136) + 1, 4):
 			var point: Vector2 = sea._path_point(route, float(k) / length)
-			_block(mask, Rect2i(Vector2i(point) - origin - Vector2i(9, 8), Vector2i(19, 17)))
+			_block(mask, Rect2i(Vector2i(point) - origin - ROAD_GAP, ROAD_GAP * 2 + Vector2i.ONE))
 	return mask
 
 
@@ -226,6 +242,10 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 		var center := step + Vector2i(0, posmod(step.x + i, 3) - 1)
 		for shift in SHIFTS:
 			var index: Vector2i = center + shift + Vector2i(SIDE, SIDE)
+			# Sea culls towns beyond an 85-pixel camera margin. Keep the
+			# entire silhouette and the path below the sill inside it.
+			if absi(index.x - SIDE) > SIDE - LOT.x or absi(index.y - SIDE) > SIDE - LOT.y - 1:
+				continue
 			if mask.get_bitv(index):
 				continue
 			var q: Vector2 = p + Vector2(center + shift)
@@ -241,7 +261,9 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 				== sea.Landscape.ROCK
 			):
 				continue
-			var door := q + Vector2(0, 6)
+			var door := q + Vector2(0, LOT.y + 1)
+			if not solid(sea, i, door):
+				continue
 			var next := p + Vector2.DOWN * 4
 			for point in homes:
 				if door.distance_squared_to(point) < door.distance_squared_to(next):
@@ -256,7 +278,7 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 						break
 			paths.append(lane)
 			homes.append(door)
-			_block(mask, Rect2i(index - Vector2i(12, 10), Vector2i(25, 21)))
+			_block(mask, Rect2i(index - LOT * 2, LOT * 4 + Vector2i.ONE))
 			break
 		# Keep four dry, unoccupied garden lots after the last possible home.
 		if homes.size() >= LIMIT + 4:
@@ -266,18 +288,21 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 	# Leave the skyline around the capital free for its standard and name.
 	if i in sea.map_data.capitals:
 		occupied.append(Rect2(p - Vector2(38, 71), Vector2(76, 35)))
-	plan.pennants = _pennants(homes, occupied, side)
+	plan.pennants = _pennants(homes, occupied, side, p)
 
 
 # Retain only the lots, never their owner's colours. A newly captured town
 # changes flags on the same frame as the keep, without rebuilding the street.
-func _pennants(homes: PackedVector2Array, occupied: Array, side: float) -> PackedInt32Array:
+func _pennants(homes: PackedVector2Array, occupied: Array, side: float, origin: Vector2) -> PackedInt32Array:
 	var chosen := PackedInt32Array()
+	var frame := Rect2(origin - Vector2(SIDE, SIDE), Vector2(AREA.size))
 	for lot in mini(LIMIT, homes.size()):
 		if lot % 5 == 0 or chosen.size() > lot / 11:
 			continue
 		var door := homes[lot]
-		var air := Rect2(door + Vector2(-11 if side < 0 else -1, -21), Vector2(12, 10))
+		var air := Rect2(door + Vector2(-11 if side < 0 else -1, -23), Vector2(12, 12))
+		if not frame.encloses(air):
+			continue
 		var free := true
 		for box in occupied:
 			if air.intersects(box):
@@ -289,7 +314,7 @@ func _pennants(homes: PackedVector2Array, occupied: Array, side: float) -> Packe
 			if other == lot:
 				continue
 			var q := homes[other]
-			if air.intersects(Rect2(q - Vector2(6, 11), Vector2(12, 11))) or (
+			if air.intersects(Rect2(q - Vector2(LOT.x, 2 * LOT.y + 1), Vector2(LOT * 2))) or (
 				other in chosen and q.distance_squared_to(door) < 32 * 32
 			):
 				free = false
@@ -338,7 +363,9 @@ func _place(sea, i):
 	var occupied := []
 	for work in sea.model.s.get("works", []):
 		if p.distance_squared_to(work.pos) < 110. * 110.:
-			occupied.append(Rect2(work.pos - Vector2(14, 26), Vector2(28, 29)))
+			var tall: bool = work.kind == sea.model.Works.FORT
+			var height := 46 if tall else 32
+			occupied.append(Rect2(work.pos - Vector2(17, height), Vector2(34, height + 6)))
 	for j in WORK.size():
 		var offset: Vector2 = LAYOUT[j]
 		offset.x *= mirror
@@ -346,7 +373,7 @@ func _place(sea, i):
 			offset *= Vector2(1.19, 1.1)
 		var target := (p + offset).round()
 		var width: int = WIDTHS[j]
-		var height: int = [11, 7, 9, 14, 8, 9, 13][j]
+		var height: int = _bounds["fire0" if j == 4 else WORK[j]].size.y
 		var placed := Vector2.INF
 		var road := PackedVector2Array()
 		for attempt in _offsets.size() + _extra.size():
@@ -417,16 +444,17 @@ func _place(sea, i):
 
 
 func img(sea, key, pt, flip = false, tint = Color.WHITE):
-	var tex = art[key]
-	var p = (pt - Vector2(floor(tex.get_width() * .5), tex.get_height())).round()
+	var tex: Texture2D = art[key]
+	var rect: Rect2 = _bounds[key]
+	rect.position += pt.round()
 	if flip:
-		sea.draw_texture_rect(tex, Rect2(p, Vector2(-tex.get_width(), tex.get_height())), false, tint)
-	else:
-		sea.draw_texture(tex, p, tint)
+		rect.size.x *= -1
+	sea.draw_texture_rect(tex, rect, false, tint)
 
 
 func begin(sea):
 	actors.clear()
+	_foreground.clear()
 	if spots.size() != sea.sites.size():
 		spots.resize(sea.sites.size())
 	var works: Array = sea.model.s.get("works", [])
@@ -465,20 +493,19 @@ func _field(sea, q: Vector2, phase: float):
 func _stock(sea, v, q: Vector2, k: int):
 	var count: int = v.work[k]
 	var full: int = mini(v.gifts[k], 2)
-	var base := q + Vector2(-5, 0)
+	var base := q + Vector2(-4, 0)
 	for n in count:
 		var a := base + Vector2(0, -n * 2)
-		sea.draw_rect(Rect2(a, Vector2(6, 2)), Color("5e3829") if k else Color("946229"))
-		sea.line(a, a + Vector2(5, 0), Color("c08b53") if k else Color("f5cb65"))
+		sea.draw_rect(Rect2(a, Vector2(5, 2)), Color("5e3829") if k else Color("946229"))
+		sea.line(a, a + Vector2(4, 0), Color("c08b53") if k else Color("f5cb65"))
 		sea.draw_rect(
 			Rect2(a + Vector2(4 if k else 2, 0), Vector2(1, 2)), Color("f5d797") if k else Color("86572e")
 		)
 	for n in full:
-		var a := base + Vector2(6, -4 - 4 * n)
-		sea.draw_rect(Rect2(a, Vector2(5, 5)), Color("482e23"))
-		sea.draw_rect(Rect2(a + Vector2.ONE, Vector2(3, 3)), Color("ac7347") if k else Color("e0b564"))
-		sea.draw_rect(Rect2(a + Vector2(1, 1), Vector2(3, 1)), Color("f0d690"))
-		sea.draw_rect(Rect2(a + Vector2(2, 1), Vector2(1, 3)), Color("806039"))
+		var a := base + Vector2(5, -3 - 3 * n)
+		sea.draw_rect(Rect2(a, Vector2(4, 4)), Color("482e23"))
+		sea.draw_rect(Rect2(a + Vector2.ONE, Vector2(2, 2)), Color("ac7347") if k else Color("e0b564"))
+		sea.draw_rect(Rect2(a + Vector2.ONE, Vector2(2, 1)), Color("f0d690"))
 
 
 func _yard_ground(sea, i, plan, stage, v):
@@ -582,30 +609,33 @@ func _houses(sea, i, plan, stage, back, elapsed):
 		var building: bool = lot >= plan.built and age < 5.
 		if building and age < 0.:
 			continue
-		sea.line(q + Vector2(-5, 1), q + Vector2(6, 1), Color("bb8c55ab"), 2)
-		sea.line(q + Vector2(-5, 0), q + Vector2(5, 0), Color("2834288a"), 2)
-		var rect := Rect2(q - Vector2(6, 10), Vector2(12, 10))
+		sea.line(q + Vector2(-6, 1), q + Vector2(7, 1), Color("bb8c55ab"), 2)
+		sea.line(q + Vector2(-6, 0), q + Vector2(6, 0), Color("2834288a"), 2)
 		var chimney := Vector2.ZERO
 		var kind := 4
 		if stage >= 2 and (lot % 4 == 0 or (stage == 3 and lot % 4 == 1)):
-			chimney = Vector2(2, -9)
+			chimney = Vector2(3, -15)
 		else:
 			kind = (lot * 3 + i + lot / 4) % 4
 			if kind in [0, 2]:
-				chimney = Vector2(2 if kind == 0 else -1, -9)
+				chimney = Vector2(3 if kind == 0 else -2, -14)
 		var tex: Texture2D = owner if kind == 4 else art["hut" + str(kind)]
 		if plan.sets:
 			tex = sea.card_style.cottage(sea, plan.sets, kind, tex)
+		if not _houses_by_texture.has(tex):
+			_houses_by_texture[tex] = Units.house(tex, kind == 4)
+		tex = _houses_by_texture[tex]
+		var rect := Units.bounds(q, tex.get_size())
 		if building:
 			raise_frame(sea, tex, rect, age / 5.)
 			continue
-		sea.draw_texture_rect(tex, rect, false)
 		if sea.detail >= 1.2 and lot in plan.pennants:
-			sea.roof_flag(q - Vector2(0, 9), f)
+			sea.roof_flag(q - Vector2(0, 12 if kind == 4 else 10), f)
+		sea.draw_texture(tex, rect.position)
 		if dusk > 0. and plan.lit > 0. and lot % 4 != 2:
 			var glow := smoothstep(.04, .72, dusk - fposmod(lot * .33 + i * .17, .34)) * float(plan.lit)
 			if glow > 0.:
-				var window := q + Vector2(2 if kind in [1, 3] else -2, -3)
+				var window := q + Vector2([2, 3, -3, 3, -4][kind], -5)
 				sea.day._glow(sea, window, 7, glow * .46)
 				sea.draw_rect(Rect2(window, Vector2(1, 2)), Color(1., .85, .47, glow))
 		if quiet and sea.detail >= 1.6 and chimney != Vector2.ZERO and lot % 5 == 0:
@@ -635,30 +665,34 @@ func yard(sea, i, back):
 			continue
 		if sea.detail < 1.05 and j in [2, 5, 6]:
 			continue
-		sea.line(q - Vector2(3, 0), q + Vector2(5, 0), Color("1d302988"), 2.)
-		if j == 4:
-			if dusk > 0.:
-				sea.day._glow(sea, q - Vector2(0, 3), 17, .73 * dusk * plan.lit)
-			img(
-				sea,
-				"fire" + str(int(tick * 5 + i) % 3),
-				q,
-				false,
-				Color.WHITE if v.alert < 0 else Color("9b8070")
-			)
-		elif j == 3 and (stage == 0 or v.alert >= 0):
-			# An open counter before the first deliveries, or a folded stall in an alarm.
-			sea.draw_texture_rect_region(
-				art.market, Rect2(q - Vector2(9, 6), Vector2(19, 6)), Rect2(0, 8, 19, 6)
-			)
+		if back:
+			_mark(sea, i, j, q)
 		else:
-			img(sea, WORK[j], q)
-			if j == 3 and dusk > 0.:
-				sea.day._glow(sea, q - Vector2(0, 5), 12, .53 * dusk * plan.lit)
-		if sea.detail >= 1.5 and j < 2:
-			_stock(sea, v, q + Vector2(0, 2), j)
+			_foreground.append([q, -1, i, j])
 	if not back:
 		_residents(sea, i, plan, v)
+
+
+func _mark(sea, i: int, j: int, q: Vector2):
+	var v: Dictionary = sea.model.s.villages[i]
+	var w := mini(WIDTHS[j] - 1, 5)
+	sea.line(q - Vector2(w, 0), q + Vector2(w, 0), Color("1d302988"))
+	if j == 4:
+		if dusk > 0.:
+			sea.day._glow(sea, q - Vector2(0, 3), 17, .73 * dusk * spots[i].lit)
+		img(sea, "fire" + str(int(tick * 5 + i) % 3), q, false,
+			Color.WHITE if v.alert < 0 else Color("9b8070"))
+	elif j == 3 and (H.stage(v) == 0 or v.alert >= 0):
+		# Keep the counter on the same sill when the awning folds.
+		sea.draw_texture_rect_region(
+			art.market, Rect2(q - Vector2(8, 5), Vector2(16, 5)), Rect2(0, 8, 19, 6)
+		)
+	else:
+		img(sea, WORK[j], q)
+		if j == 3 and dusk > 0.:
+			sea.day._glow(sea, q - Vector2(0, 5), 12, .53 * dusk * spots[i].lit)
+	if sea.detail >= 1.5 and j < 2:
+		_stock(sea, v, q + Vector2(0, 2), j)
 
 
 func _residents(sea, i, plan, v):
@@ -668,9 +702,9 @@ func _residents(sea, i, plan, v):
 		return
 	var leaving: bool = not alarm and v.safe >= 0 and elapsed < 1.8
 	var work_time: float = floorf(tick) if alarm else tick
-	for h in v.n:
-		if sea.detail < 1. and h >= 3 or sea.detail < 1.45 and h >= 6:
-			continue
+	var visible := PackedVector2Array()
+	var limit: int = 3 if sea.detail < 1. else 6 if sea.detail < 1.45 else v.n
+	for h in mini(limit, v.n):
 		var role: int = H.role(v, h)
 		var road: PackedVector2Array = plan.roads[role]
 		if road.is_empty():
@@ -701,6 +735,16 @@ func _residents(sea, i, plan, v):
 			delta = Vector2.ZERO
 		var end := road[k + 1] + (delta if k == 1 else Vector2.ZERO)
 		var pt := road[k].lerp(end, u * 2. - k).round()
+		# Several shifts can reach the same doorstep in a single tick. Keep
+		# the leading silhouette there until there is room for the next one.
+		var free := true
+		for other in visible:
+			if pt.distance_squared_to(other) < 14.:
+				free = false
+				break
+		if not free or not solid(sea, i, pt):
+			continue
+		visible.append(pt)
 		var face_left := (end.x < road[k].x) != inward
 		if end.x == road[k].x:
 			face_left = (road[2].x < road[0].x) != inward
@@ -709,8 +753,6 @@ func _residents(sea, i, plan, v):
 				face_left = delta.y * (-1 if h % 4 < 2 else 1) > 0
 			else:
 				face_left = role != 0 and plan.marks[role].x < pt.x
-		if not solid(sea, i, pt):
-			continue
 		var loaded := returning and a < .94 and not alarm
 		var skin: int = RETURNING[role] if loaded else OUTBOUND[role]
 		var step := int(tick * (8 if alarm or role == 4 else 5) + h) % 2 if moving else 0
@@ -722,32 +764,34 @@ func _hands(sea, unit):
 	var action: int = unit[6]
 	var side := -1 if unit[3] else 1
 	var beat: float = fposmod(tick * 1.3 + unit[5] * .17, 1.)
-	var hand: Vector2 = unit[0] + Vector2(side * 3, -3)
+	var hand: Vector2 = unit[0] + Vector2(side * 2, -2)
 	match action:
 		0, 1, 2, 3:
-			var end := hand + Vector2(side * 2, roundf(2. * sin(beat * TAU)))
-			var joint := hand - Vector2(side, 0)
-			sea.draw_rect(Rect2(joint, Vector2(2, 1)), Color("d59a62"))
-			sea.draw_rect(Rect2(hand, Vector2(1, 2)), Color("f6c08a"))
-			sea.draw_rect(Rect2((hand + end) * .5, Vector2(2, 2)), Color("f6c08a"))
+			var end := hand + Vector2(side, roundf(sin(beat * TAU)))
+			sea.line(hand - Vector2(side, 0), end, Color("f6c08a"))
 			if action in [1, 2]:
 				sea.line(end, end + Vector2(side, -2), Color("52362b"))
-				sea.line(end + Vector2(-1, -2), end + Vector2(2, -2), Color("a6b3a7"))
+				sea.line(end + Vector2(0, -2), end + Vector2(side * 2, -2), Color("a6b3a7"))
 		5:
-			var bee := hand + Vector2(4 * sin(beat * PI * 2), -6 + cos(beat * TAU)).round()
+			var bee := hand + Vector2(3 * sin(beat * TAU), -5 + cos(beat * TAU)).round()
 			sea.draw_rect(Rect2(bee, Vector2(2, 1)), Color("4a3424"))
 			sea.draw_rect(Rect2(bee, Vector2.ONE), Color("f6d15a"))
 		6:
-			sea.draw_rect(Rect2(hand - Vector2.ONE, Vector2(3, 3)), Color("8b4b26"))
-			sea.draw_rect(Rect2(hand - Vector2.ONE, Vector2(2, 2)), Color("ffbd30"))
-			sea.line(hand + Vector2(-1, -2), hand + Vector2(2, -2), Color("ffe3a3"))
+			sea.draw_rect(Rect2(hand - Vector2.ONE, Vector2(2, 2)), Color("8b4b26"))
+			sea.draw_rect(Rect2(hand - Vector2.ONE, Vector2(2, 1)), Color("ffbd30"))
 
 
 func finish(sea):
-	actors.sort_custom(func(a, b): return a[0].y < b[0].y)
-	for unit in actors:
+	# A walker behind the well or market disappears under its roof and
+	# emerges at the front. Keep props out of the public resident list.
+	_foreground.append_array(actors)
+	_foreground.sort_custom(func(a, b): return a[0].y < b[0].y)
+	for unit in _foreground:
+		if unit[1] == -1:
+			_mark(sea, unit[2], unit[3], unit[0])
+			continue
 		var p = unit[0]
-		sea.line(p - Vector2(2, 0), p + Vector2(3, 0), Color("253c2f98"), 2)
+		sea.line(p - Vector2(2, 0), p + Vector2(2, 0), Color("253c2f98"))
 		img(sea, "villager%d_%d" % [unit[1], unit[2]], p, unit[3])
 		if unit[6] >= 0 and sea.detail >= 1.5:
 			_hands(sea, unit)

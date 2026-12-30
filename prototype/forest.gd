@@ -8,6 +8,7 @@ const HEIGHT := 31
 const TAG := &"_forest_depth"
 const SHADER := """
 uniform sampler2D forest_depth : filter_nearest, repeat_disable;
+uniform sampler2D forest_rgb : filter_nearest, repeat_disable;
 uniform ivec2 forest_corner;
 uniform vec4 forest_air = vec4(0.0);
 
@@ -19,35 +20,79 @@ int branch(ivec2 px) {
 	return int(round(texelFetch(forest_depth, u, 0).r * 255.0));
 }
 
-// The same travelling gust as Weather.wind(). Roots stay planted. Only
-// sample the upstream branch if it can reach this pixel.
+// The low byte remains the original species + height for actor occlusion.
+// Bit 8 identifies the selected sample. Bits 9..14 are the other sample's
+// coverage (0 to 1/2), keeping even the highest tag below 32768.
+const int UPWIND = 256;
+const float COVERAGE = 126.;
+const vec3 LUMA = vec3(.23, .66, .11);
+
 ivec2 foliage(vec2 world, out int depth) {
 	ivec2 p = ivec2(floor(world));
+	float radius = clamp(.6 * fwidth(world.x), .08, .5);
 	depth = 0;
 	if (forest_air.w <= 0.0) { return p; }
 	depth = branch(p);
-	float side = forest_air.x;
-	if (side == 0.0) { return p; }
+	float side = sign(forest_air.x);
+	if (side == 0.0 || depth >= 224) { return p; }
 	ivec2 upwind = p - ivec2(int(side), 0);
 	int next_leaf = branch(upwind);
-	if (depth >= 224 || next_leaf >= 224) { return p; }
+	if (next_leaf >= 224) { return p; }
 	float h = float(max(depth & 31, next_leaf & 31));
-	if (h > 2.0) {
+	if (h > 3.0) {
 		float phase = forest_air.y - side * float(p.x) * .024 - float(p.y) * .014;
 		float gust = .5 + .32 * sin(phase) + .18 * sin(phase * 1.63 + forest_air.z);
-		float sway = (.18 + .82 * gust) * smoothstep(2., 11., h);
-		if (int(floor(world.x - side * sway)) != p.x) {
-			depth = next_leaf;
+		float sway = abs(forest_air.x) * (.18 + .82 * gust) * smoothstep(3., 12., h);
+		float u = side > 0. ? fract(world.x) : 1. - fract(world.x);
+		float coverage = smoothstep(max(0., u - radius), min(1., u + radius), sway);
+		if (coverage > .5) {
+			depth = next_leaf | UPWIND | (int(round((1. - coverage) * COVERAGE)) << 9);
 			return upwind;
 		}
+		depth |= int(round(coverage * COVERAGE)) << 9;
 	}
 	return p;
 }
 
-vec3 leaf_light(vec3 dye, vec3 natural, vec4 season, int depth) {
+// Group the pixels belonging to one bough. A neighbour with the same
+// species and root row is part of the same horizontal run. Do not extend
+// colour across its silhouette, onto a trunk or onto a higher ridge.
+vec3 bough(ivec2 p, vec3 dye, vec3 natural, vec4 season, int depth) {
 	if (depth >= 224 || (depth & 31) <= 1) { return dye; }
 	int tree = depth >> 5;
-	float light = dot(natural, vec3(.23, .66, .11));
+	float light = dot(natural, LUMA);
+	float height = float(depth & 31);
+	bool bark = natural.r > natural.g + .035 && tree != 3;
+	if (!bark) {
+		ivec2 dx = ivec2(1, 0);
+		bool left = branch(p - dx) == depth;
+		bool right = branch(p + dx) == depth;
+		float high = smoothstep(3., 13., height);
+		// Break up the checkerboard inside an oak. Keep a warm, stepped
+		// leading edge and a single cool outer edge on the shaded side.
+		ivec2 q = p + ivec2(150);
+		float a = left ? dot(texelFetch(forest_rgb, q - dx, 0).rgb, LUMA) : light;
+		float b = right ? dot(texelFetch(forest_rgb, q + dx, 0).rgb, LUMA) : light;
+		float target = light;
+		if (left && right) {
+			target = clamp(light, min(a, b) - .09, max(a, b) + .09);
+			target = mix(target, .5 * (a + b), .23);
+			// A sunlit needle usually has a second pixel of reflected light.
+			if (a > light && branch(p - 2 * dx) != depth) {
+				target = max(target, a - .10);
+			}
+		} else if (left) {
+			target = max(light * .89, min(a - .11, light + .04));
+		} else if (right) {
+			target = min(light + .024, b + .08);
+		}
+		float shade = clamp((target - light) * .84, -.17, .15) + (high - .6) * .064;
+		vec3 ink = shade > 0. ? vec3(1.17, .98, .52) : vec3(.91, 1., .55);
+		vec3 stroke = ink * shade * (tree == 4 ? .53 : 1.);
+		dye += stroke;
+		natural += stroke;
+		light = dot(natural, LUMA);
+	}
 	float cap = smoothstep(.28, .52, light);
 	float sunrise = forest_air.w - 1.;
 	vec3 sun = vec3(.22, .10, -.018) * sunrise * (.15 + .85 * cap);
@@ -60,6 +105,35 @@ vec3 leaf_light(vec3 dye, vec3 natural, vec4 season, int depth) {
 	vec3 normal = mix(natural, dye, 1. - (1. - autumn) * season.z);
 	return mix(normal, cold, season.w * .94) + sun;
 }
+
+// The second side of a moving edge needs its own terrain pigment. Match
+// frontier_view's seasonal tint before blending, especially across red
+// autumn leaves and the pale ground between them.
+vec3 edge_season(vec3 c, vec4 season) {
+	float leaf = smoothstep(.045, .21, c.g - c.b) * smoothstep(-.115, .055, c.g - c.r);
+	float crown = smoothstep(.025, .12, c.g - c.r);
+	vec3 gold = mix(vec3(.17, -.058, -.06), vec3(.36, -.084, -.08), crown);
+	vec3 frost = vec3(.58, .62, .68) * c.g + vec3(.20, .25, .26);
+	vec3 tint = vec3(.087, .015, -.046) * season.y + .79 * gold * season.z;
+	return c + leaf * (tint + .60 * season.w * (frost - c));
+}
+
+vec3 canopy_pixel(vec2 texel, vec3 dye, vec3 base, vec4 season, int hit) {
+	if (hit == 0 || (hit >= 224 && hit < UPWIND)) { return dye; }
+	ivec2 p = ivec2(floor(texel)) - ivec2(150);
+	ivec2 dx = ivec2(int(sign(forest_air.x)), 0);
+	bool shifted = (hit & UPWIND) != 0;
+	ivec2 q = shifted ? p - dx : p;
+	vec3 first = bough(q, dye, base, season, hit & 255);
+	if (hit >> 9 == 0) { return first; }
+	ivec2 other = shifted ? p : p - dx;
+	vec3 next = texelFetch(forest_rgb, other + ivec2(150), 0).rgb;
+	vec3 second = bough(other, edge_season(next, season), next, season, branch(other));
+	return mix(first, second, float(hit >> 9) / COVERAGE);
+}
+
+// Canvas built-ins are available to the calling fragment only.
+#define leaf_light(dye, base, season, hit) canopy_pixel(UV / TEXTURE_PIXEL_SIZE, dye, base, season, hit)
 """
 
 
@@ -208,6 +282,8 @@ func setup(sea):
 		_actors.material = paint
 		sea.add_child(_actors)
 	_paints = [sea.frontier.material, sea.districts.material, _actors.material]
+	# Reuse the terrain RID. No second RGB buffer or readback for the canopy.
+	sea.frontier.material.set_shader_parameter("forest_rgb", sea.terrain)
 	for pass_ in _paints:
 		pass_.set_shader_parameter("forest_air", _air)
 
@@ -284,7 +360,8 @@ func begin(sea):
 		var live: bool = sea.app.running or sea.app.page == "watch"
 		var t: float = sea.app.now() if live else sea.clock
 		var dawn: float = sea.day.sky(t).x if live and sea.app.options.day else 0.
-		var side := Weather.direction(_seed) if sea.app.options.life and sea.detail >= 1.04 else 0.
+		var side := Weather.direction(_seed) if sea.app.options.life else 0.
+		side *= smoothstep(.85, 1.49, sea.detail) * smoothstep(.85, 2.12, sea.factor)
 		var phase := t * 1.14 + posmod(_seed, 251) * .19
 		state = Vector4(side, phase, t * .42, 1. + dawn)
 	if state != _air:

@@ -769,14 +769,15 @@ func _worker(sea, p: Vector2, phase: float, kind: int = 0, launch := Vector2.ZER
 	var angle := phase * (1.2 if kind == Works.FORT else 1.7)
 	var x := sin(angle)
 	var step := int(phase * 5.) % 2 if absf(x) < .95 else 0
-	var foot := p + Vector2(roundf(x * (11. if kind == Works.FORT else 7.)), 4 + step)
+	# Both strides share the same ground row. The walk cycle moves the feet.
+	var foot := p + Vector2(roundf(x * (11. if kind == Works.FORT else 7.)), 4)
 	var left := cos(angle) < 0.
 	if kind in [Works.SHIPYARD, Works.HARBOR] and launch.is_finite() and launch.y > p.y:
 		foot = p + ((launch - p).limit_length(16.) * (.45 + x * .35)).round()
 		left = left != (launch.x < p.x)
 	elif sea._water(Vector2i(foot)):
 		foot = p
-	sea.draw_rect(Rect2(foot - Vector2(3, 0), Vector2(7, 1)), Color("16251f80"))
+	sea.draw_rect(Rect2(foot - Vector2(2, 0), Vector2(5, 1)), Color("16251f80"))
 	if kind in [Works.FORT, Works.BARRACKS, Works.BATTERY]:
 		sea.sprite("person" + str(step), foot, Color.WHITE, left)
 		return

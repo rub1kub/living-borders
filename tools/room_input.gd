@@ -18,6 +18,31 @@ func server_list() -> bool:
 	)
 
 
+func difficulty():
+	await button("solo")
+	check(app.options.gentle_bots and active("difficulty_easy") and active("difficulty_normal"),
+		"Новый профиль начинает с лёгкими ботами")
+	for choice in [["ru", 65], ["en", 110]]:
+		app.options.language = choice[0]
+		app.options.ui = choice[1]
+		app.options.text = 115
+		app.apply_options()
+		await frame()
+		controls_fit("Solo difficulty " + choice[0])
+	app.options.language = "ru"
+	app.options.ui = 80
+	app.options.text = 100
+	app.apply_options()
+	await frame()
+	await button("difficulty_normal")
+	check(not app.options.gentle_bots and persisted(), "Обычная сложность сохранена в профиле")
+	app.options.gentle_bots = true
+	app.load_options()
+	check(not app.options.gentle_bots and not app.demo.match_game.planner.gentle,
+		"Повторная загрузка возвращает обычный уровень, демо остаётся отдельным")
+	await key(KEY_ESCAPE)
+
+
 func open_setup() -> bool:
 	await button("online")
 	if not server_list():
@@ -25,7 +50,7 @@ func open_setup() -> bool:
 	await button("server_create")
 	return check(
 		app.page == "network" and active("host") and not active("join_page")
-		and not app.directory.online,
+		and not app.directory.online and not active("difficulty_easy") and not active("difficulty_normal"),
 		"Создание локальной комнаты без подключения к каталогу"
 	)
 
@@ -254,6 +279,9 @@ func cancel_and_restart():
 		"Состав одиночной игры хранится отдельно, карта сохранена"
 	):
 		return
+	check(not app.options.gentle_bots, "Переход в сетевую комнату не меняет сложность соло")
+	await button("difficulty_easy")
+	check(app.options.gentle_bots and persisted(), "Лёгкая сложность сохранена")
 	await button("bots_more")
 	var starts: Array = app.room.capitals.duplicate()
 	await button("play_solo")
@@ -301,6 +329,8 @@ func _restart_from_title():
 	if not await launch_match("play_solo"):
 		return
 	var world = app.game.map_data
+	check(app.game.planner.gentle and not app.demo.match_game.planner.gentle,
+		"При отмене загрузки уровень соло сохранён, демо не изменилось")
 	check(app.game.s.colors[0] == 6 and app.game.s.colors[6] == 0, "Цвет игрока имеет приоритет перед ботом")
 	check(app.game.s.flags[0] == app.options.flag.hex_decode(), "Нарисованный флаг в одиночной игре")
 	check(
@@ -316,6 +346,23 @@ func _restart_from_title():
 		),
 		"Повторный запуск с девятью ботами и обновлёнными стартовыми позициями"
 	)
+	var original = app.game
+	app.game.s.winner = app.me
+	app.game.s.reason = "event.last_capital"
+	await frame()
+	if check(app.page == "result" and active("solo"), "Доступно «Играть ещё»"):
+		await button("solo")
+		check(app.game != original and app.game.map_data == world and app.game.planner.gentle,
+			"Новая игра на прежней карте сохранила лёгких ботов")
+		await key(KEY_ESCAPE)
+		await button("leave")
+		await button("home")
+		check(app.game == app.demo.match_game and not app.game.planner.gentle, "В меню вернулась обычная демонстрация")
+		await button("solo")
+		await button("difficulty_normal")
+		await button("world_size_1")
+		if await launch_match("play_solo"):
+			check(not app.game.planner.gentle, "Обычный режим запускает исходный ИИ")
 
 
 func run():
@@ -331,6 +378,7 @@ func run():
 		failed += 1
 		return finish()
 	app.directory.configure("")
+	await difficulty()
 	if await limits() and await mixed() and await map_changes():
 		await cancel_and_restart()
 	finish()

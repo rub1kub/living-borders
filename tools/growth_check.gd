@@ -52,6 +52,8 @@ func autonomous():
 		var received = town.received.duplicate()
 		var reserves = [p.g, p.w]
 		households(g, 1)
+		if s.t == 50:
+			check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "hostile border across the strait")
 		check(p.g >= reserves[0] and p.w >= reserves[1], "no treasury withdrawal at %d" % s.t)
 		for k in 2:
 			check(town.received[k] - received[k] in [0, 1, 2], "bounded delivery %d/%d" % [k, s.t])
@@ -97,6 +99,7 @@ func blockade():
 	households(g, 285)
 	check(town.gifts.min() > 2 and town.idle == 285, "workers stockpile during isolation")
 	check(town.n == 5 and town.received == [0, 0] and not town.auto_build, "no isolated growth")
+	check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "border at the reconnected village")
 	g.s.who[3] = 0
 	households(g, 15)
 	check(town.received == [2, 2] and town.n == 6 and Hearth.stage(town) == 1, "limited first convoy")
@@ -113,6 +116,7 @@ func orders():
 	var manual = s.villages[2]
 	var border = s.villages[3]
 	check(g.act(0, Game.BUILD, 2, 2), "manual order before automatic mill")
+	check(g.act(1, Game.TREATY, 0, g.treaties.WAR), "declare before the raid")
 	check(g.act(1, Game.ATTACK, 3) and g.act(0, Game.MILITIA, 3), "raid and militia")
 	var before = border.duplicate(true)
 	advance(g, 5)
@@ -145,6 +149,62 @@ func relocation():
 	check(g.act(0, Game.MOVE, 2, 3), "move an improved town")
 	advance(g, 12)
 	check(s.build[3] == 0 and s.build[2] == 2 and s.villages[2].auto_build == 2, "keep specialization")
+
+
+# Another district may reach a neutral plot between the order and its last tick.
+# A civilian job must not take even the centre cell from another country.
+func disputed_sites():
+	var g = Game.new(SEED)
+	var s = g.s
+	var p = s.f[0]
+	var first: int = g.frontier.grid.index_of(g.positions[2])
+	var next: int = g.frontier.grid.index_of(g.positions[3])
+	var stock := Vector2i(p.g, p.w)
+	check(g.act(0, Game.SETTLE, 2), "charter on empty land")
+	g.frontier.place(s, first, 1)
+	g.finish(g.job_at(2))
+	check(s.who[2] < 0 and s.land[first] == 2 and not g.job_at(2), "rival keeps the disputed site")
+	check(Vector2i(p.g, p.w) == stock and not p.plot_return.moved, "refund the full founding price")
+	if s.who[2] >= 0:
+		return
+	g.frontier.place(s, first, -1)
+	check(g.act(0, Game.SETTLE, 2), "new charter after withdrawal")
+	g.finish(g.job_at(2))
+	p.move = 1
+	var residents = s.villages[2]
+	g.frontier.place(s, next, 1)
+	check(not g.act(0, Game.MOVE, 3, 2) and p.move == 1, "cannot relocate into a claimed plot")
+	if g.job_at(3):
+		return
+	g.frontier.place(s, next, -1)
+	check(g.act(0, Game.MOVE, 3, 2), "relocate onto a vacant plot")
+	g.frontier.place(s, next, 1)
+	g.finish(g.job_at(3))
+	check(s.who[3] == -1 and s.land[next] == 2 and s.who[2] == 0 and p.move == 1
+		and p.plot_return.moved and is_same(residents, s.villages[2]),
+		"no lost town or move charge on a disputed relocation")
+
+	# Free placement patches the atlas. A failed charter must retire the patch
+	# as well, without refunding again when the clock reaches the next tick.
+	var manual = Game.new(SEED)
+	var point := Vector2(254, 104)
+	var site: int = manual.plot(0, point).b
+	var original: Vector2 = manual.positions[site]
+	check(manual.found(0, point) and manual.s.plots.has(site), "player placed a custom site")
+	var job: Dictionary = manual.job_at(site)
+	var reserved: int = manual.frontier.grid.index_of(point)
+	advance(manual, job.end - 1)
+	var funds = manual.s.f[0]
+	var expected: Vector2i = Vector2i(funds.g, funds.w) + job.paid
+	manual.frontier.place(manual.s, reserved, 1)
+	manual.s.land_rev += 1
+	advance(manual, 1)
+	check(manual.s.land[reserved] == 2 and manual.s.who[site] < 0 and not manual.s.plots.has(site)
+		and manual.positions[site] == original, "release the contested custom site and restore the atlas")
+	check(Vector2i(funds.g, funds.w) == expected and funds.plot_return.at == manual.s.t,
+		"return exactly the reserved supplies when the order expires")
+	advance(manual, 1)
+	check(Vector2i(funds.g, funds.w) == expected, "refund is applied once")
 
 
 func populated():
@@ -196,6 +256,7 @@ func _initialize():
 	blockade()
 	orders()
 	relocation()
+	disputed_sites()
 	populated()
 	print("Growth ", checks, " checks, ", failures, " failures")
 	quit(int(failures > 0))

@@ -170,6 +170,7 @@ func inspect(app, game, i: int, close_key: String):
 	var color = app.C[f] if f >= 0 else app.GOLD
 	var centre: float = app.size.x * .5
 	var b := Rect2(centre - 271, app.size.y - 116, 542, 94)
+	var title: String = game.title(i)
 	var detail := L.t("watch.neutral")
 	if f >= 0:
 		detail = game.country(f)
@@ -179,11 +180,17 @@ func inspect(app, game, i: int, close_key: String):
 		elif f >= 0:
 			detail += "   ·   " + str(s.held) + " / " + str(Game.HOLD) + L.t("hud.s")
 	elif f >= 0:
-		detail += "   ·   "
-		detail += L.t("hud.villagers_deliveries") % [s.villages[i].n, s.villages[i].saved]
+		var stats := L.t("hud.villagers_deliveries") % [s.villages[i].n, s.villages[i].saved]
+		detail = stats if detail == title else detail + "   ·   " + stats
 	app.panel(b, Color("0d222bf5"), color, 8)
 	app.target(b, "block")
-	app.diamond(b.position + Vector2(25, 30), 8, color)
-	app.text_at(b.position.x + 45, b.position.y + 38, game.title(i), 24, color, app.head, 0, 413)
+	var inset := 25
+	if f >= 0:
+		app.sea.draw_banner(app, f, Rect2(b.position + Vector2(25, 20), Vector2(35, 21)))
+		inset = 72
+	elif i == Game.BEACON:
+		app.icon("lamp", b.position.x + 38, b.position.y + 28, 30)
+		inset = 65
+	app.text_at(b.position.x + inset, b.position.y + 38, title, 24, color, app.head, 0, 459 - inset)
 	app.text_at(b.position.x + 25, b.position.y + 72, detail, 17, app.BONE, app.body, 0, 434)
 	app.btn(Rect2(b.end.x - 61, b.position.y + 23, 44, 46), close_key, "×", false, 23)

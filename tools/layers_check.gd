@@ -17,21 +17,28 @@ func targets():
 	g.s.who[2] = 2
 	g.s.who[17] = 2
 	g.s.t = 49
-	check(layers._targets(g, me).is_empty(), "Initial truce")
+	check(not g.act(me, Game.TREATY, 1, g.treaties.WAR) and layers._targets(g, me).is_empty(),
+		"Initial truce blocks war and attack targets")
 	g.s.t = 50
+	check(layers._targets(g, me).is_empty(), "Neutral towns stay hidden after the opening truce")
+	for owner in [1, 2]:
+		check(g.act(me, Game.TREATY, owner, g.treaties.WAR), "Declare against country " + str(owner))
 	var original: Dictionary = g.s.duplicate(true)
 	var legal := layers._targets(g, me)
 	check(legal.has(1) and legal[1] == g.route(me, 1), "Legal route and actual source")
 	check(not legal.has(17), "No attack on a distant city")
 	check(original == g.s, "Front preview cannot change any match orders")
 	var pair: int = g.edge(me, 1)
-	g.s.alliances[pair] = [me, 1, 200]
+	check(g.act(me, Game.TREATY, 1, g.treaties.ALLIANCE)
+		and g.act(1, Game.TREATY, me, g.treaties.ACCEPT), "Sign an alliance")
 	check(not layers._targets(g, me).has(1), "Active alliance hides target")
-	g.s.alliances.clear()
-	g.s.truce[pair] = g.s.t + 1
+	if not check(g.act(me, Game.TREATY, 1, g.treaties.DISSOLVE), "End alliance with notice"):
+		return
 	check(not layers._targets(g, me).has(1), "Active truce hides target")
-	g.s.t += 1
-	check(layers._targets(g, me).has(1), "Expired truce restores target")
+	g.s.t = g.s.truce[pair]
+	check(not layers._targets(g, me).has(1), "Expired truce does not resume a war")
+	check(g.act(me, Game.TREATY, 1, g.treaties.WAR) and layers._targets(g, me).has(1),
+		"Declaring a new war restores the target")
 	p.g = 0
 	check(layers._targets(g, me).is_empty(), "Cannot pay food")
 	p.g = 45
@@ -59,7 +66,6 @@ func run():
 	if not (clean and location.begins_with(clean + "/")) and not isolate_profile():
 		quit(1)
 		return
-	targets()
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(960, 540)
 	await frame()
@@ -67,6 +73,7 @@ func run():
 	root.add_child(app)
 	await frame()
 	app.directory.configure("")
+	targets()
 	var world := Game.World.new()
 	var tiles := Game.World.make_tiles("random", 12071, 55)
 	if not check(world.configure("random", 12071, "", tiles, [], 9, 16), "540-site map"):
@@ -82,6 +89,11 @@ func run():
 	await frame()
 	var layers = app.layers
 	var saved: Dictionary = app.game.s.duplicate(true)
+	await button("layers")
+	await button("layer_4")
+	await snap("neutral")
+	check(layers.mode == Layers.PACTS and layers._palette[app.me] == Layers.OWN
+		and layers._palette.count(Layers.NEUTRAL) == app.game.seats - 1, "Neutral neighbours at peace")
 	for ui in [65, 80, 110]:
 		app.options.ui = ui
 		app.options.text = 115 if ui == 110 else 100
@@ -140,4 +152,10 @@ func run():
 	app.game.s.f[app.me].u = app.game.cap(app.me)
 	await snap("available")
 	check(layers._available > 0, "Replenished reserve enables legal targets")
+	await button("layers")
+	await button("layer_4")
+	await snap("pacts")
+	for f in app.game.seats:
+		check((layers._palette[f] == Layers.RIVAL) == app.game.at_war(app.me, f),
+			"Only active enemies use the war colour for seat " + str(f))
 	finish()

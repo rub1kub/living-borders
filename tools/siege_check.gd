@@ -28,6 +28,7 @@ func arena():
 	for seat in g.seats:
 		g.s.f[seat].u = g.cap(seat)
 		g.s.f[seat].w = 48
+	check(g.act(1, Game.TREATY, 0, g.treaties.WAR), "declare before the siege")
 	return g
 
 
@@ -72,7 +73,11 @@ func standing_orders():
 	check(g.act(0, Game.MILITIA, 0) and not g.act(0, Game.MILITIA, 0), "manual order paid once")
 	check(g.act(0, Game.GUARD, 0, 1) and not g.act(0, Game.GUARD, 0, 2), "resume automation")
 	advance(g, 74)
-	check(before - budget(g) == Vector3i(0, 0, 2) and g.s.log.size() == 1, "no duplicate orders")
+	check(
+		before - budget(g) == Vector3i(0, 0, 2)
+		and g.s.log == [[68, "event.militia", [0]], [60, "event.war", [g.capital(1), g.capital(0)]]],
+		"no duplicate orders"
+	)
 	g = arena()
 	check(g.act(1, Game.ATTACK, 0, 2), "overwhelming assault")
 	before = budget(g)

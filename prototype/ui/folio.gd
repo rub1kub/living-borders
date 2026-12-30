@@ -17,24 +17,10 @@ func _fog(a, b, left, right):
 	app.draw_polygon(points, PackedColorArray([left, right, right, left]))
 
 
-func _emblem(x, y):
-	for side in [-1, 1]:
-		var a = Vector2(x + side * 50, y)
-		var b = Vector2(x + side * 143, y)
-		app.draw_line(a, b, app.LINE, 1)
-		app.draw_line(a + Vector2(0, 5), a + Vector2(side * 51, 5), app.LINE, 1)
-		app.diamond(b, 3, app.GOLD)
-	app.icon("crest", x, y, 88)
-
-
 func _text_button(x, y, w, key, caption):
 	var r = Rect2(x - w / 2.0, y - 28, w, 56)
 	var active = app.target(r, key)
 	var c = app.GOLD if active else app.BONE
-	if active:
-		var dx = app.head.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x / 2 + 13
-		for sign_x in [-1, 1]:
-			app.diamond(Vector2(x + sign_x * dx, y), 4, c)
 	app.center(x, y + 9, caption, 29, c, app.head, w - 20, 2)
 
 
@@ -45,13 +31,10 @@ func _title():
 	_fog(0, x, edge, Color("091f29f7"))
 	_fog(x, x + 170, Color("091f29f7"), Color("0b222cd8"))
 	_fog(x + 170, x + 455, Color("0b222cd8"), Color("10263100"))
-	_emblem(x, y - 226)
+	app.icon("crest", x, y - 226, 88)
 	app.center(x, y - 84, L.t("menu.tide"), 111, Color("fff0c9"), app.head, 451, 4)
-	app.bar(x, y - 46, 295)
 	var first = Rect2(x - 170, y + 4, 340, 68)
 	app.btn(first, "online", L.t("menu.multiplayer"), true, 25)
-	for i in [-1, 1]:
-		app.diamond(Vector2(x + i * 144, y + 38), 4, Color("8d5b26"))
 	app.btn(
 		Rect2(x - 170, y + 83, 340, 47),
 		"atlas",
@@ -79,7 +62,6 @@ func _frame(w, h, title, sub = ""):
 	app.panel(b, Color("10252eff"), app.LINE, 12)
 	app.stroke(b.grow(-6), Color("354747"), 8)
 	app.center(x, y + 64, title, 43, app.BONE, app.head, w - 70)
-	app.bar(x, y + 86, 238)
 	if sub != "":
 		app.center(x, y + 125, sub, 19, app.LOW, app.body, w - 64)
 	return Vector2(x, y)
@@ -117,6 +99,7 @@ func _help():
 		["flag", L.t("menu.draw_your_border"), L.t("menu.hold_the_left_mouse_button_and")],
 		["food", L.t("menu.found_villages"), L.t("menu.place_town")],
 		["cards", L.t("menu.collect_sets"), L.t("menu.combine_cards")],
+		["attack", L.t("war.how"), L.t("war.steps")],
 		["guard", L.t("menu.defend_your_capital"), L.t("menu.call_up_the_militia_when_attacked")],
 		[
 			"lamp",
@@ -138,7 +121,7 @@ func _help():
 		guide.icon(row[0], x + 4, y + 16, 42)
 		guide.text_at(x + 44, y, row[1], 22, app.GOLD, app.head)
 		guide.wrap_text(x + 44, y + 24, row[2], 625, 18, app.BONE, 22)
-		y += 84
+		y += 70
 	guide.center(p.x, p.y + 565, L.t("menu.drag_with_the_right_or_middle"), 16, app.LOW, app.body, 656)
 	guide.center(p.x, p.y + 591, app.hotkeys.help(app.net.mode == 0), 16, app.LOW, app.body, 656)
 	guide.btn(Rect2(p.x - 105, p.y + 608, 210, 45), "esc", L.t("menu.back"), true, 18)

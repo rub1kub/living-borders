@@ -132,10 +132,12 @@ func readout() -> Dictionary:
 	var target: int = game.capital(1)
 	return {
 		"time": s.t,
+		"wars": s.wars,
 		"defence": game.defence(target),
 		"jobs": s.jobs,
 		"nomads": s.nomads,
 		"reports": s.f[1].reports,
+		"aftermath": s.get("aftermath", []),
 		"guard": s.f[1].guard,
 		"reserve": s.f[1].u,
 		"orders": s.f[1].production,
@@ -232,6 +234,11 @@ func run_battle():
 		fail("paid squad never joined the reserve")
 		return
 	if not await compare("enable guard"):
+		return
+	if net.play(Game.ATTACK, game.capital(1)) or not net.play(Game.TREATY, 1, game.treaties.WAR):
+		fail("an explicit declaration must precede the march")
+		return
+	if not await compare("declaration"):
 		return
 	for wave in ["guard", "manual", "unopposed"]:
 		if not await assault(wave):

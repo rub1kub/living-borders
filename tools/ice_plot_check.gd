@@ -24,7 +24,7 @@ func advance(g, seconds: int):
 
 func frozen(f := 0, custom := false):
 	var g := Game.new(13)
-	advance(g, 15)
+	advance(g, Game.FIRST)
 	var p = g.s.f[f]
 	# The reverse crossing exercises the same card regardless of deck order.
 	if SHORE_ICE not in p.hand:

@@ -26,7 +26,7 @@ func next_hand(pin: int = -1) -> bool:
 	if pin >= 0 and player.pin != pin and not g.act(0, Game.PIN, pin):
 		return fail("could not pin card %d" % pin)
 	var number: int = g.s.deal + 1
-	var due := 15 + (number - 1) * 35
+	var due := Game.FIRST + (number - 1) * Game.INTERVAL
 	# Bound the wait independently of the game's next-deal timer.
 	for tick in range(g.s.t + 1, due + 1):
 		g.tick([])
@@ -75,6 +75,8 @@ func collect() -> bool:
 			player.hand[2] = fresh
 		# Preview the same route on the same tick, before and after the last winter piece.
 		var winter: bool = fresh <= ICE_DRIFT and g.upgrade(0, fresh)
+		if winter and not g.at_war(0, 1) and not g.act(0, Game.TREATY, 1, g.treaties.WAR):
+			return fail("declare before comparing the two crossings")
 		var regular = g.rate(0, FAR_BANK, Game.ATTACK) if winter else {}
 		if not take(fresh):
 			return false
@@ -92,13 +94,10 @@ func collect() -> bool:
 
 
 func grove_growth() -> bool:
-	# Let two draws pass while the new village makes its own deliveries.
+	# Observe the 60s and 75s deliveries before the next 90s draw.
 	if not g.act(0, Game.SETTLE, HAMLET):
 		return fail("could not found a village with the grove set")
 	var born: int = g.job_at(HAMLET).end
-	for card in [0, 1]:
-		if not next_hand(card) or not take(card):
-			return false
 	for tick in range(g.s.t, born + 60):
 		g.tick([])
 	var village = g.s.villages[HAMLET]
@@ -109,6 +108,9 @@ func grove_growth() -> bool:
 		g.tick([])
 	if village.n != residents + 1 or village.last != g.s.t:
 		return fail("groves should build again on the intermediate 75s delivery")
+	for card in [0, 1]:
+		if not next_hand(card) or not take(card):
+			return false
 	return true
 
 
@@ -156,6 +158,9 @@ func stack_sets() -> bool:
 func finale() -> bool:
 	if not next_hand(GOLD):
 		return false
+	# Choose a departure that leaves a live draw inside the 60s hold.
+	for tick in range(g.s.t, g.s.next - Game.HOLD / 2):
+		g.tick([])
 	if not g.act(0, Game.ATTACK, Game.BEACON) or player.u >= g.cap(0):
 		return fail("the beacon expedition should spend squads")
 	if not take(GOLD):
@@ -185,7 +190,7 @@ func finale() -> bool:
 	if g.s.winner != 0:
 		return fail("expected a beacon victory")
 	var last_deal: int = g.s.deal
-	for tick in 35:
+	for tick in Game.INTERVAL:
 		g.tick([])
 	if g.s.deal != last_deal:
 		return fail("dealt after victory")

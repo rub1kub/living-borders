@@ -255,7 +255,7 @@ func _counterparty(g, ship: Dictionary, leg: Dictionary, docks: Dictionary) -> i
 		var dock = docks[i]
 		if i == ship.base or _legs[i].sea != leg.sea:
 			continue
-		if dock.f != ship.f and not g.peace(ship.f, dock.f):
+		if dock.f != ship.f and g.at_war(ship.f, dock.f):
 			continue
 		var score: float = leg.home.distance_to(dock.launch)
 		if dock.f != ship.f:
@@ -284,7 +284,7 @@ func _trade(g, ship: Dictionary, leg: Dictionary, docks: Dictionary) -> void:
 	var now: int = g.s.t
 	var partner = docks.get(leg.partner)
 	if leg.partner >= 0 and not leg.returning and (
-		not partner or (partner.f != ship.f and not g.peace(ship.f, partner.f))
+		not partner or (partner.f != ship.f and g.at_war(ship.f, partner.f))
 	):
 		# The destination was captured, disconnected or became hostile.
 		# Sail back empty rather than delivering to an invalid port.
@@ -355,7 +355,7 @@ func _objective(g, ship: Dictionary, leg: Dictionary, order: int) -> Vector2:
 		if order == ESCORT:
 			if not other.trade or other.f != ship.f:
 				continue
-		elif other.f == ship.f or g.peace(ship.f, other.f):
+		elif other.f == ship.f or not g.at_war(ship.f, other.f):
 			continue
 		elif order == PATROL and (other.trade or leg.home.distance_to(other.p) > patrol_range):
 			continue
@@ -405,7 +405,7 @@ func _target(g, ship: Dictionary, reach: float) -> int:
 		if other.hp <= 0 or other.f == ship.f or (other.trade and mode != RAID):
 			continue
 		var d: float = ship.p.distance_squared_to(other.p)
-		if d > reach * reach or g.peace(ship.f, other.f):
+		if d > reach * reach or not g.at_war(ship.f, other.f):
 			continue
 		if mode == RAID and not other.trade:
 			d += reach * reach
@@ -516,11 +516,12 @@ func tick(g) -> void:
 
 # Only queried for unfrozen crossings. A vessel on distant raiding duty
 # cannot support an expedition at home. The host and preview read the same data.
-func strength(g, f: int, i: int) -> int:
+func strength(g, f: int, i: int, source := -1) -> int:
 	if not g.s.fleet or i < 0 or i >= g.positions.size():
 		return 0
 	var radius := 138. + _cell * 3.
-	var source: int = g.route(f, i)
+	if source < 0:
+		source = g.route(f, i)
 	var power := 0
 	for ship in g.s.fleet:
 		if ship.trade or ship.hp <= 0 or ship.f != f:

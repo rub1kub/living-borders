@@ -1,6 +1,7 @@
 extends SceneTree
 ## godot --headless --path prototype --script ../tools/empire_check.gd
 const Game = preload("res://game.gd")
+const Ages = preload("res://chronicle.gd")
 const World = preload("res://maps/world.gd")
 const SEED := 12071
 var checks := 0
@@ -41,6 +42,67 @@ func initial(g, n: int, opening: int):
 		check(g.peace(f, 0) and g.s.log[0][2] == [g.capital(0), g.capital(f)], "truce named capitals")
 	else:
 		check(not g.act(1, Game.TREATY, 0, 0), "no treaties during final duel")
+
+
+func development(g):
+	var home: int = g.capital(0)
+	var p: Dictionary = g.s.f[0]
+	var info := Ages.forecast(g, 0)
+	check(info.eta == 120 and info.next_in == 15 and info.steady == 2, "Opening research pace")
+	check(info.towns == 0 and info.target == 1, "Only towns outside the capital count towards the next bonus")
+	g.s.t = 14
+	p.civic = 32
+	var original := p.duplicate(true)
+	info = Ages.forecast(g, 0)
+	check(info.eta == 91 and info.gain == 4 and info.surplus == 2 and info.next_in == 1,
+		"Partial collection interval and one-time research from surplus")
+	check(p == original, "Forecast consumes no surplus")
+	g.tick([])
+	check(p.tech == 4 and p.civic == 0 and Ages.forecast(g, 0).eta == 90, "Next tick matches preview")
+	var academy := {"f": 0, "home": home, "kind": g.Works.ACADEMY, "pos": g.positions[home], "end": g.s.t + 1}
+	g.s.works.append(academy)
+	check(Ages.rate(g, 0) == 2, "Unfinished academy grants nothing")
+	academy.end = g.s.t
+	check(Ages.rate(g, 0) == 3 and Ages.forecast(g, 0).eta == 60, "Supplied academy accelerates each collection")
+	academy.home = -1
+	check(Ages.rate(g, 0) == 2, "Disconnected academy grants nothing")
+	g.s.works.clear()
+	var site := -1
+	for i in g.adj[home]:
+		if i != g.BEACON and g.s.who[i] == -1:
+			site = i
+			break
+	if not check(site >= 0, "Neighbour for linked-town preview"):
+		return
+	g.s.who[site] = 0
+	info = Ages.forecast(g, 0)
+	check(info.towns == 1 and info.target == 4 and info.urban == 1, "Next town target follows diminishing returns")
+	g.s.who[site] = 1
+	g.s.t = 60
+	for branch in [0, 0, 1, 2]:
+		p.gold = Ages.cost(p, branch) - 1
+		var preview := Ages.training(g, 0, branch)
+		check(preview.shortfall == 1 and not g.act(0, g.TRAIN, branch), "Insufficient gold for %d" % branch)
+		p.gold += 1
+		check(g.act(0, g.TRAIN, branch) and p.gold == 0, "Exact training price %d" % preview.price)
+		match branch:
+			0:
+				check(preview.after == g.cap(0) and preview.next_recruits == g.recruits(0)
+					and preview.next_recruits == p.skills[0] / 2, "Reserve and free recruitment")
+			1:
+				check(preview.after == 3 + g.rate(0, site, g.ATTACK).extra, "Attack example matches a new order")
+			2:
+				check(preview.price == 7 and preview.after == g.defence(home), "Shared price increase and capital defence")
+	var bonuses := ["supply", "fort", "trade", "gold", "siege", "navy", "attack", "defense"]
+	for phase in 16:
+		p.tech = Ages.threshold(p.era) - 1
+		var bonus: String = bonuses[phase % bonuses.size()]
+		var previous: int = g.perk(0, bonus)
+		check(Ages.forecast(g, 0).eta == g.INCOME, "Next collection triggers era %d" % (phase + 1))
+		Ages.advance(g, 0)
+		check(p.era == phase + 1 and p.tech == 1 and g.perk(0, bonus) == previous + 1, "Era gain " + bonus)
+	g.s.winner = 0
+	check(not Ages.training(g, 0, 0).available, "No upgrade after victory")
 
 
 func high_index(g):
@@ -121,6 +183,7 @@ func final_duel(g):
 	g.tick([])
 	check(g.s.totals[f] == 12 and g.s.held == 12, "last country banks its own time")
 	# A one-point lead is no longer enough against default auto-defence.
+	check(g.act(f, Game.TREATY, 0, g.treaties.WAR), "last seat declares before siege")
 	if not check(g.act(f, Game.ATTACK, target, 2), "last seat sends a reinforced attack"):
 		return
 	var finish: int = g.job_at(target).end
@@ -168,6 +231,8 @@ func _initialize():
 		if n > 2 and not check(world.configure("random", SEED, "", tiles, [], item[1], n), "map %d" % n):
 			continue
 		initial(Game.new(SEED, world), n, item[2])
+		if n == 2:
+			development(Game.new(SEED, world))
 		if n == 16:
 			check(world.sites.size() == 541, "540 settlements plus Beacon")
 			high_index(Game.new(SEED, world))

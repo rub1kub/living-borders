@@ -14,6 +14,15 @@ var sea := Preview.new()
 
 
 class Preview extends "res://sea.gd":
+	var recording := false
+	var trips: Array = []
+
+	func _shuttle(i: int, home: int):
+		if recording:
+			trips.append([i, home])
+		else:
+			super._shuttle(i, home)
+
 	func _draw():
 		app.paint()
 
@@ -51,6 +60,34 @@ func check_route(r) -> int:
 	return changes
 
 
+func supply():
+	var owners: Array = game.s.who.duplicate()
+	sea.recording = true
+	sea._visible_roads = sea.paths.values()
+	for i in [2, 7, 8]:
+		game.s.who[i] = 0
+	sea._traffic(game.s)
+	check(sea.trips.size() == 3 and [2, 0] in sea.trips and [7, 2] in sea.trips and [8, 7] in sea.trips,
+		"Supply traffic follows each town upstream, including distant markets")
+	sea.trips.clear()
+	game.s.who[2] = -1
+	sea._traffic(game.s)
+	check(sea.trips.is_empty(), "No civilian traffic behind a broken crossing")
+	game.s.who[2] = 0
+	sea.moving[7] = true
+	sea._traffic(game.s)
+	check(sea.trips == [[2, 0]], "Towns on the move suspend both local trips")
+	sea.trips.clear()
+	sea.moving.clear()
+	game.s.who[3] = 0
+	sea._traffic(game.s)
+	check(sea.trips.size() == 4 and [8, 3] in sea.trips, "New roads restore the shortest capital connection")
+	sea._visible_roads.clear()
+	sea.trips.clear()
+	sea.recording = false
+	game.s.who = owners
+
+
 func run():
 	sea.app = self
 	sea.model = game
@@ -58,6 +95,7 @@ func run():
 	sea.sites = Basin.SITES
 	for i in sea.edges.size():
 		sea.cache_path(i)
+	supply()
 	for r in sea.paths.values():
 		check(check_route(r) <= 3, "jitter on road %d" % r.index)
 	var road = {
@@ -119,6 +157,11 @@ func check_render():
 	sea._tiles.resize(sea.GRID.x * sea.GRID.y)
 	sea.map_data = game.map_data
 	sea.sync_identity(game)
+	sea.frontier.setup(sea.terrain, sea.INKS)
+	sea.districts.setup(sea)
+	sea.forest.setup(sea)
+	sea.frontier.position = Vector2.ZERO
+	sea.frontier.scale = Vector2.ONE
 	sea.paths[game.edge(0, 1)] = {
 		"a": Vector2(10, 40), "b": Vector2(110, 40), "index": 14,
 		"steps": 100, "from": 0, "to": 1, "bounds": sea.visible_world
@@ -171,7 +214,15 @@ func check_sprite(image: Image, key: String, x: int, y: int, left: bool, skip_to
 				check(actual.to_rgba32() == expected.to_rgba32(), key + " at " + str(x, ",", y))
 
 
+func _offset(p: Vector2):
+	# Carts use the same separate, depth-tested actor layer as woodland
+	# wildlife. Move both canvases when comparing opposite directions.
+	sea.draw_set_transform(p)
+	RenderingServer.canvas_item_add_set_transform(sea.forest._actors.get_canvas_item(), Transform2D(0., p))
+
+
 func paint():
+	sea.forest.begin(sea)
 	for i in KEYS.size():
 		sea.sprite(KEYS[i], Vector2(24, 26 * (i + 1)))
 		sea.sprite(KEYS[i], Vector2(72, 26 * (i + 1)), Color.WHITE, true)
@@ -186,12 +237,12 @@ func paint():
 		tick = stop if arrived else (order.start + stop) * .5
 		for row in 2:
 			sea._tiles.fill(row)
-			sea.draw_set_transform(Vector2(x, 29 + 23 * row) - p)
+			_offset(Vector2(x, 29 + 23 * row) - p)
 			sea.convoy(order)
 		# The regular delivery makes a return journey on either land or
 		# water. Advance halfway along the moving part of each 15s leg.
 		tick = 15. * (side + .93 * .5)
 		for row in 2:
 			sea._tiles.fill(1 - row)
-			sea.draw_set_transform(Vector2(x, 88 + 24 * row) - p)
+			_offset(Vector2(x, 88 + 24 * row) - p)
 			sea._shuttle(0, 1)

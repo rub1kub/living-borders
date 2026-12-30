@@ -48,6 +48,12 @@ static func run(game):
 	var wrong_flag := first.duplicate(true)
 	wrong_flag.flags[0][1] = 16
 	assert(not receiver._restore_update(wrong_flag))
+	var war: int = game.edge(0, 1)
+	assert(Link._valid_wars({war: [0, 1, 50]}, 50, game.seats))
+	for bad in [[0, 1, 51], [1, 1, 50], [0, 2, 50], [0, 1], ["0", 1, 50], [0, -1, 50]]:
+		var invalid := first.duplicate()
+		invalid.wars = {war: bad}
+		assert(not receiver._restore_update(invalid))
 	assert(receiver._restore_update(first))
 	receiver.app.game.s = first
 	receiver._active = true

@@ -46,8 +46,8 @@ const HOLD = 60
 const CUMULATIVE = OPEN + 120
 var open_at: int
 var cumulative_at: int
-const FIRST = 15
-const INTERVAL = 35
+const FIRST = 45
+const INTERVAL = 90
 const NAMES = [
 	"places.linden_bay",
 	"places.spruce_point",
@@ -118,6 +118,10 @@ const KINDS = ["", "rules.mill", "rules.storehouse", "rules.outpost"]
 const CROPS = World.Rules.CROPS
 const BOT_DELAY = 14
 const INCOME = 15
+const START_GOLD := 8
+const RECOVERY_TIME := 90
+const AFTERMATH_TIME := 10
+const CLASH_SECONDS := 6
 var s: Dictionary
 var rng = RandomNumberGenerator.new()
 var adj = []
@@ -161,6 +165,7 @@ func _init(seed_value = 0, world = null):
 		"build": [],
 		"f": [],
 		"jobs": [],
+		"aftermath": [],
 		"bridges": [],
 		"winner": -1,
 		"reason": "",
@@ -191,7 +196,7 @@ func _init(seed_value = 0, world = null):
 		cards.fill(0)
 		s.f.append(
 			{
-				"gold": 8,
+				"gold": START_GOLD,
 				"carry": [0, 0, 0],
 				"civic": 0,
 				"w": 9,
@@ -363,7 +368,7 @@ func event_text(event):
 	for i in event[2].size():
 		var site = event[2][i]
 		var f = map_data.capitals.find(site)
-		var nation = event[1] in ["event.alliance", "event.alliance_end", "event.truce", "event.bot", "event.beacon_taken", "event.fallen"]
+		var nation = event[1] in ["event.war", "event.alliance", "event.alliance_end", "event.truce", "event.bot", "event.beacon_taken", "event.fallen"]
 		args[str(i)] = country(f) if f >= 0 and (nation or (event[1] == "event.captured" and i == 1)) else title(site)
 	return template.format(args)
 
@@ -383,6 +388,9 @@ func _network(f):
 	var found = []
 	var nearby = []
 	var linked := PackedByteArray()
+	var via := PackedInt32Array()
+	via.resize(adj.size())
+	via.fill(-1)
 	var seen := PackedByteArray()
 	linked.resize(adj.size())
 	seen.resize(adj.size())
@@ -398,9 +406,10 @@ func _network(f):
 				nearby.append(i)
 			if _owners[i] == f and not linked[i] and i != BEACON:
 				linked[i] = 1
+				via[i] = found[j]
 				found.append(i)
 		j += 1
-	_networks[f] = {"towns": found, "nearby": nearby, "linked": linked}
+	_networks[f] = {"towns": found, "nearby": nearby, "linked": linked, "via": via}
 	return _networks[f]
 
 
@@ -653,8 +662,33 @@ func peace(f, o):
 	return allied(f, o) or treaties.alliance(self, f, o) or s.truce.get(edge(f, o), 0) > s.t
 
 
-func rate(f, i, kind, opt = 0):
-	var a = route(f, i) if kind in [SETTLE, ATTACK] else -1
+# Neutral countries may trade, but neither has permission to attack.
+# Old protocol-7 hosts carry no wars. Their truce rules still govern their game.
+func at_war(f: int, other: int) -> bool:
+	if not alive(f) or not alive(other) or peace(f, other):
+		return false
+	return not s.has("wars") or s.wars.has(edge(f, other))
+
+
+func can_declare(f: int, other: int) -> bool:
+	return (
+		s.t >= 50 and s.winner < 0 and alive(f) and alive(other) and s.has("wars")
+		and not peace(f, other) and not s.wars.has(edge(f, other))
+	)
+
+
+func can_march(f: int, target: int) -> bool:
+	var defender: int = s.who[target]
+	return (target == BEACON and defender < 0 and s.beacon) or at_war(f, defender)
+
+
+func rate(f, i, kind, opt = 0, source := -1):
+	var a: int = -1
+	if source >= 0 and kind == ATTACK:
+		if source in adj[i] and s.who[source] == f and _network(f).linked[source]:
+			a = source
+	elif kind in [SETTLE, ATTACK]:
+		a = route(f, i)
 	var p = s.f[f]
 	var owner = s.who[i]
 	var res = {"a": a, "time": 0, "g": 0, "w": 0, "u": 0, "err": "", "power": 0}
@@ -706,6 +740,8 @@ func rate(f, i, kind, opt = 0):
 			or job_at(opt)
 		):
 			res.err = L.t("rules.can_t_relocate")
+		else:
+			res.err = Plots.site_error(self, f, i)
 	elif a == -1:
 		res.err = L.t("rules.no_route_to_the_capital")
 	elif kind == SETTLE and owner == -1 and i != BEACON:
@@ -727,7 +763,7 @@ func rate(f, i, kind, opt = 0):
 		if cross(a, i):
 			extra += p.cards[2] + family(f, 0)
 			if not iced(a, i):
-				extra += fleet.strength(self, f, i)
+				extra += fleet.strength(self, f, i, a)
 		res.extra = extra
 		res.guns = perk(f, "siege") + (2 if Works.active(self, a, Works.BATTERY) else 0)
 		# A mobile battery is committed only to a deliberately selected siege.
@@ -810,13 +846,13 @@ func rate(f, i, kind, opt = 0):
 
 # Compare every route at its own arrival time. New fortifications can be
 # completed during a longer march. Never inspect the opponent's private orders.
-func suggest_attack(f: int, i: int, reserve := 2, deadline := -1) -> int:
+func suggest_attack(f: int, i: int, reserve := 2, deadline := -1, source := -1) -> int:
 	if i < 0 or i >= s.who.size() or s.who[i] == f or (i != BEACON and s.who[i] < 0) or job_at(i):
 		return 0
 	var best := 0
 	var score := -1
 	for opt in [0, 1, 2, SIEGE]:
-		var offer: Dictionary = rate(f, i, ATTACK, opt)
+		var offer: Dictionary = rate(f, i, ATTACK, opt, source)
 		if offer.err or (deadline >= 0 and offer.time > deadline):
 			continue
 		var result := forecast(i, offer.power, s.t + offer.time)
@@ -843,6 +879,21 @@ func march_terms(i: int, offer: Dictionary) -> PackedInt64Array:
 		i, s.who[i], offer.a, offer.u, offer.power, offer.g, offer.w, offer.time, battle.defence,
 		offer.get("mobile", 0)
 	])
+
+
+# A client may specify its starting town, never the cost, bonuses or duration.
+func checked_march(f: int, i: int, opt: int, terms: PackedInt64Array) -> Dictionary:
+	if not can_march(f, i):
+		return {}
+	var source := -1
+	if not terms.is_empty():
+		if terms.size() != 10 or terms[2] < 0 or terms[2] >= s.who.size():
+			return {}
+		source = terms[2]
+	var offer: Dictionary = rate(f, i, ATTACK, opt, source)
+	if offer.err or (not terms.is_empty() and terms != march_terms(i, offer)):
+		return {}
+	return offer
 
 
 func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
@@ -874,10 +925,8 @@ func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
 		return treaties.act(self, f, i, opt)
 	if i < 0 or i >= s.who.size() or kind not in [SETTLE, BUILD, ATTACK, MOVE, MILITIA]:
 		return false
-	var offer = rate(f, i, kind, opt)
-	if offer.err != "":
-		return false
-	if kind == ATTACK and not terms.is_empty() and terms != march_terms(i, offer):
+	var offer = checked_march(f, i, opt, terms) if kind == ATTACK else rate(f, i, kind, opt)
+	if not offer or offer.err:
 		return false
 	if kind == MOVE:
 		p.move -= 1
@@ -904,7 +953,7 @@ func start_job(f, kind, i, opt, offer, drawn = false):
 			"kind": kind,
 			"start": s.t,
 			"end": s.t + offer.time,
-			"clash": s.t + offer.time - 6 if kind == ATTACK else -1,
+			"clash": s.t + offer.time - CLASH_SECONDS if kind == ATTACK else -1,
 			"units": offer.u,
 			"power": offer.power,
 			"siege": offer.get("siege", 0),
@@ -913,6 +962,9 @@ func start_job(f, kind, i, opt, offer, drawn = false):
 			"drawn": drawn
 		}
 	)
+	if kind == SETTLE:
+		# An open crossing or a completed shipyard may change the price in transit.
+		s.jobs.back().paid = Vector2i(offer.g, offer.w)
 	if kind == ATTACK:
 		# Compare against the forecast the player actually approved, including
 		# fortifications that were already due before this march ended.
@@ -947,7 +999,7 @@ func cancel(j, truce := false):
 	if j.kind == MOVE:
 		p.move += 1
 	s.jobs.erase(j)
-	if j.kind in [SETTLE, MOVE] and s.plots.erase(j.b):
+	if j.kind in [SETTLE, MOVE] and s.who[j.b] < 0 and s.plots.erase(j.b):
 		apply_plots()
 
 
@@ -959,6 +1011,30 @@ func freeze(a, b, dur):
 	s.bridges.append({"a": a, "b": b, "end": s.t + dur})
 
 
+# Only finished battles change hands. A captured city can yield part of the
+# enemy's surplus once per recovery period, even if it is moved or recaptured.
+func _settle_battle(report: Dictionary):
+	var town: int = report.target
+	var old: int = report.defender
+	if old < 0 or town == BEACON:
+		return
+	var home: Dictionary = s.villages[town]
+	var coins := 0
+	if report.won and town != capital(old) and s.t >= home.get("recover_at", 0):
+		coins = clampi(s.f[old].gold - START_GOLD, 0, 2)
+		if coins:
+			s.f[old].gold -= coins
+			s.f[report.attacker].gold += coins
+			home.recover_at = s.t + RECOVERY_TIME
+			report.loot = coins
+	# A spectator sees the departing load. Its value belongs to private reports.
+	s.aftermath.append({
+		"time": s.t, "target": town, "source": report.source,
+		"attacker": report.attacker, "defender": old, "won": report.won,
+		"loot": int(coins > 0)
+	})
+
+
 func finish(j):
 	var f = j.f
 	var p = s.f[f]
@@ -966,6 +1042,20 @@ func finish(j):
 	var old = s.who[i]
 	if s.who[j.a] != f or not alive(f) or (j.kind == ATTACK and (old == f or (i != BEACON and old < 0))):
 		cancel(j)
+		return
+	# A district or a supply corridor can reach a reserved site before the
+	# builders arrive. Recheck before moving residents or painting its centre.
+	if j.kind in [SETTLE, MOVE]:
+		var cell: int = frontier.grid.index_of(positions[i])
+		if old >= 0 or s.land[cell] not in [0, f + 1]:
+			if j.kind == SETTLE:
+				p.g += j.paid.x
+				p.w += j.paid.y
+			p.plot_return = {"at": s.t, "moved": j.kind == MOVE}
+			cancel(j)
+			return
+	if j.kind == ATTACK and old >= 0 and not at_war(f, old):
+		cancel(j, true)
 		return
 	# Read the defender's militia before removing the job to which it belongs.
 	var outcome := forecast(i, j.power, j.end) if j.kind == ATTACK else {}
@@ -990,6 +1080,7 @@ func finish(j):
 			"militia": j.get("militia", false), "extra": j.get("extra", 0),
 			"guns": j.get("guns", 0), "units": j.units, "siege": j.get("siege", 0)
 		}
+		_settle_battle(report)
 		_remember(f, report)
 		if old >= 0:
 			_remember(old, report)
@@ -1082,6 +1173,8 @@ func tick(bots):
 	_outcomes.clear()
 	var previous_holder = s.who[BEACON]
 	s.t += 1
+	while s.aftermath and s.aftermath[0].time + AFTERMATH_TIME <= s.t:
+		s.aftermath.pop_front()
 	for h in s.bridges.duplicate():
 		if h.end <= s.t:
 			s.bridges.erase(h)

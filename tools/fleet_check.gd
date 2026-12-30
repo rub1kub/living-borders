@@ -50,6 +50,22 @@ func _dock(g, owner: int, kind: int, x: int, y: int) -> void:
 	})
 
 
+func _declare(g, attacker := 0, defender := 1) -> bool:
+	return check(
+		g.act(attacker, Game.TREATY, defender, g.treaties.WAR) and g.at_war(attacker, defender),
+		"war declared before naval combat"
+	)
+
+
+func _peace(g) -> bool:
+	return check(
+		g.act(0, Game.TREATY, 1, g.treaties.PEACE)
+		and g.act(1, Game.TREATY, 0, g.treaties.ACCEPT)
+		and g.peace(0, 1) and not g.at_war(0, 1),
+		"both sides agree to a truce"
+	)
+
+
 func _step(g, boats: Fleet) -> void:
 	g.s.t += 1
 	boats.tick(g)
@@ -130,6 +146,9 @@ func _stacking():
 		_dock(g, 0, W.SHIPYARD, 42, 35)
 		_dock(g, 1, W.SHIPYARD, 42, 43)
 		_dock(g, 0, W.HARBOR, 38, 125)
+		g.s.t = 50
+		if not _declare(g):
+			return
 		_step(g, boats)
 		_step(g, boats)
 		check(g.s.fleet[1].hp == maxi(0, 8 - 2 - copies), "damage with %d fleet cards" % copies)
@@ -159,15 +178,17 @@ func _treasury():
 	boats.setup(g)
 	_dock(g, 0, W.HARBOR, 42, 38)
 	_dock(g, 1, W.HARBOR, 42, 55)
-	g.s.truce[g.edge(0, 1)] = 240
+	var traded := false
 	g.s.f[0].gold = 160
 	for i in 160:
 		var before: int = g.s.f[0].gold
 		_step(g, boats)
 		var merchant = g.s.fleet[0]
+		traded = traded or merchant.cargo >= 3
 		if merchant.paid_on == g.s.t:
 			check(merchant.pay == g.s.f[0].gold - before, "floaters show actual net gold")
-	check(g.s.f[0].civic > 0 and g.s.f[1].gold > 0, "allied trade respects the reserve target")
+	check(traded and not g.at_war(0, 1), "neutral ports exchange cargo without a treaty")
+	check(g.s.f[0].civic > 0 and g.s.f[1].gold > 0, "foreign trade respects the reserve target")
 
 
 func _combat():
@@ -177,12 +198,19 @@ func _combat():
 	_dock(g, 0, W.SHIPYARD, 42, 31)
 	_dock(g, 1, W.HARBOR, 42, 45)
 	g.s.f[0].naval = Fleet.RAID
-	g.s.truce[g.edge(0, 1)] = 19
-	for i in 18:
+	if not _peace(g):
+		return
+	while g.s.t < g.s.truce[g.edge(0, 1)]:
 		_step(g, boats)
 	if not check(g.s.fleet.size() == 2, "coastal encounters"):
 		return
 	check(g.s.fleet[1].hp == g.s.fleet[1].hull, "a truce protects merchants")
+	for i in 12:
+		_step(g, boats)
+		check(not g.s.fleet[0].has("shot") and g.s.fleet[1].hp == g.s.fleet[1].hull,
+			"an expired truce does not start raids")
+	if not _declare(g):
+		return
 	var sunk := false
 	var fired := false
 	for i in 90:
@@ -213,11 +241,15 @@ func _escort():
 	_dock(g, 1, W.HARBOR, 42, 43)
 	_dock(g, 1, W.SHIPYARD, 42, 48)
 	g.s.f[0].naval = Fleet.RAID
+	g.s.t = 50
+	if not _declare(g):
+		return
 	for i in 2:
 		_step(g, boats)
 	check(g.s.fleet[1].hp == 4 and g.s.fleet[2].hp < 8, "escort shields the merchant")
 	check(g.s.fleet[0].hp < 8, "simultaneous return fire")
-	g.s.truce[g.edge(0, 1)] = g.s.t + 10
+	if not _peace(g):
+		return
 	var hp: int = g.s.fleet[2].hp
 	for i in 5:
 		_step(g, boats)
@@ -231,6 +263,10 @@ func _scale():
 	for i in 48:
 		_dock(g, i % 4, W.HARBOR if i % 3 == 0 else W.SHIPYARD, 42 if i % 2 else 237, 24 + i)
 	g.s.f[1].naval = Fleet.RAID
+	g.s.t = 50
+	for other in [0, 2, 3]:
+		if not _declare(g, 1, other):
+			return
 	var samples := []
 	for t in 60:
 		var begin := Time.get_ticks_usec()

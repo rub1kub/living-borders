@@ -52,12 +52,17 @@ func warning(app, j: Dictionary):
 func receipt(a, line: String, record: Dictionary):
 	var success: bool = not record.has("cause") and (record.attacker == a.me) == record.won
 	var tint: Color = a.MINT if success else a.RED
-	var width := clampf(a.bold.get_string_size(line, 0, -1, a.font_pixels(18)).x + 70, 265, 490)
+	var coins: int = record.get("loot", 0)
+	var extra := 65 if coins else 0
+	var width := clampf(a.bold.get_string_size(line, 0, -1, a.font_pixels(18)).x + 70 + extra, 265, 490)
 	var box := Rect2(a.size.x*.5-width*.5,19,width,54)
 	var hot: bool = a.target(box,"battle_report")
 	a.panel(box, Color("20383b") if hot else a.INK, tint, 5)
 	a.icon("guard" if success else "alarm",box.position.x+25,46,26)
-	a.text_at(box.position.x+47,52,line,18,tint,a.bold,0,width-60)
+	a.text_at(box.position.x+47,52,line,18,tint,a.bold,0,width-60-extra)
+	if coins:
+		a.icon("gold", box.end.x - 56, 46, 24)
+		a.text_at(box.end.x - 40, 52, ("+" if success else "−") + str(coins), 18, tint, a.bold)
 
 
 func marker(app, j: Dictionary, center: Vector2):
@@ -88,30 +93,33 @@ func marker(app, j: Dictionary, center: Vector2):
 		app.target(rect, "alert" + str(j.b))
 
 
-func _outlook(a, state: Dictionary) -> Array:
-	if state.gap == 0:
-		return [L.t("battle.tie_short"), a.RED]
-	if not state.wins:
-		return [L.t("battle.fort_due") if state.fort_due else L.t("combat.behind") % -state.gap, a.RED]
-	if state.militia:
-		return [L.t("combat.standby") % (state.defence + 2), a.GOLD]
-	return [L.t("combat.lead") % state.gap, a.MINT]
+func _squads(units: int) -> String:
+	# A localization gets the whole number phrase. In Russian 11–14 are
+	# exceptions to the last-digit rule (21 отряд, 22 отряда, 12 отрядов).
+	var form := "combat.squads"
+	if L.current == "ru":
+		if units % 100 not in [11, 12, 13, 14]:
+			match units % 10:
+				1: form = "combat.one"
+				2, 3, 4: form = "combat.few"
+	elif units == 1:
+		form = "combat.one"
+	return L.t(form) % units
 
 
-func _composition(r: Dictionary) -> String:
+func _support(r: Dictionary) -> String:
 	var siege: int = r.get("siege", 0)
-	var units: int = r.get("units", r.get("u", 0))
-	var extra: int = r.get("extra", r.power - units - siege)
-	# The host includes artillery within the total siege value.
+	var extra: int = r.power - r.get("units", r.get("u", 0)) - siege
+	# Siege already includes artillery. Only show its contribution once.
 	var guns: int = clampi(r.get("guns", 0), 0, siege)
-	var parts := PackedStringArray([L.t("combat.squads") % units])
+	var parts := PackedStringArray()
 	if extra:
 		parts.append(L.t("combat.extra") % extra)
 	if siege > guns:
 		parts.append(L.t("combat.siege") % (siege - guns))
 	if guns:
 		parts.append(L.t("combat.guns") % guns)
-	return "   ·   ".join(parts)
+	return "   ".join(parts)
 
 
 func _stakes(g, i: int) -> String:
@@ -120,60 +128,135 @@ func _stakes(g, i: int) -> String:
 	return L.t("combat.elimination" if i == g.capital(g.s.who[i]) else "combat.district")
 
 
+func _origin(a, d, site: int, left: float, top: float, clock: String, color: Color):
+	var source := L.t("combat.start") % a.game.title(site)
+	d.text_at(left, top + 109, d.fit_name(source, a.body, 18, 254), 18, a.BONE, a.body, 0, 254)
+	d.text_at(left, top + 140, clock, 18, color, a.bold, 0, 254)
+
+
+func _outlook(a, state: Dictionary) -> Array:
+	if state.gap == 0:
+		return [L.t("battle.tie_short"), a.RED]
+	if not state.wins:
+		return [L.t("battle.fort_due") if state.fort_due else L.t("combat.behind") % -state.gap, a.RED]
+	if state.militia:
+		return [L.t("combat.standby"), a.GOLD]
+	return [L.t("combat.lead"), a.MINT]
+
+
+func _declaration(a, d, i: int, f: int, left: float, x: float, top: float):
+	var g = a.game
+	var can: bool = g.can_declare(a.me, f)
+	var prompt: bool = can and a.war_prompt == f
+	var remote: bool = g.route(a.me, i) < 0
+	var title := L.t("combat.required")
+	var hint := L.t("envoy.war_effect")
+	var key := "declare_" + str(f)
+	var detail := L.t("combat.route_hint") if remote else ""
+	if prompt:
+		title = L.t("combat.enemy") % g.country(f)
+		hint = L.t("envoy.war_cost")
+		detail = L.t("envoy.war_offer" if g.edge(a.me, f) in g.s.offers else "combat.separate")
+	elif not can:
+		var id = g.edge(a.me, f)
+		if g.treaties.alliance(g, a.me, f):
+			title = L.t("envoy.pact_end") % a.fmt(g.s.alliances[id][2] - g.s.t)
+			hint = L.t("combat.ally_hint")
+		elif g.s.truce.get(id, 0) > g.s.t:
+			title = L.t("envoy.truce_end") % a.fmt(g.s.truce[id] - g.s.t)
+			hint = L.t("combat.truce_hint")
+		else:
+			title = L.t("rules.peace_until_00_50" if g.s.t < 50 else "rules.unavailable")
+			hint = L.t("combat.truce_hint")
+	d.text_at(x, top + 36, d.fit_name(title, a.bold, 21, 444), 21, a.GOLD, a.bold, 0, 444)
+	d.text_at(x, top + 68, hint, 18, a.RED if prompt else a.BONE, a.body, 0, 476)
+	if detail:
+		d.text_at(x, top + 93, detail, 17, a.LOW, a.body, 0, 476)
+	# A second click at the same point must cancel, never start a war.
+	var first := Rect2(x, top + 110, 236, 46)
+	var second := Rect2(x + 246, top + 110, 236, 46)
+	if prompt:
+		d.btn(first, "war_back", L.t("envoy.cancel"), false, 18)
+		d.btn(second, key, L.t("envoy.war_confirm"), true, 18)
+	else:
+		d.btn(first, key, L.t("envoy.declare"), can, 18, not can)
+		if g.countries() > 2:
+			d.btn(second, "talk" + str(f), L.t("hud.diplomacy"), false, 18)
+		if remote:
+			d.btn(Rect2(left, top + 110, 252, 46), "bridgehead", L.t("combat.next_site"), false, 17)
+
+
 func attack(a, d, i: int, left: float, x: float, top: float):
 	var g = a.game
 	var f: int = g.s.who[i]
-	var r: Dictionary = g.rate(a.me, i, Game.ATTACK, a.assault_extra)
+	if f >= 0 and not g.at_war(a.me, f):
+		shown = PackedInt64Array()
+		_declaration(a, d, i, f, left, x, top)
+		return
+	var r: Dictionary = g.rate(a.me, i, Game.ATTACK, a.assault_extra, a.march_origin)
 	shown = g.march_terms(i, r)
-	var action := L.t("combat.capital" if i == g.capital(f) else "combat.capture")
-	if i == g.BEACON:
-		action = L.t("hud.take_the_beacon_2")
-	if r.a < 0:
-		d.wrap_text(x, top + 30, L.t("combat.route_hint"), 436, 18, a.BONE, 23)
-		action = L.t("combat.next_site")
-	else:
-		var state: Dictionary = g.forecast(i, r.power, g.s.t + r.time)
-		var outlook := _outlook(a, state)
-		var siege: bool = a.assault_extra == Game.SIEGE
-		var bonus: int = r.get("siege", 0)
-		var origin := L.t("combat.start") % [g.title(r.a), r.time]
-		d.text_at(left, top + 144, origin, 17, a.LOW, a.body, 0, 254)
-		var choice: Dictionary = g.rate(a.me, i, Game.ATTACK, Game.SIEGE)
-		if siege or (choice.siege and (choice.power > r.power or choice.u < r.u)):
-			var label := L.t("battle.siege") % choice.siege if choice.siege else L.t("battle.regular")
-			if choice.get("mobile", 0):
-				label = L.t("combat.field_siege") % choice.siege
-			d.btn(Rect2(left, top + 79, 248, 43), "march_siege", label, siege, 16)
-		elif bonus > 0:
-			d.text_at(left, top + 110, L.t("battle.siege") % bonus, 16, a.GOLD, a.bold, 0, 110)
-		d.text_at(x, top + 30, L.t("battle.incoming") % [r.power, state.defence], 18, a.BONE, a.bold, 0, 201)
-		d.text_at(x + 213, top + 30, outlook[0], 16, outlook[1], a.bold, 0, 238)
-		var brief := _composition(r) if r.power != r.u else _stakes(g, i)
-		if f >= 0 and g.peace(a.me, f):
-			brief = L.t("rules.truce_in_effect")
-		d.text_at(x, top + 55, brief, 16, a.LOW, a.body, 0, 448)
-		var tx := x + 12
-		for k in ["g", "w"]:
-			if r[k] > 0:
-				d.icon("food" if k == "g" else "wood", tx, top + 85, 25)
-				d.text_at(tx + 18, top + 91, str(r[k]), 18, a.GOLD, a.bold, 0, 37)
-				tx += 65
-		var available: int = g.s.f[a.me].u - r.u
-		var reserve := L.t("battle.reserve") % maxi(0, available)
-		d.text_at(x + 135, top + 91, reserve, 16, a.RED if available < 2 else a.LOW, a.body, 0, 124)
-		d.btn(Rect2(x + 268, top + 64, 42, 43), "march_less", "−", false, 21, siege or a.assault_extra == 0)
-		d.icon("guard", x + 331, top + 85, 23)
-		d.center(x + 385, top + 91, L.t("battle.units") % r.u, 16, a.BONE, a.bold, 82)
-		d.btn(Rect2(x + 432, top + 64, 42, 43), "march_more", "+", false, 21,
-			siege or a.assault_extra >= 2 or available <= 0)
-		if r.err:
-			action = r.err
 	var diplomacy: bool = f >= 0 and g.countries() > 2
-	var blocked: bool = r.a >= 0 and not r.err.is_empty()
-	d.btn(Rect2(x, top + 112, 261 if diplomacy else 474, 44), "bridgehead" if r.a < 0 else "confirm",
-		action, not blocked, 17, blocked)
+	var width := 318 if diplomacy else 482
 	if diplomacy:
-		d.btn(Rect2(x + 275, top + 112, 198, 44), "talk" + str(f), L.t("hud.diplomacy"), false, 17)
+		d.btn(Rect2(x + 328, top + 110, 154, 46), "talk" + str(f), L.t("hud.diplomacy"), false, 17)
+	if r.a < 0:
+		if a.march_origin >= 0 and g.route(a.me, i) >= 0:
+			d.text_at(x, top + 36, L.t("combat.lost_route"), 21, a.GOLD, a.bold, 0, 444)
+			d.text_at(x, top + 73, L.t("combat.alternative"), 18, a.BONE, a.body, 0, 476)
+			d.btn(Rect2(x, top + 110, width, 46), "bridgehead", L.t("combat.change_origin"), true, 18)
+			return
+		d.text_at(x, top + 34, L.t("combat.too_far"), 21, a.GOLD, a.bold, 0, 444)
+		d.text_at(x, top + 64, L.t("combat.route_hint"), 18, a.BONE, a.body, 0, 477)
+		d.text_at(x, top + 90, L.t("combat.route_link"), 18, a.BONE, a.body, 0, 477)
+		d.btn(Rect2(x, top + 110, width, 46), "bridgehead", L.t("combat.next_site"), true, 18)
+		return
+
+	var clock := L.t("combat.travel") % [maxi(0, r.time - Game.CLASH_SECONDS), Game.CLASH_SECONDS]
+	_origin(a, d, r.a, left, top, clock, a.LOW)
+	var state: Dictionary = g.forecast(i, r.power, g.s.t + r.time)
+	var outlook := _outlook(a, state)
+	var support := _support(r)
+	var blocked: bool = not r.err.is_empty()
+	var note: String = r.err if blocked else _stakes(g, i)
+	var tone: Color = a.RED if blocked else a.BONE
+	if not blocked and support and (not state.wins or state.militia):
+		note = outlook[0]
+		tone = outlook[1]
+	d.text_at(x, top + 32, L.t("battle.incoming") % [r.power, state.defence], 20, a.BONE, a.bold, 0, 211)
+	if support:
+		d.text_at(x + 448, top + 32, support, 17, a.GOLD, a.bold, 2, 228)
+	elif not blocked:
+		d.text_at(x + 448, top + 32, outlook[0], 17, outlook[1], a.bold, 2, 228)
+	d.text_at(x, top + 60, note, 17, tone, a.bold if blocked else a.body, 0, 473)
+
+	var player: Dictionary = g.s.f[a.me]
+	var available: int = player.u - r.u
+	var tx := x + 12
+	for k in ["g", "w"]:
+		if r[k] > 0:
+			d.icon("food" if k == "g" else "wood", tx, top + 86, 25)
+			d.text_at(tx + 18, top + 92, str(r[k]), 18, a.RED if player[k] < r[k] else a.GOLD, a.bold, 0, 36)
+			tx += 65
+	if r.get("mobile", 0) and r.get("siege", 0):
+		d.text_at(tx - 7, top + 92, L.t("combat.battery"), 17, a.GOLD, a.body, 0, 132)
+	elif available >= 0:
+		d.text_at(tx - 7, top + 92, L.t("battle.reserve") % available, 17, a.LOW, a.body, 0, 132)
+	var siege: bool = a.assault_extra == Game.SIEGE
+	# With few squads, even a regular order can require a timber siege.
+	# Quote the actual alternative instead of promising a march without it.
+	var choice: Dictionary = g.rate(a.me, i, Game.ATTACK, 0 if siege else Game.SIEGE, a.march_origin)
+	if siege or (choice.siege and (choice.power > r.power or choice.u < r.u)):
+		var label := L.t("battle.regular")
+		if choice.siege:
+			label = L.t("combat.field_siege" if choice.get("mobile", 0) else "battle.siege") % choice.siege
+		d.btn(Rect2(x + 276, top + 68, 206, 36), "march_siege", label, false, 16)
+	if not siege:
+		d.btn(Rect2(x, top + 110, 44, 46), "march_less", "−", false, 23, a.assault_extra == 0)
+		d.btn(Rect2(x + width - 44, top + 110, 44, 46), "march_more", "+", false, 23,
+			a.assault_extra >= 2 or available <= 0)
+	var inset := 0 if siege else 52
+	d.btn(Rect2(x + inset, top + 110, width - 2 * inset, 46), "confirm",
+		L.t("combat.send") % _squads(r.u), not blocked, 19, blocked)
 
 
 func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
@@ -182,21 +265,25 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 	var state: Dictionary = g.forecast(i, j.power, j.end)
 	var fighting: bool = g.s.t >= j.clash
 	var remaining: int = (j.end if fighting else j.clash) - g.s.t
-	var clock := L.t("army.fighting" if fighting else "army.approach") % remaining
-	d.text_at(x, top + 28, L.t("battle.incoming") % [j.power, state.defence], 20, a.BONE, a.bold, 0, 228)
-	d.text_at(left, top + 119, clock, 19, a.GOLD, a.bold, 0, 235)
-	var route := L.t("combat.route") % [g.country(j.f), g.title(j.a), g.title(i)]
-	d.text_at(x, top + 52, route, 16, a.LOW, a.body, 0, 455)
-	d.text_at(x, top + 75, _composition(j), 16, a.BONE, a.body, 0, 474)
+	var clock := L.t("combat.clash" if fighting else "combat.approach") % maxi(0, remaining)
+	_origin(a, d, j.a, left, top, clock, a.GOLD)
+	var support := _support(j)
+	var who: String = L.t("combat.your_army") if j.f == a.me else g.country(j.f)
+	d.text_at(x, top + 34, L.t("battle.incoming") % [j.power, state.defence], 21, a.BONE, a.bold, 0, 225)
+	d.text_at(x + 447, top + 34, d.fit_name(who, a.bold, 18, 205), 18, a.C[j.f], a.bold, 2, 205)
+	if support:
+		d.text_at(x, top + 67, _squads(j.units) + "   " + support, 18, a.BONE, a.body, 0, 480)
 	if g.s.who[i] != a.me:
 		var outlook := _outlook(a, state)
-		d.text_at(x, top + 104, outlook[0], 18, outlook[1] if j.f == a.me else a.BONE, a.bold, 0, 475)
-		d.text_at(x, top + 132, _stakes(g, i), 16, a.LOW, a.body, 0, 475)
+		d.text_at(x, top + (102 if support else 83), outlook[0], 19, outlook[1] if j.f == a.me else a.BONE, a.bold, 0, 475)
+		d.text_at(x, top + 134, _stakes(g, i), 18, a.LOW, a.body, 0, 475)
 		return
 	var player: Dictionary = g.s.f[a.me]
 	var can_save: bool = state.militia and player.u >= 2
 	if can_save and not player.guard:
-		d.btn(Rect2(x, top + 86, 474, 45), "defend", L.t("hud.militia_2_squads_2_defense"), true, 17)
+		if not support:
+			d.text_at(x, top + 70, L.t("combat.rally_hint"), 18, a.GOLD, a.body, 0, 475)
+		d.btn(Rect2(x, top + 94, 480, 50), "defend", L.t("hud.militia_2_squads_2_defense"), true, 18)
 		return
 	var text := L.t("battle.holding")
 	if state.wins:
@@ -205,7 +292,7 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 		elif state.militia:
 			text = L.t("rules.need_2_free_squads")
 		else:
-			text = L.t("battle.short") % [j.power, state.defence + (0 if j.get("militia", false) else 2)]
+			text = L.t("combat.overwhelmed")
 	elif state.fort_due:
 		text = L.t("battle.fort_holds")
 	elif j.get("militia", false):
@@ -217,11 +304,14 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 		and g.Works.fort_bonus(g, i, j.end) == 0 and state.gap <= (4 if player.u >= 2 else 2)
 	)
 	var color: Color = a.MINT if not state.wins else a.GOLD if can_save else a.RED
-	d.text_at(x, top + 114, text, 17, color, a.bold, 0, 279 if build else 476)
+	d.text_at(x, top + (124 if support or build else 94), text, 18, color, a.bold, 0, 279 if build else 476)
 	if build:
+		if not support:
+			var hint := L.t("combat.build_both" if state.gap > 2 else "combat.build_fort")
+			d.text_at(x, top + 70, hint, 18, a.BONE, a.body, 0, 475)
 		var cost: int = g.Works.COST[g.Works.FORT]
-		d.btn(Rect2(x + 292, top + 86, 182, 45), "reinforce",
-			L.t("battle.fort") % cost, player.w >= cost, 16, player.w < cost)
+		d.btn(Rect2(x + 292, top + 94, 188, 48), "reinforce",
+			L.t("battle.fort") % cost, player.w >= cost, 17, player.w < cost)
 
 
 func result(a, record: Dictionary) -> String:
@@ -262,7 +352,11 @@ func losses(a, record: Dictionary) -> String:
 		var lost := mini(2, record.units)
 		var garrison := 2 if record.militia else 0
 		var cost := [lost, garrison] if record.attacker == a.me else [garrison, lost]
-		return L.t("combat.casualties") % cost
+		var text := L.t("combat.casualties") % cost
+		if record.get("loot", 0):
+			var key := "combat.trophy" if record.attacker == a.me else "combat.plundered"
+			text += "   ·   " + L.t(key) % record.loot
+		return text
 	return ""
 
 

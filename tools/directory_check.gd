@@ -158,10 +158,10 @@ func test_room(host, guest, private_session: bool):
 	check(guest.net.play_work(Game.Works.FORT, point), "guest building order")
 	if not await until(func(): return g.s.works.size() == 1, "fort synchronized"):
 		return
-	for i in 15:
+	for i in range(h.s.t, h.s.next):
 		h.tick(host.net.bots())
 	host.net.sync()
-	if not await until(func(): return g.s.t == h.s.t, "first 15s"):
+	if not await until(func(): return g.s.t == h.s.t, "first deal"):
 		return
 	check(g.s.f[1].hand.size() == 3 and g.s.f[0].hand.is_empty(), "draft privacy")
 	check(guest.net.play_upgrade(0), "remote improvement")
@@ -174,6 +174,12 @@ func test_room(host, guest, private_session: bool):
 	if not await until(func(): return g.s.t == h.s.t, "level II"):
 		return
 	check(Game.Works.fort_bonus(g, site) == 3 and g.s.land == h.s.land, "effects and territory match")
+	check(not host.net.play(Game.TREATY, 1, h.treaties.WAR), "cannot declare against a teammate")
+	if g.can_declare(1, 2):
+		check(guest.net.play(Game.TREATY, 2, g.treaties.WAR), "guest declares war")
+		if not await until(func(): return h.at_war(1, 2) and g.at_war(2, 1), "war synchronized"):
+			return
+	check(g.s.wars == h.s.wars and g.s.land == h.s.land, "war does not transfer territory")
 	host.net.leave()
 	await until(func(): return guest.net.mode == 0 and not guest.running, "host disconnect")
 

@@ -9,9 +9,24 @@ const SEED := 12071
 var failures := 0
 
 
+class QuotedFrontier:
+	extends "res://frontier.gd"
+	var quote := {}
+	var quotes := 0
+
+	func preview(g, f, points):
+		quotes += 1
+		quote = super.preview(g, f, points)
+		return quote
+
+
 class TrackedGame:
 	extends Game
 	var founded := 0
+
+	func _init(value, world = null):
+		frontier = QuotedFrontier.new()
+		super(value, world)
 
 	func finish(job):
 		var vacant: bool = s.who[job.b] < 0
@@ -28,22 +43,20 @@ class Survey:
 	var buyers := {}
 	var last_time := -1
 	var tick_us := 0
-	var price := -1
-
-	func _civilian(g, f: int, points: PackedVector2Array, surplus: int) -> bool:
-		if not super._civilian(g, f, points, surplus):
-			return false
-		var q = g.frontier.preview(g, f, points)
-		price = q.g
-		if q.err or q.w != price or q.u or price <= 0:
-			errors += 1
-		return true
 
 	func turn(g, f: int) -> void:
 		if not enabled:
 			return
 		var s = g.s
 		var p = s.f[f]
+		var ferry := 2 if s.beacon and s.t < g.open_at else 0
+		var reserve := 4
+		if g.timers[f] >= s.t + g.INCOME - s.t % g.INCOME:
+			reserve = 2
+		elif not p.settled and g.timers[f] - s.t >= g.INCOME / 2 and g.count(f) >= 3:
+			# The only early exception allows a one-unit starter plot.
+			reserve = clampi(mini(p.g, p.w - ferry) - 1, 2, 4)
+		var quotes: int = g.frontier.quotes
 		var g0: int = p.g
 		var w0: int = p.w
 		var u0: int = p.u
@@ -63,7 +76,10 @@ class Survey:
 		var order = s.claims.back()
 		if s.t == last_time or s.t < 2 * g.INCOME or order.f != f or s.claims.size() != n + 1:
 			errors += 1
-		if p.g < 6 or p.w < 6 or g0 - p.g != price or w0 - p.w != price:
+		var q = g.frontier.quote
+		if g.frontier.quotes != quotes + 1 or q.err or q.foreign or q.u or q.g != q.w or q.g <= 0:
+			errors += 1
+		if p.g < reserve or p.w < reserve + ferry or g0 - p.g != q.g or w0 - p.w != q.w:
 			errors += 1
 		for idx in order.cells:
 			if s.land[idx] or g.frontier.grid.site(idx) < 0:
@@ -81,6 +97,7 @@ func check(ok: bool, label: String):
 
 
 func _initialize():
+	budget()
 	gap()
 	placed_town()
 	compare(World.new(), 150)
@@ -100,10 +117,33 @@ func _initialize():
 	quit(1 if failures else 0)
 
 
+func budget():
+	var g = Game.new(SEED)
+	for t in 55:
+		g.tick([])
+	var home: Vector2 = g.positions[g.capital(0)]
+	var path := PackedVector2Array([home, home - Vector2(60, 0)])
+	var q = g.frontier.preview(g, 0, path)
+	if q.err or q.g < 1 or q.cells.is_empty():
+		check(false, "civilian budget setup")
+		return
+	for foreign in [false, true]:
+		var limit: int = q.g - 1
+		if foreign:
+			g.frontier.place(g.s, q.cells[0], 1)
+			q = g.frontier.preview(g, 0, path)
+			check(not q.err and q.foreign and q.u == 0 and Array(q.cells).all(func(cell): return g.s.land[cell] == 0), "foreign cells excluded")
+			limit = q.g
+		var before = g.s.f[0].duplicate(true)
+		check(not g.frontier.order(g, 0, path, PackedInt64Array(), limit), "reject civilian order")
+		check(before == g.s.f[0] and g.s.claims.is_empty(), "no charge on rejection")
+	check(g.claim(0, path), "ordinary player order unaffected")
+
+
 func gap():
 	# Purchase a C-shaped field against the capital, leaving a dry pocket.
 	# Neither the pocket nor the resources are planted directly in game state.
-	var g = Game.new(SEED)
+	var g = TrackedGame.new(SEED)
 	var home: Vector2 = g.positions[g.capital(0)]
 	var path := PackedVector2Array()
 	for v in [
@@ -132,7 +172,7 @@ func gap():
 
 
 func placed_town():
-	var g = Game.new(SEED)
+	var g = TrackedGame.new(SEED)
 	var site: Vector2 = g.positions[g.capital(0)] + Vector2(90, -10)
 	var plan = g.plot(0, site)
 	if plan.err or not g.found(0, site):
@@ -167,6 +207,8 @@ func compare(world, seconds: int):
 	check(result.buyers >= world.capitals.size() / 2, "participation")
 	check(result.cells > base.cells * (1.03 if world.scale == 1 else 1.15), "broad expansion")
 	check(result.edge_density < base.edge_density, "compact borders")
+	check(result.outskirts > base.outskirts, "develop the outskirts")
+	check(result.thin < base.thin, "widen the roads")
 	# Losing a capital can vacate dozens of towns in one tick. Compare
 	# completed foundations separately from the surviving town count.
 	check(result.founded >= base.founded * .9, "construction")
@@ -188,8 +230,10 @@ func simulate(world, seconds: int, enabled: bool) -> Dictionary:
 		times.append(probe.tick_us)
 		total += probe.tick_us
 	check(not probe.errors, "orders, cost, reserves, neutrality, RNG and timing")
-	var result := shape(g.s.land, g.frontier.grid.W)
+	var result := shape(g)
+	result.outskirts = outskirts(g)
 	result.towns = g.s.who.size() - g.s.who.count(-1) - int(g.s.who[g.BEACON] >= 0)
+	result.per_town = result.cells / maxi(1, result.towns)
 	result.founded = g.founded
 	result.vacated = g.seats + g.founded - result.towns
 	result.alive = g.countries()
@@ -203,7 +247,35 @@ func simulate(world, seconds: int, enabled: bool) -> Dictionary:
 	return result
 
 
-func shape(land: PackedByteArray, width: int) -> Dictionary:
+# Sample the dry ring beyond the town footprint. Count the actual owner's
+# fields, including only land that has finished changing hands.
+func outskirts(g) -> float:
+	var grid = g.frontier.grid
+	var radius := 32. if g.map_data.scale == 1 else 49.
+	var owned := 0
+	var total := 0
+	for i in g.s.who.size():
+		var f: int = g.s.who[i]
+		if f < 0 or i == g.BEACON:
+			continue
+		for n in 48:
+			var dir := Vector2.from_angle(TAU * n / 48.)
+			for r in [1.2, 1.55, 1.9]:
+				var idx: int = grid.index_of(g.positions[i] + dir * (radius * r))
+				if idx >= 0 and grid.site(idx) >= 0:
+					total += 1
+					owned += int(g.s.land[idx] == f + 1)
+	return snappedf(100. * owned / maxi(1, total), .01)
+
+
+func shape(g) -> Dictionary:
+	var land: PackedByteArray = g.s.land
+	var grid = g.frontier.grid
+	var width: int = grid.W
+	var d := 7 if g.map_data.scale == 1 else 11
+	var diagonal := roundi(d * .707)
+	var offsets := PackedInt32Array([d, width * d, (width - 1) * diagonal, (width + 1) * diagonal])
+	var thin := 0
 	# Shared borders count once on each side. Thin corridors have many
 	# exposed sides per cell. Measure after the timing sample.
 	var cells := 0
@@ -217,4 +289,18 @@ func shape(land: PackedByteArray, width: int) -> Dictionary:
 		edges += int(idx + width >= land.size() or land[idx + width] != f)
 		edges += int(idx % width == 0 or land[idx - 1] != f)
 		edges += int(idx % width == width - 1 or land[idx + 1] != f)
-	return {"cells": cells, "edge_density": snappedf(100. * edges / cells, .01)}
+		# Neutral dry land on opposite sides at two thirds of a town radius.
+		# Do not count natural peninsulas or contested borders as narrow.
+		if idx < width * d or idx >= land.size() - width * d or idx % width < d or idx % width >= width - d:
+			continue
+		for off in offsets:
+			if land[idx + off] or land[idx - off]:
+				continue
+			if grid.site(idx + off) >= 0 and grid.site(idx - off) >= 0:
+				thin += 1
+				break
+	return {
+		"cells": cells,
+		"edge_density": snappedf(100. * edges / cells, .01),
+		"thin": snappedf(100. * thin / cells, .01)
+	}

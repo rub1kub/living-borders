@@ -240,7 +240,7 @@ func measure_tick():
 	link.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA)
 	link.pop_statistic(ENetConnection.HOST_TOTAL_SENT_PACKETS)
 	game.tick([])
-	if game.s.t == 15:
+	if game.s.t == Game.FIRST:
 		assert(game.act(0, Game.TREATY, 1, 3))
 	net.sync()
 	link.flush()
@@ -253,14 +253,14 @@ func measure_tick():
 		if i != Game.BEACON and game.s.who[i] != -1:
 			residents += int(game.s.villages[i].n)
 	assert(residents >= 200 and size > 0 and packets > 0)
-	if game.s.t == 12 or game.s.t == 15:
+	if game.s.t in [12, 15, Game.FIRST]:
 		print(
 			(
 				"ENet t=%d, residents=%d, %d B to %d peers in %d packets (%.1f B/peer)"
 				% [game.s.t, residents, size, players - 1, packets, float(size) / (players - 1)]
 			)
 		)
-	if game.s.t > 15:
+	if game.s.t > 15 and game.s.t <= 20:
 		traffic_bytes += size
 		traffic_packets += packets
 	if game.s.t == 20:
@@ -482,7 +482,7 @@ func _process(_dt):
 			if players == 4:
 				Delta.install_receipts(game, game.s)
 			net.sync()
-	if stress and game.s.t < 20:
+	if stress and game.s.t < maxi(20, Game.FIRST):
 		if test_host and (game.s.t > 0 or game.s.jobs.size() == players):
 			measure_tick()
 		return false

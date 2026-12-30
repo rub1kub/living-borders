@@ -7,7 +7,11 @@ const FOAM := Color("bdece1")
 const NEUTRAL := Color("e9e1cb")
 const ROWS := [-1, 0, 1]
 const IMPACTS := [1.05, 2.21, 3.46, 4.49]
-const LANES := [-1, 0, 1, 0, 1, -1]
+# Shared with the audio cue. These are the flashes on the six-second
+# battle clock. The landing comes a little later.
+const VOLLEY_TIMES := [0.45, 2.40, 4.35]
+const FLIGHT := .55
+const LANES := [-1, 0, 1, 0, 1, -1, 2, -2]
 
 # Right-facing silhouettes, with the same scale and outline as the villagers.
 # A swept crest for the column, a flat cap for the watch and a russet hood
@@ -28,6 +32,18 @@ const POSES := [
 	["#dbff#....", ".#dccd#...", ".#hccf###.", "..#sb#chc#", "..#bb#cgc#", ".#b##dscs#", ".##..####."],
 	[".#dbff#...", "#dccch#...", "#scccf#...", "#csbbd#...", "##sccs#...", ".#b##b#...", ".##..##..."]
 ]
+# A deliberate six-pixel silhouette reads more clearly on a whole-map
+# view than skipping arbitrary rows of a full-sized walking sprite.
+const SMALL_HEAD := [".###..", "#hcc#.", "#cff#.", ".#fp#."]
+const SMALL_WATCH := [".###..", "#aaa#.", "#ccch#", ".#ff#."]
+const SMALL_HOOD := ["..##..", ".#oo#.", "#ccf#.", ".#ff#."]
+const SMALL_BODY := [
+	["#ccc#.", "#scc#.", ".#b#..", ".#.#.."],
+	["#ccc#.", "#scc#.", ".#b#..", "#...#."],
+	[".#cch#", "#sccc#", ".#bb#.", "#..#.."],
+	["#ccc#.", "#sccf#", ".#bb#.", ".#..#."],
+	["#ccc#.", "#scc#.", "#cbb#.", ".#.#.."]
+]
 # A canvas supply cart for a timber siege, with the country's colours.
 # Artillery support is recognisable by the heavy bronze silhouette.
 const CANVAS := [
@@ -37,10 +53,16 @@ const CANVAS := [
 	"....#bsbbbbbbbbb#......."
 ]
 const BRONZE := [
-	"..................####..", "..............####goo#..",
-	"......########gohhgod#..", ".....#gggohhhhgoddgd##..",
-	"....#ogggogdddgdd###....", "....#dogddgo#####.......",
-	"....##bcccbo#####......."
+	"......................#####.", ".....................#hgggd#",
+	".................####ggggod#", ".............####llag#oabbb#",
+	".........####lllaaagg#odbbd#", ".......##hlccaaaaaddg#odbbd#",
+	"......#llaccddddddddg#oood##", ".....#aaddccddddd#########..",
+	".....#ddddd######...........", ".....#ddd#####..............",
+	"......##gggggg#.............", ".....##ghbbhbbg#............",
+	"....#c#gbhbhbhg#............", "...#c#gobbhhhbbg#...........",
+	"..#cc#ghhhgoghhg#...........", ".#dd##gobbhhhbbg#...........",
+	"#gg##.#gbhbhbhg#............", "###...#ggbbhbbg#............",
+	".......#gggggg#.............", "........######.............."
 ]
 const WHEELS := [
 	".####gggggggggggg####...", ".#obbbbbbbbbbbbbbbbb#...",
@@ -65,11 +87,14 @@ func preview(sea) -> PackedInt32Array:
 	var a = sea.app
 	var selection: PackedInt32Array = a.claim_preview
 	var i: int = sea.active
+	var dragging: bool = i >= 0 and a.get("march") != null and a.march.target == i
+	if dragging:
+		selection = PackedInt32Array()
 	var g = sea.model
 	if not selection.is_empty() or i < 0 or i >= g.positions.size() or i == g.BEACON or a.page != "":
 		return selection
 	var owner: int = g.s.who[i]
-	if owner < 0 or a.spectating or a.hidden_hud or a.popup or a.builder.active or a.sketching or a.quote:
+	if owner < 0 or a.spectating or a.hidden_hud or a.popup or a.builder.active or (not dragging and (a.sketching or a.quote)):
 		return selection
 	var job: Dictionary = g.job_at(i)
 	var f: int = a.me
@@ -77,6 +102,8 @@ func preview(sea) -> PackedInt32Array:
 		if job.kind != g.ATTACK or job.b != i:
 			return selection
 		f = job.f
+	elif dragging and (a.march.source not in g.adj[i] or not g._network(f).linked[a.march.source]):
+		return selection
 	elif f == owner or g.peace(f, owner) or g.route(f, i) < 0:
 		return selection
 	var key := [g.get_instance_id(), i, owner, f, g.s.land_rev, g.plot_revision]
@@ -99,6 +126,12 @@ class Frame:
 	var ice: bool
 	var extra := 0
 	var deploy := -1.2
+	var unit := 1. # World distance per illustrated pixel, enlarged on small screens.
+	var tiny := false
+	var rear: Vector2
+	var across := Vector2.DOWN
+	var pixel := 1.
+	var cart := {}
 
 	# Sort each gunwale just in front of its passengers, behind nearer crews.
 	func add_boat(deck: Vector2) -> void:
@@ -110,9 +143,9 @@ func _ink(sea, f: int) -> Color:
 	return sea.INKS[f] if f >= 0 else NEUTRAL
 
 
-func _figure(sea, f: int, pose: int, hood: bool, guard := false) -> Texture2D:
+func _figure(sea, f: int, pose: int, hood: bool, guard := false, tiny := false) -> Texture2D:
 	var shade: int = sea.color_order[f] if f >= 0 else -1
-	var key := (shade + 1) * 16 + (10 if hood else 5 if guard else 0) + pose
+	var key := (shade + 1) * 32 + int(tiny) * 16 + (10 if hood else 5 if guard else 0) + pose
 	if _figures.has(key):
 		return _figures[key]
 	var dye := _ink(sea, f).lerp(Color("cbb897"), .08)
@@ -122,17 +155,20 @@ func _figure(sea, f: int, pose: int, hood: bool, guard := false) -> Texture2D:
 		"a": Color("acbdb4"), "o": Color("bf7840"), "p": INK, "f": Color("f6bb85"),
 		"g": LIGHT if not hood else Color("b2764d")
 	}
-	var img := Image.create(10, 12, false, Image.FORMAT_RGBA8)
+	var img := Image.create(6 if tiny else 10, 8 if tiny else 12, false, Image.FORMAT_RGBA8)
 	var shift := 1 if pose == 2 else (-1 if pose == 3 else 0)
 	var hat := HOOD if hood else WATCH if guard else HEAD
-	for y in 12:
-		var row: String = hat[y] if y < 5 else POSES[pose][y - 5]
+	if tiny:
+		hat = SMALL_HOOD if hood else SMALL_WATCH if guard else SMALL_HEAD
+	var body: Array = SMALL_BODY[pose] if tiny else POSES[pose]
+	for y in img.get_height():
+		var row: String = hat[y] if y < hat.size() else body[y - hat.size()]
 		for x in row.length():
 			if row[x] != ".":
-				var col := x + shift if y < 5 else x
-				if col >= 0:
+				var col := x + shift if y < hat.size() else x
+				if col >= 0 and col < img.get_width():
 					img.set_pixel(col, y, palette[row[x]])
-	if guard and not hood and pose != 4:
+	if guard and not tiny and not hood and pose != 4:
 		# A broad square front with a vertical stripe contrasts with the
 		# smaller round emblem on the approaching party.
 		var corner := Vector2i(4 + absi(shift), 6 + int(pose == 3))
@@ -152,8 +188,15 @@ func _wagon(sea, f: int, bronze: bool) -> Texture2D:
 		"#": INK, "a": Color("cfbf99"), "b": Color("78452e"), "c": dye, "d": Color("564338"),
 		"g": Color("b67a39"), "h": LIGHT, "o": Color("d79b48"), "s": dye.lerp(INK, .42)
 	}
-	var img := Image.create(24, 14, false, Image.FORMAT_RGBA8)
-	var rows := (BRONZE if bronze else CANVAS) + WHEELS
+	if bronze:
+		palette.l = Color("aabfc4")
+		palette.a = Color("637386")
+		palette.d = Color("374457")
+		palette.g = Color("e1a84e")
+		palette.o = Color("aa5d30")
+		palette.b = Color("442f2f")
+	var rows: Array = BRONZE if bronze else CANVAS + WHEELS
+	var img := Image.create(rows[0].length(), rows.size(), false, Image.FORMAT_RGBA8)
 	for y in rows.size():
 		var row: String = rows[y]
 		for x in row.length():
@@ -163,85 +206,134 @@ func _wagon(sea, f: int, bronze: bool) -> Texture2D:
 	return _wagons[key]
 
 
-func _train(sea, j, frame: Frame, field: Dictionary, route, progress: float, push: float) -> Vector2:
-	var side: float = field.axis.x
+# Sample an interval instead of testing for one exact animation frame.
+# A late frame still sees the smoke, the arc or the landing. Seeking and
+# pausing use the same deterministic poses as normal play.
+func _volley_age(t: float) -> float:
+	for beat in VOLLEY_TIMES:
+		var age: float = t - beat
+		if age >= -.000001 and age < 1.47:
+			return maxf(0., age)
+	return -1.
+
+
+func _train(sea, j, frame: Frame, stage: Dictionary, route, progress: float, push: float) -> void:
+	var side: float = stage.axis.x
 	var from: Vector2 = sea.sites[j.a]
-	var base: Vector2 = field.center - Vector2(side * 36., field.axis.y * 15.) + Vector2.DOWN * 6.
-	if (base - from).dot(field.assembly - from) < 0.:
-		base = from + Vector2.DOWN * 7.
+	var gun: bool = j.get("guns", 0) > 0
+	var scale := frame.unit
+	var base: Vector2 = stage.center + Vector2(-side * (44. if gun else 38.), 6. - stage.axis.y * 13.) * scale
+	if absf(base.x - from.x) < 31. and base.y < from.y + 15. and base.y > from.y - 44.:
+		# On very short roads, park clear of the roof at the departure end.
+		base.y = maxf(base.y, from.y + (18. if gun else 13.))
 	var loss := maxf(0., -push) * smoothstep(4.47, 5.85, frame.t)
-	var pos := base - Vector2(side * 13. * loss, 0)
+	var pos := base - Vector2(side * 13. * loss * scale, 0)
 	if frame.t < 0.:
-		# Follow a point further back along the route, including on bends.
-		var length := maxf(1., route.steps * field.stop)
-		var rear := maxf(0., progress - 24. / length)
-		var point := _column(sea, j, field, route, rear)
+		var rear := maxf(0., progress - 26. * scale / maxf(1., route.steps * stage.stop))
+		var point := _column(sea, j, stage, route, rear)
 		pos = point.lerp(base, smoothstep(.58, 1., progress))
 		if progress < .84:
-			side = -1. if sea._faces_left(route, j.a, rear * field.stop) else 1.
-	var afloat: bool = sea._water(Vector2i(pos.round()))
-	if afloat and frame.ice and frame.t > -1.:
-		pos = pos.move_toward(field.center, maxf(0., pos.distance_to(field.center) - 25.))
-		afloat = false
+			side = -1. if sea._faces_left(route, j.a, rear * stage.stop) else 1.
+	var afloat: bool = not frame.ice and sea._water(Vector2i(pos.round()))
+	pos /= scale
 	if afloat:
 		pos.y += sin(frame.clock * 3.5 + side)
 	elif frame.t < 0. or loss > 0.:
 		pos.y -= absf(sin(frame.clock * 6.)) * .8
-	pos = pos.round()
-	var artillery: bool = j.get("guns", 0) > 0
-	var size := Vector2(side * 24., 14.)
-	var opacity := 1. - .68 * loss
-	if not afloat:
-		sea.line(pos + Vector2(-10, 0), pos + Vector2(9, 0), Color(INK, .57 * opacity), 2.)
-	sea.draw_texture_rect(_wagon(sea, j.f, artillery), Rect2(pos - Vector2(12, 14), size), false,
-		Color(Color.WHITE, opacity))
-	if afloat:
-		_hull(sea, pos, frame.clock)
-	return pos + Vector2(side * 10., -12.) if artillery else Vector2.INF
+	frame.cart = {
+		"pos": pos.round(), "side": side, "team": j.f, "gun": gun, "wet": afloat,
+		"opacity": 1. - .68 * loss, "age": _volley_age(frame.t) if gun else -1.,
+		"landing": (stage.center / scale + stage.axis * 6. - Vector2(0, 2)).round()
+	}
 
 
-func _cloud(sea, pos: Vector2, age: float, drift: float, wet: bool):
-	if age < 0. or age >= .86:
+func _draw_train(sea, cart: Dictionary, clock: float):
+	var tex := _wagon(sea, cart.team, cart.gun)
+	var size := tex.get_size()
+	var pos: Vector2 = cart.pos
+	if cart.age >= 0.:
+		var kick := smoothstep(0., .065, cart.age) * (1. - smoothstep(.115, .52, cart.age))
+		pos -= Vector2(cart.side * 4., 1.) * kick
+		pos = pos.round()
+	var w := size.x * .5
+	if not cart.wet:
+		sea.line(pos - Vector2(w - 3., 0), pos + Vector2(w - 4., 0), Color(INK, .57 * cart.opacity), 2.)
+	size.x *= cart.side
+	sea.draw_texture_rect(tex, Rect2(pos - Vector2(w, size.y), size), false, Color(Color.WHITE, cart.opacity))
+	if cart.wet:
+		_hull(sea, pos, clock)
+	if cart.age >= 0.:
+		_volley(sea, cart, pos)
+
+
+# Pixel puffs get softer and drift up as the bright centre cools. All
+# particles are analytical. No emitters, timers or per-tick history.
+func _cloud(sea, origin: Vector2, age: float, side: float, wet: bool):
+	if age < 0. or age >= .9:
 		return
-	var fade := 1. - age / .86
+	var fade := 1. - smoothstep(.16, .9, age)
 	for n in 6:
-		var u := clampf(age * 1.8 - n * .07, 0., 1.)
-		var offset := Vector2((drift * 5. + cos(n * 2.5) * 6.) * u, -(4. + n * 1.6) * u)
-		var radius := 1. + roundf(u * (1. + n % 3))
-		var p := (pos + offset).round()
-		var tone := FOAM if wet else Color("695c53").lerp(Color("d2c8ad"), u)
-		sea.draw_rect(Rect2(p - Vector2.ONE * radius, Vector2.ONE * radius * 2.), Color(tone, fade * .61))
-
-
-func _volley(sea, frame: Frame, muzzle: Vector2, axis: Vector2) -> void:
-	for beat in [IMPACTS[0], IMPACTS[2]]:
-		var age: float = frame.t - beat
-		if age < -.5 or age >= .86:
+		var u := clampf((age - n * .027) * 1.74, 0., 1.)
+		if u == 0.:
 			continue
-		var target := (frame.contact + axis * 10. + Vector2(0., -4.)).round()
-		_cloud(sea, muzzle, age + .5, axis.x, false)
-		if age < 0.:
-			if age < -.38:
-				var burst := Color(LIGHT, (-.38 - age) * 7.)
-				sea.draw_rect(Rect2(muzzle - Vector2(3., 1.), Vector2(6., 2.)), burst)
-				sea.draw_rect(Rect2(muzzle - Vector2(1., 3.), Vector2(2., 6.)), burst)
-			# A high arc and a single light pixel keep the ball legible in
-			# the trees behind the standards, even on a dark shoreline.
-			for n in range(3, -1, -1):
-				var u := maxf(0., 1. + age * 2. - n * .043)
-				var pos := (muzzle.lerp(target, u) - Vector2(0., 24. * 4. * u * (1. - u))).round()
-				if n:
-					sea.draw_rect(Rect2(pos - Vector2.ONE, Vector2(2., 2.)), Color(LIGHT, .85 - n * .19))
-				else:
-					sea.draw_rect(Rect2(pos - Vector2.ONE, Vector2(3., 3.)), INK)
-					sea.draw_rect(Rect2(pos, Vector2.ONE), LIGHT)
-		else:
-			_cloud(sea, target, age, axis.x, frame.afloat)
-			if age < .32:
-				_contact(sea, target, age, frame.afloat)
-				for n in 5:
-					var spark := Vector2.from_angle((n * .18 - .91) * PI) * (age * 48. + 3.)
-					sea.draw_rect(Rect2(target + spark.round(), Vector2(2., 2.)), Color(LIGHT, 1. - age / .32))
+		var offset := Vector2((side * 8. + cos(n * 2.5) * 7.) * u, -(7. + n * 3.5) * u)
+		var r := 1. + roundf(u * (3. + n % 3))
+		var p := (origin + offset).round()
+		var tone := FOAM if wet else Color("a39a8b").lerp(Color("fff2d9"), u)
+		sea.draw_rect(Rect2(p - Vector2(r, r - 1.), Vector2(2. * r, 2. * r - 1.)), Color(tone, fade * .74))
+		if r > 1.:
+			sea.draw_rect(Rect2(p - Vector2(r - 1., r), Vector2(2. * r - 2., 2.)), Color(tone.lightened(.3), fade * .64))
+
+
+func _volley(sea, cart: Dictionary, current: Vector2):
+	var age: float = cart.age
+	var side: float = cart.side
+	var edge := Vector2(side * 14., -16.)
+	var start: Vector2 = cart.pos + edge
+	var target: Vector2 = cart.landing
+	_cloud(sea, start, age, side, false)
+	if age < .24:
+		var fade := 1. - smoothstep(.055, .24, age)
+		var tip := current + edge
+		var gold := Color("ffac43", fade)
+		var white := Color("fff2b3", fade)
+		for k in 3:
+			var p := tip + Vector2(side * (1. + k * 3.), -k)
+			var h := 4. - absf(k - 1.) * 2.
+			sea.draw_rect(Rect2(p - Vector2(2, h), Vector2(5, 2. * h)), gold)
+			sea.draw_rect(Rect2(p - Vector2(1, h - 1.), Vector2(3, 2. * h - 2.)), white)
+		for k in 4:
+			var spark := tip + Vector2(side * (4. + k * 2.), -2. + (k % 2 * 2 - 1) * (4. + k)) * (.6 + age * 4.)
+			sea.draw_rect(Rect2(spark.round(), Vector2(2, 1)), white)
+	if age < FLIGHT:
+		for n in range(3, -1, -1):
+			var u := maxf(0., age / FLIGHT - n * .043)
+			var p := (start.lerp(target, u) - Vector2(0., 24. * 4. * u * (1. - u))).round()
+			if n:
+				sea.draw_rect(Rect2(p - Vector2.ONE, Vector2(2., 2.)), Color(LIGHT, .9 - n * .19))
+			else:
+				sea.draw_rect(Rect2(p - Vector2.ONE, Vector2(3., 3.)), INK)
+				sea.draw_rect(Rect2(p, Vector2.ONE), LIGHT)
+
+
+func _landing(sea, frame: Frame) -> void:
+	var age: float = frame.cart.age - FLIGHT
+	var p: Vector2 = frame.cart.landing
+	var wet := frame.ice or frame.afloat
+	if age < .21:
+		var fade := 1. - smoothstep(.05, .21, age)
+		var colour := FOAM if wet else Color("edb15a")
+		var size := Vector2(5. + roundf(age * 27.), 3.)
+		sea.draw_rect(Rect2(p - size, size * 2.), Color(colour, .75 * fade))
+		sea.draw_rect(Rect2(p - Vector2(3, 4), Vector2(6, 5)), Color(LIGHT, fade))
+	_cloud(sea, p, age, frame.cart.side * .4, wet)
+	if age < .42:
+		_contact(sea, p, age, wet)
+		for n in 7:
+			var dir := Vector2.from_angle((n * .14 - .92) * PI)
+			var chip := dir * (age * 57. + 4.) + Vector2.DOWN * age * age * 55.
+			var tint := FOAM if wet else LIGHT if n % 2 else Color("cc873e")
+			sea.draw_rect(Rect2(p + chip.round(), Vector2(2., 2.)), Color(tint, 1. - age / .42))
 
 
 func _more_fronts(app) -> bool:
@@ -286,40 +378,15 @@ func routes(sea) -> void:
 	var slots := 4 if sea.app.size.x < 1000. else 6
 	if sea.app.page != "":
 		slots = 3
-	# Every incoming order keeps its defensive front. A large war should
-	# reduce the long trails, never erase the fact that a town is threatened.
-	for n in range(slots, focus.size()):
-		var job = focus[n][1]
-		if game.s.who[job.b] == mine:
-			var home: Vector2 = sea.sites[job.b]
-			var radius := 10. if sea.overview else maxf(9., sea.factor * 24.)
-			var lane = focus[n][2]
-			var bend: Vector2 = sea.point_on(lane, job.a, maxf(.15, 1. - 26. / lane.steps))
-			var angle := home.direction_to(bend).angle()
-			sea.draw_arc(home, radius / sea.factor, angle - .85, angle + .85, 12,
-				INK, 4. / sea.factor, true)
-			sea.draw_arc(home, radius / sea.factor, angle - .82, angle + .82, 12,
-				_ink(sea, mine), 2. / sea.factor, true)
-	# Paint the important ends last, so the direction at a junction survives
-	# crossing lines. Reciprocal marches use opposite sides of the same road.
+	# A guide is only the track under the army. Every visible order gets
+	# actual troops, even when the number of long trails is capped.
 	for n in range(mini(slots, focus.size()) - 1, -1, -1):
 		var job = focus[n][1]
 		var lane = focus[n][2]
 		var reverse: Dictionary = game.job_at(job.a)
 		var pair: bool = reverse.get("kind", -1) == game.ATTACK and reverse.a == job.b
-		var guide := _route(sea, job, lane, pair)
-		_guides[job.b] = guide
-	for i in _guides:
-		_front(sea, _guides[i])
+		_guides[job.b] = _route(sea, job, lane, pair)
 	_return_watch(sea)
-
-
-func _lane_point(sea, j, r, field: Dictionary, u: float, offset: Vector2) -> Vector2:
-	if field:
-		# End at the assembly point so the trail stays under the moving
-		# party, even when the final bend turns away from the town gate.
-		return _column(sea, j, field, r, u)
-	return sea.point_on(r, j.a, u) + offset * sin(PI * u)
 
 
 func _route(sea, j, r, pair: bool) -> Dictionary:
@@ -329,137 +396,56 @@ func _route(sea, j, r, pair: bool) -> Dictionary:
 	var target: Vector2 = sea.sites[j.b]
 	var source: Vector2 = sea.sites[j.a]
 	var owner: int = sea.model.s.who[j.b]
-	var capital: bool = j.b == sea.model.capital(owner)
-	var small: bool = sea.overview or sea.factor < .92
-	var field := {} if small else _battlefield(sea, j, target, owner, now < clash)
+	var field := _battlefield(sea, j, target, owner, now < clash)
+	var stage := _stage(sea, j, field)
 	var px: float = 1. / sea.factor
-	var length := maxf(1., r.steps * field.get("stop", 1.) / px)
-	var start := 8. if j.a == sea.model.capital(j.f) else 4.
-	var gate := 12. if capital or j.b == sea.Game.BEACON else 8.
-	if not sea.overview:
-		start = maxf(start, (22. if j.a == sea.model.capital(j.f) else 14.) / px)
-		gate = maxf(gate, (33. if capital else 22.) / px)
-	var offset := Vector2.ZERO
 	if pair:
-		offset = source.direction_to(target).orthogonal()
-		if field:
-			# Keep this lane until contact, even when the opposite order
-			# ends earlier. Soldiers, standard and trail use the same lane.
-			field.offset = offset * minf(8., r.steps * .12)
-		else:
-			offset *= minf(5. * px, r.steps * .22)
-	var first := minf(.24, start / length)
-	var short := small and length < gate + 22.
-	var last := maxf(.39, 1. - (gate + (8. if short else 15.)) / length) if small else 1.
-	var head := lerpf(first, last, travel) if small else maxf(first, travel)
-	var facing := target.direction_to(_lane_point(sea, j, r, field, last, offset))
-	if facing.is_zero_approx():
-		facing = target.direction_to(source)
-	var dye := _ink(sea, j.f)
-	var point := _lane_point(sea, j, r, field, head, offset)
-	var bearing := _lane_point(sea, j, r, field, maxf(0., head - .06), offset).direction_to(
-		_lane_point(sea, j, r, field, minf(1., head + .06), offset))
+		# Keep each column on its own side until the end of the march.
+		field.paired = true
+	if field.get("paired", false):
+		stage.offset = source.direction_to(target).orthogonal() * minf(13. * stage.unit, r.steps * .32)
+	var point := _column(sea, j, stage, r, travel)
+	var bearing := _column(sea, j, stage, r, maxf(0., travel - .055)).direction_to(
+		_column(sea, j, stage, r, minf(1., travel + .055)))
 	if bearing.is_zero_approx():
-		bearing = -facing
-	# A solid trail ends at the column. Short pale dashes show the road
-	# still ahead. Never draw a fixed pair of arrows on top of the troops.
-	var route := PackedVector2Array()
-	var future := PackedVector2Array()
-	var samples := clampi(ceili((last - first) * length / 5.), 2, 112)
-	for k in samples + 1:
-		var u := lerpf(first, last, float(k) / samples)
-		var p := _lane_point(sea, j, r, field, u, offset)
-		if u <= head:
-			route.append(p)
-		else:
-			future.append(p)
-	if route and route[-1] != point:
-		route.append(point)
-	if future:
-		future.insert(0, point)
-		if future.size() % 2:
-			future.remove_at(future.size() - 1)
-	var w := clampf(px, .55, 10.)
-	if route.size() > 1:
-		var strength := 1. if now < clash else .53
-		sea.draw_polyline(route, Color(INK, strength * .88), w * 4.2, true)
-		sea.draw_polyline(route, Color(dye, strength), w * 2., true)
-	if not future.is_empty():
-		sea.draw_multiline(future, Color(INK, .92), w * 3.6, true)
-		sea.draw_multiline(future, Color(dye.lerp(LIGHT, .45), .97), w * 1.8, true)
-	if not small and length > 60. and travel < .85:
-		var step := clampf(head + .13, first + .08, last - .04)
-		var dir := _lane_point(sea, j, r, field, step - .045, offset).direction_to(
-			_lane_point(sea, j, r, field, step + .045, offset))
-		_arrow(sea, _lane_point(sea, j, r, field, step, offset), dir, dye, w)
+		bearing = stage.axis.normalized()
+	var length: float = r.steps * stage.stop * sea.factor
+	# The track joins the actual first rank. Fade it into the scenery at
+	# contact so the city, the handlers and the two standards stand out.
+	var strength := 1. - smoothstep(-.12, .75, now - clash)
+	var first := minf(.3, maxf(8., 15. * sea.factor) / maxf(1., length))
+	if strength > .02 and length > 20.:
+		var dye := _ink(sea, j.f)
+		var route := PackedVector2Array()
+		var future := PackedVector2Array()
+		var samples := clampi(ceili((1. - first) * length / 5.), 2, 112)
+		for k in samples + 1:
+			var u := lerpf(first, 1., float(k) / samples)
+			var p := _column(sea, j, stage, r, u)
+			if u <= travel:
+				route.append(p)
+			else:
+				future.append(p)
+		if route and route[-1] != point:
+			route.append(point)
+		if future:
+			if travel >= first:
+				future.insert(0, point)
+			if future.size() % 2:
+				future.remove_at(future.size() - 1)
+		var w := clampf(px, .55, 10.)
+		if route.size() > 1:
+			sea.draw_polyline(route, Color(INK, strength * .59), w * 3.4, true)
+			sea.draw_polyline(route, Color(dye, strength * .91), w * 1.65, true)
+		if not future.is_empty():
+			sea.draw_multiline(future, Color(INK, .62 * strength), w * 3.1, true)
+			sea.draw_multiline(future, Color(dye.lerp(LIGHT, .42), .85 * strength), w * 1.5, true)
 	return {"src": j.a, "start": j.start, "home": target, "guard": owner, "point": point,
-		"bearing": bearing, "facing": facing, "gate": gate * px, "small": small,
-		"short": short, "militia": j.get("militia", false), "incoming": owner == sea.app.me, "clash": clash}
-
-
-func _arrow(sea, pos: Vector2, dir: Vector2, dye: Color, unit: float) -> void:
-	if dir.is_zero_approx():
-		return
-	var across := dir.orthogonal()
-	for n: float in [6., 4.]:
-		var tip := pos + dir * n * unit
-		var tail := pos - dir * n * .8 * unit
-		var wing := across * n * .86 * unit
-		sea.draw_colored_polygon(PackedVector2Array([tip, tail + wing,
-			pos - dir * n * .26 * unit, tail - wing]), INK if n == 6. else dye)
-
-
-func _front(sea, g: Dictionary) -> void:
-	var px: float = 1. / sea.factor
-	var home: Vector2 = g.home
-	var angle: float = g.facing.angle()
-	var radius: float = g.gate
-	var dye := _ink(sea, g.guard)
-	# Face the actual last bend, including a ferry approaching from behind
-	# the town. Extra white dots appear only after the militia actually joined.
-	var width := clampf(px, .58, 10.)
-	var rim := Color("f19373") if g.incoming else LIGHT
-	if g.incoming and g.small:
-		# Keep a threatened town identifiable at a glance even if its
-		# nearest neighbour is only a dozen screen pixels away.
-		var beat := .5 + .5 * cos((sea.app.now() - g.start) * 3.)
-		var arc := radius + (1. - beat) * 1.8 * width
-		sea.draw_arc(home, arc, angle + 1., angle + TAU - 1., 23,
-			Color(INK, .76), width * 3.6, true)
-		sea.draw_arc(home, arc, angle + 1., angle + TAU - 1., 23,
-			Color(rim, .58 + beat * .42), width * 1.9, true)
-	sea.draw_arc(home, radius, angle - 1.04, angle + 1.04, 16, Color(INK, .93), width * 5., true)
-	sea.draw_arc(home, radius, angle - 1., angle + 1., 16, dye, width * 2.8, true)
-	for side: float in [-1., 1.]:
-		var end := home + Vector2.from_angle(angle + side) * radius
-		sea.draw_circle(end, width * 2.2, INK)
-		sea.draw_circle(end, width * 1.35, rim)
-		if g.militia:
-			var post := end + end.direction_to(home) * width * 4.
-			sea.draw_circle(post, width * 2.2, INK)
-			sea.draw_circle(post, width * 1.35, LIGHT)
-	if g.guard < 0 or not g.small or g.short:
-		return
-	var t: float = sea.app.now() - g.clash
-	var deploy := smoothstep(_deploy(g.clash - g.start), .15, t)
-	var at: Vector2 = home + g.facing * (radius + px * (deploy * 3. - 1.))
-	_shield(sea, at, dye, px, g.militia)
-
-
-func _shield(sea, pos: Vector2, dye: Color, px: float, raised: bool) -> void:
-	for size in [5.7, 4.]:
-		var s: float = px * size
-		var shape := PackedVector2Array()
-		for p in [Vector2(-1., -1.), Vector2(1., -1.), Vector2(.96, .38),
-				Vector2(0., 1.16), Vector2(-.96, .38)]:
-			shape.append(pos + p * s)
-		sea.draw_colored_polygon(shape, INK if size > 4. else dye)
-	sea.draw_line(pos + Vector2.UP * 3. * px, pos + Vector2.DOWN * 3. * px,
-		LIGHT if raised else dye.lerp(INK, .54), px * 1.8)
+		"bearing": bearing, "small": stage.unit > 1., "incoming": owner == sea.app.me}
 
 
 func _deploy(duration: float) -> float:
-	return -clampf(duration * .52, .75, 4.5)
+	return -clampf(duration * .6, .75, 4.35)
 
 
 # The defenders never leave the city in the simulation. Reuse the last
@@ -468,7 +454,7 @@ func _deploy(duration: float) -> float:
 func _return_watch(sea) -> void:
 	var game = sea.model
 	var mine: int = sea.app.me
-	if sea.overview or sea.factor < .92 or mine < 0 or mine >= game.seats:
+	if mine < 0 or mine >= game.seats:
 		return
 	var now: float = sea.app.now()
 	for report in game.s.f[mine].get("reports", []):
@@ -494,17 +480,21 @@ func _returning(sea, report: Dictionary, now: float) -> Frame:
 	var frame := Frame.new()
 	frame.clock = now
 	frame.t = -8.
+	var stage := _stage(sea, {"a": field.a, "b": town}, field)
+	frame.unit = stage.unit
+	frame.tiny = stage.tiny
+	frame.pixel = stage.pixel
 	var deck := Vector2.INF
 	for n in field.watch.size():
 		var unit = field.watch[n]
 		var u := smoothstep(n * .06, 1.58 + n * .075, age)
 		if u > .98:
 			continue
-		var start: Vector2 = unit[0]
-		var dest: Vector2 = field.gate
+		var start: Vector2 = stage.center + (unit[0] - field.last_center) * (frame.unit / field.last_unit)
+		var dest: Vector2 = stage.gate
 		var pos := start.lerp(dest, u)
-		pos.y += sin(PI * u) * (n - 1.5) * 1.6
-		var wet: bool = not field.ice and sea._water(Vector2i(pos.round()))
+		pos.y += sin(PI * u) * (n - 1.5) * 1.6 * frame.unit
+		var wet: bool = not field.ice and frame.unit == 1. and sea._water(Vector2i(pos.round()))
 		if wet:
 			deck = pos
 		var left := dest.x < start.x
@@ -518,24 +508,61 @@ func _returning(sea, report: Dictionary, now: float) -> Frame:
 	return frame if frame.units else null
 
 
-# Direction and side stay visible at country scale. The pale trailing bars
-# identify a siege without a new text label over the map.
-func _advance(sea, field: Dictionary, j, route, progress: float, pos: Vector2) -> void:
-	var ahead := _column(sea, j, field, route, minf(1., progress + .1))
-	var bearing := pos.direction_to(ahead)
-	if bearing.is_zero_approx():
-		bearing = pos.direction_to(field.center)
-	var guide: Dictionary = _guides.get(j.b, {})
-	if guide and guide.start == j.start and guide.src == j.a:
-		pos = guide.point
-		bearing = guide.bearing
-	var step: Vector2 = bearing / sea.factor
-	var dye := _ink(sea, j.f)
-	var scale := .74 if guide.is_empty() or guide.short else 1.
-	_arrow(sea, pos, bearing, dye, scale / sea.factor)
-	if j.get("siege", 0) > 0:
-		sea.line(pos - step * 7., pos - step * 11., INK, 4. / sea.factor)
-		sea.line(pos - step * 7., pos - step * 11., LIGHT, 2. / sea.factor)
+# Positions stay in world space. Enlarge only the last few paces and the
+# figures when a town shrinks to its overview marker. This also accounts for
+# canvas stretch, e.g. a 1440x840 canvas displayed on a 960x540 screen.
+func _stage(sea, j, field: Dictionary) -> Dictionary:
+	var screen: float = sea.factor * clampf(sea.get_viewport_transform().x.x, .4, 1.)
+	if screen >= 1.:
+		return field
+	var cached: Dictionary = field.get("stage", {})
+	if cached.get("screen") == screen:
+		return cached
+	var display := .65 + .35 * smoothstep(.15, .48, screen)
+	var unit := display / maxf(.001, screen)
+	var home: Vector2 = sea.sites[j.b]
+	var source: Vector2 = sea.sites[j.a]
+	var axis: Vector2 = field.axis
+	var radius := 32. if j.b == sea.model.capital(sea.model.s.who[j.b]) else 27.
+	var span := source.distance_to(home) / unit
+	var tight := 1. - smoothstep(25., 62., span)
+	# On the shortest roads the two city markers can be closer than one
+	# rank is wide. March around the shoulder instead of over the source.
+	var shift := Vector2(-axis.x * (radius - 6. * tight), 2. + 16. * tight)
+	var center: Vector2 = field.center + shift * (unit - 1.)
+	# At a shore keep the boat on water and the watch on the landward
+	# shoulder. Sample a few alternatives only when the zoom changes.
+	var left_wet: bool = sea._water(Vector2i(field.center - axis * 11.))
+	var right_wet: bool = sea._water(Vector2i(field.center + axis * 11.))
+	var best := INF
+	var chosen := center
+	for dy: float in [0., -12., 12., -26., 26.]:
+		var option := center + Vector2.DOWN * dy * (unit - 1.)
+		var score := absf(dy) * .26
+		for k: float in [-1., 1.]:
+			var wet := left_wet if k < 0. else right_wet
+			var base := option + axis * (k * 11. * unit)
+			for y: float in [-11., 0., 11.]:
+				if sea._water(Vector2i(base + Vector2.DOWN * y * unit)) != wet:
+					score += 3. if wet else 7.
+		if score < best:
+			best = score
+			chosen = option
+		if score == 0.:
+			break
+	center = chosen
+	var gate: Vector2 = field.gate + Vector2(-axis.x * (radius - 19.), 4.) * (unit - 1.)
+	var assembly: Vector2 = center + field.assembly - field.center - axis * (unit - 1.) * (14. - tight * 6.)
+	var back := assembly - axis * 10. * unit
+	var stop := clampf(1. - home.distance_to(assembly) / maxf(1., span * unit), .18, field.stop)
+	var limit := maxf(.06, 1. - 32. / maxf(1., span * stop))
+	var stage := {
+		"screen": screen, "unit": unit, "tiny": display < .82, "pixel": 1. / display, "center": center,
+		"gate": gate, "assembly": assembly.round(), "back": back,
+		"stop": stop, "limit": limit, "axis": axis
+	}
+	field.stage = stage
+	return stage
 
 
 # Choose a shoulder of the actual last bend. A straight line between the towns
@@ -607,14 +634,11 @@ func _layout(sea, j, home: Vector2, owner: int) -> Dictionary:
 	var road_back: Vector2 = sea.point_on(route, j.a, maxf(0., stop - 12. / route.steps))
 	if (center - road_back).dot(axis) < 20.:
 		road_back = assembly - axis * 9.
-	var fallback := approach
-	if delta.y < 15. and absf(delta.x) < edge + 4.:
-		fallback.x = home.x + side * (edge + 4.)
 	return {
 		"match": sea.model.get_instance_id(), "start": j.start, "a": j.a,
-		"center": center, "approach": approach, "entry": fallback, "gate": gate,
-		"assembly": assembly, "back": road_back, "stop": stop, "limit": limit, "deployed": false,
-		"axis": axis, "raised": -INF,
+		"center": center, "approach": approach, "gate": gate,
+		"assembly": assembly, "back": road_back, "stop": stop, "limit": limit,
+		"axis": axis, "raised": -INF, "unit": 1., "tiny": false, "pixel": 1.,
 		"lead": 0., "change": -1., "previous": 0., "floe": null,
 		"pressure": 0., "old_pressure": 0.
 	}
@@ -658,7 +682,6 @@ func _battlefield(sea, j, home: Vector2, owner: int, marching: bool) -> Dictiona
 		else:
 			field = _layout(sea, j, home, owner)
 		if marching:
-			field.deployed = true
 			_incoming[j.b] = field
 		else:
 			_fields[j.b] = field
@@ -680,7 +703,11 @@ func paint(sea, j) -> void:
 		return
 	var owner: int = sea.model.s.who[j.b]
 	var field := _battlefield(sea, j, home, owner, marching)
+	var stage := _stage(sea, j, field)
 	var frame := Frame.new()
+	frame.unit = stage.unit
+	frame.tiny = stage.tiny
+	frame.pixel = stage.pixel
 	frame.clock = now
 	frame.extra = 0 if j.get("opt", 0) == sea.Game.SIEGE else clampi(j.get("opt", 0), 0, 2)
 	frame.deploy = _deploy(clash - j.start)
@@ -689,90 +716,138 @@ func paint(sea, j) -> void:
 		t = 6. * t / maxf(.001, j.end - clash)
 	frame.t = t
 	var progress := clampf((now - j.start) / maxf(.001, clash - j.start), 0., 1.)
-	var column: Vector2 = field.assembly
+	var column: Vector2 = stage.assembly
 	if marching:
-		column = _column(sea, j, field, route, progress)
+		column = _column(sea, j, stage, route, progress)
 		if not sea.visible_world.has_point(column) and not sea.visible_world.has_point(home):
 			return
-	elif not field.deployed:
-		column = field.approach.lerp(field.entry, smoothstep(0., .42, t)).round()
-	if marching and (sea.overview or sea.factor < .92):
-		_advance(sea, field, j, route, progress, column)
-		return
+	frame.rear = column - field.axis * 11. * frame.unit
+	if marching:
+		var stride := 11. * frame.unit / maxf(1., route.steps * stage.stop)
+		var rear := _column(sea, j, stage, route, maxf(0., progress - stride))
+		frame.rear = rear.lerp(frame.rear, smoothstep(.74, 1., progress))
+		if progress < .86 and rear != column:
+			var across := rear.direction_to(column).orthogonal()
+			if across.y < 0.:
+				across = -across
+			frame.across = across.lerp(Vector2.DOWN, smoothstep(.52, .86, progress)).normalized()
 	# forecast.militia describes a possible counter. Only an actual call in
 	# the public order brings out villagers. A fort due this turn is already
 	# included in forecast.wins, just as it is when the host resolves the job.
 	if j.get("militia", false) and not is_finite(field.raised):
-		field.raised = maxf(frame.deploy + .32, minf(0., t)) if field.lead == 0. else t
+		field.raised = maxf(frame.deploy + 1.22, minf(0., t)) if field.lead == 0. else t
 	var push := 0.
 	if not marching:
 		var outlook: Dictionary = sea.model.forecast(j.b, j.power, j.end)
 		push = _pressure(field, outlook, t)
-		if sea.overview or sea.factor < .92:
-			_distant(sea, j, home, field, j.f, owner, t, push)
-			return
 	frame.ice = sea.model.iced(j.a, j.b)
-	if frame.ice and t > -1.:
+	if frame.ice and t > -1. and frame.unit == 1.:
 		_floe(sea, field)
 	var pressure := smoothstep(1.1, 4.15, t) * (1. - smoothstep(4.65, 5.9, t))
 	var strength := lerpf(field.old_pressure, field.pressure, smoothstep(0., .72, t - field.change))
-	frame.contact = field.center + field.axis * (pressure * push * strength)
-	frame.gate = field.gate
-	frame.fallback = field.back
+	frame.contact = stage.center + field.axis * (pressure * push * strength * frame.unit)
+	frame.gate = stage.gate
+	frame.fallback = stage.back
 	var shore: Vector2 = (field.center + field.axis * 11.).round()
 	if not sea._water(Vector2i(shore)):
-		frame.shore = shore
+		frame.shore = stage.center + field.axis * (11. * frame.unit)
 	for side in [1, -1]:
 		var guard: bool = side == -1
 		if guard and t < frame.deploy:
 			continue
 		var team: int = owner if guard else j.f
 		var axis: Vector2 = field.axis * side
-		var anchor: Vector2 = (field.center - axis * 11.).round()
-		var start: Vector2 = field.gate if guard else column
-		if not guard and marching and progress < field.limit:
-			axis.x = -1. if sea._faces_left(route, j.a, progress * field.stop) else 1.
+		var anchor: Vector2 = (stage.center - axis * (11. * frame.unit)).round()
+		var footing: Vector2 = (field.center - axis * 11.).round()
+		var start: Vector2 = stage.gate if guard else column
+		if not guard and marching and progress < stage.limit:
+			axis.x = -1. if sea._faces_left(route, j.a, progress * stage.stop) else 1.
 		if not guard and t <= 0.:
 			anchor = start
+			if frame.unit == 1. or progress < stage.limit:
+				footing = anchor
 		var loss := maxf(0., -push * side) * smoothstep(4.48, 5.85, t)
 		var win := maxf(0., push * side) * smoothstep(4.44, 5.82, t)
 		var rally := 0.
 		if guard and is_finite(field.raised):
 			rally = smoothstep(0., clampf(5.94 - field.raised, .06, 1.26), t - field.raised)
-		if not frame.ice and sea._water(Vector2i(anchor)):
+		if not frame.ice and sea._water(Vector2i(footing)):
+			if frame.unit > 1.:
+				anchor = _footing(sea, anchor, footing, true, frame.unit)
 			if guard:
-				start = _footing(sea, field.gate, anchor, true)
+				start = _footing(sea, stage.gate, anchor, true, frame.unit)
 			_crew(sea, frame, anchor, axis, start, team, win, loss, rally, guard)
 		else:
+			if not frame.ice and frame.unit > 1. and sea._water(Vector2i(anchor)):
+				anchor = _footing(sea, anchor, footing, false, frame.unit)
 			_rank(sea, frame, anchor, axis, start, team, win, loss, rally, guard)
-	var muzzle := Vector2.INF
 	if j.get("siege", 0) > 0:
-		muzzle = _train(sea, j, frame, field, route, progress, push)
+		_train(sea, j, frame, stage, route, progress, push)
 	_draw_frame(sea, frame)
 	if t >= 4.5 and push < 0. and owner >= 0 and sea.app.me in [j.f, owner]:
 		field.watch = frame.units.filter(func(unit): return unit.size() > 1 and unit[5])
 		field.end = j.end
 		field.ice = frame.ice
-	if muzzle.is_finite() and not marching:
-		_volley(sea, frame, muzzle, field.axis)
+		field.last_center = stage.center
+		field.last_unit = frame.unit
 
 
 func _draw_frame(sea, frame: Frame) -> void:
-	for flag in frame.flags:
-		_banner(sea, flag[0], flag[1], flag[2], frame.clock, flag[3], flag[4], flag[5])
-	frame.units.sort_custom(func(a, b): return a[0].y < b[0].y)
-	for unit in frame.units:
-		var pt: Vector2 = unit[0].round()
-		if unit.size() == 1:
-			_hull(sea, pt, frame.t)
-			continue
-		var tex := _figure(sea, unit[1], unit[2], unit[3], unit[5])
-		var size := Vector2(-10 if unit[4] else 10, 12)
-		sea.draw_texture_rect(tex, Rect2(pt - Vector2(5, 12), size), false, Color(Color.WHITE, unit[6]))
+	# All animated parts share a pixel grid, including the two halves of a
+	# crossing. Restore Sea's exact transform for the next job and the HUD.
+	var origin := Vector2.ZERO
+	if frame.unit != 1.:
+		origin = (sea.app.size * .5 - sea.focus * sea.factor).round()
+		var physical: Vector2 = sea.get_viewport_transform().get_scale()
+		var snapped := (origin * physical).round() / physical
+		sea.draw_set_transform(snapped, 0., Vector2.ONE * (sea.factor * frame.unit))
+	if frame.cart:
+		_draw_train(sea, frame.cart, frame.clock)
+	var contact := frame.contact / frame.unit
+	var wet := frame.ice or frame.afloat
 	for row in ROWS:
 		var age := _age(frame.t, row)
-		if age >= 0. and age < .42 and (not frame.afloat or row == 0):
-			_contact(sea, (frame.contact + Vector2(0, row * 8)).round(), age, frame.ice or frame.afloat)
+		if age >= 0. and age < .69 and (not frame.tiny and not frame.afloat or row == 0):
+			_dust(sea, contact + Vector2(0, row * 10), age, row, wet)
+	for flag in frame.flags:
+		_banner(sea, flag[0] / frame.unit, flag[1], flag[2], frame.clock, flag[3], flag[4], flag[5])
+	frame.units.sort_custom(func(a, b): return a[0].y < b[0].y)
+	for unit in frame.units:
+		var pt: Vector2 = (unit[0] / (frame.unit * frame.pixel)).round() * frame.pixel
+		if unit.size() == 1:
+			_hull(sea, pt, frame.clock)
+			continue
+		var tex := _figure(sea, unit[1], unit[2], unit[3], unit[5], frame.tiny)
+		var size := tex.get_size() * frame.pixel
+		var start := pt - size * Vector2(.5, 1.)
+		if unit[4]:
+			size.x = -size.x
+		sea.draw_texture_rect(tex, Rect2(start, size), false, Color(Color.WHITE, unit[6]))
+	for row in ROWS:
+		var age := _age(frame.t, row)
+		if age >= 0. and age < .42 and (not frame.tiny and not frame.afloat or row == 0):
+			_contact(sea, (contact + Vector2(0, row * 10)).round(), age, wet)
+	if frame.cart and frame.cart.age >= FLIGHT:
+		_landing(sea, frame)
+	if frame.unit != 1.:
+		sea.draw_set_transform(origin, 0., Vector2.ONE * sea.factor)
+
+
+# A soft rolling cloud behind the first rank, then just a few bright grains
+# in front of their steps. The centre stays clear enough to see who yields.
+func _dust(sea, pos: Vector2, age: float, row: int, wet: bool):
+	var u := age / .69
+	var alpha := smoothstep(0., .14, u) * (1. - smoothstep(.17, 1., u))
+	var base := Color("81c6ca") if wet else Color("9a7049")
+	var light := FOAM if wet else Color("efd8a4")
+	for side in [-1., 1.]:
+		for k in 3:
+			var t := maxf(0., u - k * .06)
+			var offset := Vector2(side * (k * 2. + t * (10. + k * 3.)), 1. - (6. + k * 4. + row) * t)
+			var width := 3. + roundf(5. * t)
+			var at := (pos + offset - Vector2.ONE * (width * .5)).round()
+			var tint := base.lerp(light, .38 + t * .62)
+			sea.draw_rect(Rect2(at, Vector2(width + 2., width)), Color(tint, alpha * .54))
 
 
 func _age(t: float, row: int) -> float:
@@ -786,9 +861,9 @@ func _age(t: float, row: int) -> float:
 
 # Follow the coast in small steps. Each rank has a known valid anchor so even
 # on single-cell islands a retreat can't leave a walker stranded on water.
-func _footing(sea, p: Vector2, anchor: Vector2, wet: bool) -> Vector2:
+func _footing(sea, p: Vector2, anchor: Vector2, wet: bool, scale := 1.) -> Vector2:
 	while p != anchor and sea._water(Vector2i(p.round())) != wet:
-		p = p.move_toward(anchor, 2.)
+		p = p.move_toward(anchor, 2. * scale)
 	return p.round()
 
 
@@ -810,114 +885,127 @@ func _rank(sea, frame: Frame, anchor: Vector2, axis: Vector2, start: Vector2,
 		team: int, win: float, loss: float, rally: float, guard: bool) -> void:
 	var t := frame.t
 	var left := axis.x < 0.
-	if not frame.ice:
-		start = _footing(sea, start, anchor, false)
+	var scale := frame.unit
+	var ground := not frame.ice
+	if ground:
+		start = _footing(sea, start, anchor, false, scale)
+	var regulars := 4 if frame.tiny else 6
 	var extras := (2 if rally > 0. else 0) if guard else frame.extra
-	for n in 4 + extras:
-		var reserve := guard and n > 3
+	for n in regulars + extras:
+		var reserve := guard and n >= regulars
 		var bearer := n == 3
 		var row: int = LANES[n]
-		var lag := .095 * n
+		var lag := .11 * n
 		if guard and not reserve and t < frame.deploy + lag:
 			continue
-		var motion := _motion(t, row, guard)
+		# The second rank follows the advance a fraction later and closes
+		# gaps on recoil. Only figures at the front make the full lunge.
+		var motion := _motion(t - (.13 if n >= 3 else 0.), clampi(row, -1, 1), guard)
 		var gait := frame.clock * (3.25 + .08 * n) + n * .37 + team * .12
-		var gap := motion.x if n < 3 else (17. if bearer else 16.)
-		gap += .7 * sin(gait * 2.1) * (1. - motion.y)
-		var target := frame.contact - axis * gap
-		target.y += row * (8.5 if n < 3 else 10.) + .55 * sin(gait)
+		var gap := motion.x if n < 3 else 18. + (motion.x - 8.) * .46
+		if absi(row) == 2:
+			gap -= 4.
+		gap += .65 * sin(gait * 2.1) * (1. - motion.y)
+		var target := frame.contact + (Vector2(0, row * 10. + .55 * sin(gait)) - axis * gap) * scale
+		var walk := 1.
 		if guard:
-			# The watch leaves the gate first. Villagers use the same gate,
-			# even if the order arrives after the watch has begun retreating.
-			var formed := minf(.73, frame.deploy + 2.38)
-			var walk := smoothstep(frame.deploy + lag, formed + lag * .55, t)
+			var formed := minf(.55, frame.deploy + 2.85)
+			walk = smoothstep(frame.deploy + lag, formed + lag * .55, t)
 			if reserve:
-				walk = smoothstep(.14 if n == 5 else 0., 1., rally)
+				walk = smoothstep(.14 if n == regulars + 1 else 0., 1., rally)
 				if walk <= 0.:
 					continue
-			var door := start + Vector2(0., 2.5 * row)
+			var door := start + Vector2(0., 1.5 * row * scale)
 			target = door.lerp(target, walk)
-			target.y += sin(walk * PI) * (3. + 2. * row)
+			target.y += sin(walk * PI) * (4. + 1.75 * row) * scale
 			if loss > 0.:
-				var back := start + Vector2(-axis.x * (n % 2) * 4., row * 8.)
-				target = target.lerp(back, loss * (.8 if bearer else .92))
+				var back := start + Vector2(-axis.x * (n % 2) * 4., row * 7.) * scale
+				target = target.lerp(back, loss * (.8 if bearer else .94))
 		else:
-			var spread := smoothstep(-.7, .48, t)
-			var behind := (8. if bearer else 12. if n > 3 else absf(row) * 4.)
-			var file := start - Vector2(axis.x * behind, 0.)
-			file.y += row * lerpf(5., 8., spread)
-			target = file.lerp(target, smoothstep(.03 * n, .84 + .02 * n, t))
-			# The defeated column falls back along its approach. Do not
-			# scatter it through the town on a north/south bend.
+			# The second file rounds the same bend as the leader. Fan out
+			# before impact, regroup along the approach if driven back.
+			var spread := smoothstep(-1.25, .4, t)
+			var column := start if n < 3 else frame.rear
+			var march := column + frame.across * row * lerpf(8., 10., spread) * scale
+			march.x -= axis.x * absf(row) * 2. * scale
+			target = march.lerp(target, smoothstep(.025 * n, .81 + .017 * n, t))
 			if loss > 0.:
-				var back := frame.fallback - axis * (n * 1.5)
-				back.y += row * 11. + sin(n * 4.) * 2.
+				var back := frame.fallback - axis * ((n % 3 * 1.4 + (10. if n >= 3 else 0.)) * scale)
+				back.y += (row * 11. + sin(n * 4.) * 2.) * scale
 				target = target.lerp(back, loss)
 		if win > 0.:
 			if guard:
-				target += axis * win * (12. if bearer else 9.)
+				target += axis * win * (12. if bearer else 9.) * scale
 			else:
-				var destination := frame.contact.lerp(frame.gate, .52)
-				var behind := 9. if bearer or n > 3 else absf(row) * 2.
-				target = target.lerp(destination - axis * behind + Vector2(0, row * 8.), win)
-		# On a narrow beach, first sidestep inland without collapsing the
-		# whole file into one point at the water's edge.
-		if not frame.ice and sea._water(Vector2i(target.round())):
-			var inland := target + Vector2(axis.x * (-8. if guard else 8.), 0)
+				var destination := frame.contact.lerp(frame.gate, .6)
+				var behind := 11. if n >= 3 else absf(row) * 2.
+				target = target.lerp(destination + (Vector2(0, row * 10.) - axis * behind) * scale, win)
+		if ground and sea._water(Vector2i(target.round())):
+			var inland := target + Vector2(axis.x * (-8. if guard else 8.) * scale, 0)
 			if not sea._water(Vector2i(inland.round())):
-				target = _footing(sea, target, inland, false)
-		var pos := target.round() if frame.ice else _footing(sea, target, anchor, false)
-		var opacity := 1. - (1. if guard else .63) * smoothstep(.69 + .04 * (n % 3), 1., loss)
-		sea.line(pos + Vector2(-4, 0), pos + Vector2(4, 0), Color("1d292d", .6 * opacity), 2.)
-		var walking := t < .81 or loss > .15 or win > .12 or (reserve and rally < .97)
-		var step := floori(gait * 2.) % 2 if walking or motion.z > .2 else 0
-		var pose := step
+				target = _footing(sea, target, inland, false, scale)
+			else:
+				target = _footing(sea, target, anchor, false, scale)
+		var pos := target.round() if ground else target
+		var opacity := smoothstep(0., .15, walk) * (1. - (1. if guard else .74) * smoothstep(.68 + .04 * (n % 3), 1., loss))
+		if opacity < .015:
+			continue
+		sea.draw_rect(Rect2(pos - Vector2(4, 1) * scale, Vector2(9, 2) * scale), Color("1d292d", .64 * opacity))
+		var walking := (walk < .99 if guard else t < .81) or loss > .15 or win > .12
+		var pose := floori(gait * 2.) % 2 if walking or motion.z > .2 else 0
 		if bearer:
 			pose = 4
 		elif motion.z > .38 or loss > .16 and loss < .46:
 			pose = 3
-		elif motion.y > .38 or win > .62 and n == 1:
+		elif motion.y > .38 and n < 3 or win > .62 and n == 1:
 			pose = 2
 		if walking:
-			pos.y -= maxf(0., sin(gait * TAU)) * .9
+			# Two staggered heels leave a little dust along the road. Keep
+			# footfall effects out of the crowded whole-map view.
+			if n in [4, 5] and ground and scale == 1. and (not guard or loss > .1 or walk < .85):
+				var u := fposmod(gait, 1.)
+				var trail := pos - Vector2(axis.x * (3. + 5. * u) * (-1. if loss > .53 else 1.), 2. * u)
+				var width := 2. + floorf(u * 3.)
+				sea.draw_rect(Rect2(trail.round(), Vector2(width, 2.)), Color("e4ca93", .54 * (1. - u) * opacity))
+			pos.y -= maxf(0., sin(gait * TAU)) * 1.16 * scale
 		frame.units.append([pos, team, pose, reserve, left != (loss > .53), guard, opacity])
 		if bearer:
-			var rise := smoothstep(frame.deploy + .29, minf(.62, frame.deploy + 2.3), t) if guard else 1.
-			frame.flags.append([pos, team, axis.x, loss - win * .42, guard, rise])
+			frame.flags.append([pos, team, axis.x, loss - win * .42, guard, walk])
 
 
 func _crew(sea, frame: Frame, anchor: Vector2, axis: Vector2, start: Vector2,
 		team: int, win: float, loss: float, rally: float, guard: bool) -> void:
 	var t := frame.t
+	var scale := frame.unit
 	var motion := _motion(t, 0, guard)
 	var gap := 9. + (motion.x - 3.) * .82 + 12. * loss - 6. * win
-	var deck := frame.contact - axis * gap
-	deck.y += sin(frame.clock * 3.5 + axis.x) * .85
+	var deck := frame.contact - axis * gap * scale
+	deck.y += sin(frame.clock * 3.5 + axis.x) * .85 * scale
 	var formed := minf(.85, frame.deploy + 2.5) if guard else .85
 	deck = start.lerp(deck, smoothstep(frame.deploy if guard else 0., formed, t))
-	deck = _footing(sea, deck, anchor, true)
+	deck = _footing(sea, deck, anchor, true, scale)
 	frame.add_boat(deck)
 	for n in 3:
-		var seat := deck - Vector2((n - 1) * axis.x * 6., 0)
+		var seat := deck - Vector2((n - 1) * axis.x * 6. * scale, 0)
 		var pose := 2 if motion.y > .55 else (3 if motion.z > .35 or loss > .27 else 0)
 		# When the boat wins at a shoreline, the bow reaches the bank and
 		# the first two passengers step off. The standard remains on board.
 		if not guard and n < 2 and win > 0. and frame.shore.is_finite():
-			var landing := frame.shore.lerp(frame.gate, .32) + Vector2(0, 10. * n - 5.)
-			landing = _footing(sea, landing, frame.shore, false)
+			var landing := frame.shore.lerp(frame.gate, .32) + Vector2(0, (10. * n - 5.) * scale)
+			landing = _footing(sea, landing, frame.shore, false, scale)
 			var step := smoothstep(.16 + .30 * n, .62 + .30 * n, win)
 			seat = seat.lerp(landing, step) - Vector2(0, sin(PI * step) * 3.)
 			pose = int(frame.clock * 7.) % 2
 		frame.units.append([seat, team, 4 if n == 2 else pose, false, (axis.x < 0.) != (loss > .5), guard, 1.])
-	var mast := deck - Vector2(6. * axis.x, 0)
+	var mast := deck - Vector2(6. * axis.x * scale, 0)
 	frame.flags.append([mast, team, axis.x, loss - win * .42, guard, 1.])
 	if rally > 0.:
-		var extra := frame.gate.lerp(deck - axis * 7. + Vector2(0, 12.), rally).round()
+		var extra := frame.gate.lerp(deck + (Vector2(0, 12.) - axis * 7.) * scale, rally).round()
 		if sea._water(Vector2i(extra)):
 			frame.add_boat(extra)
 		for dx in [-3, 3]:
-			var pos := extra + Vector2(dx, 0)
-			frame.units.append([pos, team, int(t * 5) % 2, true, axis.x < 0., true, 1.])
+			var pos := extra + Vector2(dx * scale, 0)
+			frame.units.append([pos, team, int(frame.clock * 5) % 2, true, axis.x < 0., true, 1. - loss])
 
 
 # Widen a frozen crossing under the crowd once. Clip it to the shoreline,
@@ -951,54 +1039,62 @@ func _hull(sea, deck: Vector2, t: float) -> void:
 
 func _banner(sea, foot: Vector2, team: int, facing: float, clock: float,
 		drop: float, guard: bool, rise: float) -> void:
-	# Marchers carry a forked pennant. Towns have a hanging, square-ended
-	# standard, which remains recognisable for two countries of similar hue.
 	var loss := maxf(0., drop)
-	var side := facing if guard else -facing
-	var height := lerpf(14., 29. if guard else 26., rise) - 11. * drop
-	var angle := side * (loss * 6. + (0. if guard else 2.))
-	var furl := smoothstep(.61, .95, loss) if guard else 0.
-	if furl >= .98:
+	var furl := smoothstep(.5, .99, loss)
+	if furl > .97:
 		return
-	height *= 1. - furl
-	var top := (foot + Vector2(angle, -height)).round()
-	var dye := _ink(sea, team).lerp(Color("a28f74"), loss * .36)
+	var side := facing if guard else -facing
+	var lift := lerpf(15., 39. if guard else 36., rise) - 12. * drop
+	var top := (foot + Vector2(side * (loss * 7. + (0. if guard else 2.)), -lift * (1. - furl))).round()
+	var dye := _ink(sea, team)
 	sea.line(foot, top, INK, 2.6)
 	sea.line(foot, top, Color("bd9257"))
 	sea.draw_rect(Rect2(top - Vector2(1, 2), Vector2(2, 2)), Color("f5dc9e"))
-	var length := roundi(((10 if guard else 14) - 5. * loss) * (1. - furl))
-	if guard:
-		sea.line(top, top + Vector2(side * (length + 1), 0), Color("c49d60"), 2.)
-	for x in range(1, length + 1):
-		var wave := sin(clock * 4.1 - x * .55 + team)
-		var bend := wave * x * (.033 if guard else .086)
-		var cut := maxi(0, x - length + 3) if not guard else 0
-		var p := top + Vector2(x * side, roundf(bend + x * loss * .26))
-		var h := 11 if guard else 9
-		var face := dye.lerp(INK, .06 * (1. - wave))
-		if cut > 0:
-			var tail := 5 - cut
-			for dy in [0, h - tail]:
-				sea.draw_rect(Rect2(p + Vector2(0, dy), Vector2(1, tail)), INK)
-				if tail > 2:
-					sea.draw_rect(Rect2(p + Vector2(0, dy + 1), Vector2(1, tail - 2)), face)
-			continue
-		sea.draw_rect(Rect2(p, Vector2(1, h)), INK)
-		if x < length:
-			sea.draw_rect(Rect2(p + Vector2.DOWN, Vector2(1, h - 2)), face)
-			sea.draw_rect(Rect2(p + Vector2.DOWN, Vector2.ONE), dye.lerp(LIGHT, .43))
-		if guard and x < length:
-			sea.draw_rect(Rect2(p + Vector2(0, 9), Vector2.ONE), Color("d3b771"))
-	if loss > .55:
+	# Reuse the pre-rendered waving cloth from the actual profile. Its
+	# artwork is never mirrored, even when the column marches to the left.
+	if team >= 0 and team < sea.banners.size() and sea.banners[team]:
+		var step := floori(fposmod(clock * 4.1 + team, TAU) * sea.Heraldry.FRAMES / TAU)
+		var frame := Vector2(sea.Heraldry.FRAME)
+		var dims := frame * (1. - furl) * (.9 if guard else 1.)
+		var origin := top + Vector2(-dims.x if side < 0. else 0., -2.)
+		sea.draw_texture_rect_region(sea._cloth[team], Rect2(origin, dims),
+			Rect2(Vector2(step * frame.x, 0), frame))
+		sea.draw_rect(Rect2(top + Vector2(-1, 0), Vector2(2, dims.y * .7)), dye)
 		return
-	var center := 5 if guard else 6
-	var crest := top + Vector2(center * side - 2, 2 + roundf(loss))
-	if team >= 0:
-		sea.draw_texture(sea.crests[team], crest)
+	# A square standard above the city watch and a forked travelling
+	# pennant. A few broad folds keep the colour clear at overview scale.
+	var length := roundf(14. * (1. - furl))
+	var height := 12. if guard else 10.
+	var wave := sin(clock * 4.1 + team)
+	var x := top.x - length if side < 0. else top.x
+	var rect := Rect2(x, top.y, length, height)
+	sea.draw_rect(rect, INK)
+	if length < 4.:
+		return
+	sea.draw_rect(rect.grow(-1.), dye)
+	sea.draw_rect(Rect2(x + 1., top.y + 1., length - 2., 1.), dye.lerp(LIGHT, .48))
+	if guard:
+		sea.draw_rect(Rect2(x + 1., top.y + height - 2., length - 2., 1.), Color("d3b771"))
+		sea.draw_rect(Rect2(x - 1., top.y - 1., length + 2., 1.), Color("bd9257"))
 	else:
-		sea.draw_rect(Rect2(crest + Vector2(1, 1), Vector2(3, 4)), INK)
-		sea.draw_rect(Rect2(crest + Vector2(0, 1), Vector2(5, 1)), INK)
-		sea.draw_rect(Rect2(crest + Vector2(2, 2), Vector2.ONE), LIGHT)
+		for k in 5:
+			var tip := top + Vector2(side * (length + k - (1. if side > 0. else 0.)), roundf(wave * k * .39))
+			var h := 5 - k
+			sea.draw_rect(Rect2(tip, Vector2(1, h)), INK)
+			sea.draw_rect(Rect2(tip + Vector2.DOWN * (height - h), Vector2(1, h)), INK)
+			if h > 2:
+				sea.draw_rect(Rect2(tip + Vector2.DOWN, Vector2(1, h - 2)), dye)
+				sea.draw_rect(Rect2(tip + Vector2.DOWN * (height - h + 1), Vector2(1, h - 2)), dye)
+	var fold := top + Vector2(side * roundf(length * (.69 + .1 * wave)) - 1., 1.)
+	sea.draw_rect(Rect2(fold, Vector2(2, height - 2.)), Color(INK, .15))
+	if loss < .6:
+		var crest := (rect.get_center() - Vector2(2.5, 2.5)).round()
+		if team >= 0:
+			sea.draw_texture(sea.crests[team], crest)
+		else:
+			sea.draw_rect(Rect2(crest + Vector2(1, 1), Vector2(3, 4)), INK)
+			sea.draw_rect(Rect2(crest + Vector2(0, 1), Vector2(5, 1)), INK)
+			sea.draw_rect(Rect2(crest + Vector2(2, 2), Vector2.ONE), LIGHT)
 
 
 func _contact(sea, p: Vector2, age: float, wet: bool) -> void:
@@ -1013,35 +1109,3 @@ func _contact(sea, p: Vector2, age: float, wet: bool) -> void:
 		var arc := Vector2(dir * (1. + (5. + k) * u), -4. - u * (15. + k * 2.) + u * u * 22.)
 		var flake := (p + arc).round()
 		sea.draw_rect(Rect2(flake, Vector2.ONE), Color(hue.lerp(LIGHT, .36), .83 * (1. - u)))
-
-
-func _distant(sea, j, home: Vector2, field, f: int, owner: int, t: float, push: float) -> void:
-	# The overview pass paints town symbols last. Keep the two pennants just
-	# beyond the marker, in screen pixels, without changing the sea transform.
-	var px: float = 1. / sea.factor
-	var dir := home.direction_to(field.center)
-	var p := home + dir * maxf(19. * px, home.distance_to(field.center))
-	var age := _age(t, 0)
-	var beat := 1. - smoothstep(.0, .33, absf(age))
-	var guide: Dictionary = _guides.get(j.b, {})
-	if guide and guide.src == j.a and guide.start == j.start:
-		# In a local battle the shield already shows who holds the gate.
-		# Reuse the same arrow so a short road never grows a second flag.
-		var knock := -3. * beat - push * 3. * smoothstep(4.5, 5.85, t)
-		var size := .72 if guide.short else 1.
-		var pos: Vector2 = guide.point + guide.facing * px * knock
-		_arrow(sea, pos, guide.bearing, _ink(sea, f), px * size)
-		if beat > .1:
-			var spark: Vector2 = pos - guide.facing * (px * 6.)
-			sea.draw_circle(spark, px * beat * 2., LIGHT)
-		return
-	for k in [1, -1]:
-		var side: float = -field.axis.x * k
-		var dye := _ink(sea, f if k == 1 else owner)
-		var lost := maxf(0., -k * push) * smoothstep(4.5, 5.7, t)
-		var tip := p + Vector2(side * (4. - 2. * beat + lost * 2.), -6. + lost * 4.) * px
-		var left := tip + Vector2(minf(0., side * 7.), 0) * px
-		sea.draw_rect(Rect2(tip, Vector2(2, 12 - lost * 4.) * px), INK)
-		sea.draw_rect(Rect2(left, Vector2(9, 7) * px), INK)
-		sea.draw_rect(Rect2(left + Vector2.ONE * px, Vector2(7, 5) * px), dye)
-		sea.draw_rect(Rect2(tip + Vector2(0, 1) * px, Vector2(1, 10 - lost * 4.) * px), LIGHT)

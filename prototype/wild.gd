@@ -1,6 +1,7 @@
 extends RefCounted
 ## The original islands use measured trails. New maps reserve dry or wet patches.
 ## Distances include tail lengths and the full width of the young following.
+const Units = preload("res://sprite_scale.gd")
 const MEADOWS = [
 	[134., 183., 186., 0.],
 	[553., 609., 168., 8.7],
@@ -69,11 +70,11 @@ const COLORS = {
 	"s": "abc8ca",
 	"l": "83a448"
 }
-const SHADOW = Color("16251f7d")
 const FOAM = Color("b4dbcd96")
 const GREEN_WAKE = Color("0f3e4994")
 const WING_BEATS = ["up", "glide", "down", "glide"]
 var sprites = {}
+var _anchors := {}
 var rings: Array[Texture2D] = []
 var meadows = []
 var hares = []
@@ -96,6 +97,7 @@ func _art(key: String, rows: Array):
 			if ink != ".":
 				img.set_pixel(x, y, Color(COLORS[ink]))
 	sprites[key] = [ImageTexture.create_from_image(img)]
+	_anchors[key] = Units.bounds(Vector2.ZERO, Vector2(img.get_size())).position
 	img.flip_x()
 	sprites[key].append(ImageTexture.create_from_image(img))
 
@@ -223,135 +225,58 @@ func _place_woods(sea, rng: RandomNumberGenerator):
 
 
 func _make_sprites():
-	# Heads face right in the source stamps, including both swimming poses.
+	# Small silhouettes are drawn at their final resolution. The crown of a
+	# doe is level with a worker's head. Antlers add two pixels above it.
 	_art("fox0", [
-		".........o.o..", ".........rar..", ".........akrc.",
-		".....orraarcc#", "wfaorraaarrc..", ".craorrrrcc...",
-		"....#o...o....", "....#....#....",
+		".....o.o.", "w....rak.", ".frorraac", "..orrrc..", "...#..#.."
 	])
 	_art("fox1", [
-		".........o.o..", ".........rar..", "cc.......akrc.",
-		".fao.orraarcc#", "..rorraaarrc..", "....orrrrcc...",
-		"....o....oo...", "...#......#...",
+		".....o.o.", ".....rak.", "wfrorraac", "..orrrc..", "..#....#."
 	])
-	_art("sniff", [
-		".c...........", ".wfo.orro.o.o", "..rarraaarrar",
-		"....orrrroarc", "....oo...orkc", "....#....#..#",
-	])
-	_art("boar0", [
-		"....###..k.#.", "...#obbooo##.", ".##obhbboooo.",
-		"#.#obbbbo#oko", ".##ooooo#oocg", "...#####o#c..",
-		"...#....#....", "...k....k....",
-	])
-	_art("boar1", [
-		"....###..k.#.", "...#obbooo##.", ".##obhbboooo.",
-		"#.#obbbbo#oko", ".##ooooo#oocg", "...#####o#c..",
-		"..o.....oo...", "..k......k...",
-	])
-	_art("root", [
-		"....###......", "...#obbooo#..", ".##obhbboo##.",
-		"#.#obbbbo#oo#", ".##ooooo#ooko", "...#####o#ocg",
-		"...k....k.c..",
-	])
-	_art("piglet", [
-		"...oo.o.", "..rahroo", ".ororr#b", ".#booofg", "..#..#.."
-	])
-	_art("owl0", [
-		"....##......", "....obh.....", "...#ohb.....",
-		"...#bbc.oo..", "...#ohbcchh.", "ohboohbckfc.",
-		".#obbooby#..", "...k.k......"
-	])
-	_art("owl1", [
-		"........oo..", "...ooohbchh.", "ohboohbckfc.",
-		".#obbooby#..", "...#bbc.....", "...#ohb.....",
-		"....obb.....", ".....o......"
-	])
-	_art("fin", [
-		"......n.....", ".....dn.....", "....dnnsj...", "..nnnnnnsnk.", "nddddnnnnnns"
-	])
+	_art("sniff", ["w........", ".frorro.o", "...orrark", "...#..#.c"])
+	_art("boar0", ["..###.o.", ".obhboo#", "#obbbo#k", "..##oocg", "..k..k.."])
+	_art("boar1", ["..###.o.", ".obhboo#", "#obbbo#k", "..##oocg", ".k....k."])
+	_art("root", ["..##....", ".obhboo.", "#obbbo#o", "..##oo#k", "..k..k.g"])
+	_art("piglet", [".ooo.", "orark", ".#.#g"])
+	_art("owl0", ["..#h...", "..obh..", ".#ob.oc", "hobbhkc", ".#oboy."])
+	_art("owl1", ["....obh", ".#bb.oc", "hobbhkc", ".#oboy.", "..oh..."])
+	_art("fin", ["....n.....", "...dnssj..", "..nnnnnsk.", "ndddnnnnns"])
 	_art("porpoise", [
-		"......n......", ".....dn......", "....ndnsjj...",
-		"...dnnnnsns..", "..dnsjjsnnks.", ".ndjsccwwsssj",
-		".dnsc........", "nd...........", "nnn.........."
+		"....n.....", "...dnsjj..", "..nnnssnk.", ".dnsccwwsj", ".dsc......", "nn........"
 	])
-	_art("dive_in", [
-		".n...........", "nnn....n.....", ".nd...nn.....",
-		"..dnnnnns....", "...nnsjnns...", ".....sswnnns.",
-		"........wskns", "..........swj"
-	])
-	_art("calf", ["...n....", "..dnjs..", ".dnnsnk.", "ndsswwns"])
-	var high = [
-		".......b.b..b",
-		".......b.b.bb",
-		"........b.bb.",
-		"........h.b..",
-		".......o.ro..",
-		"........rakr.",
-		"........rrof#",
-		"..ooooo.orc..",
-		".#aaaarorc...",
-		"coraarrroc...",
-		"#orroooooc...",
-		".oo#..oo....."
-	]
-	var doe = [
-		".............",
-		".............",
-		".............",
-		".............",
-		".......o..o..",
-		"........rakr.",
-		"........rrof#",
-		"..ooooo.orc..",
-		".#aaaarorc...",
-		"coraarrroc...",
-		"#orroooooc...",
-		".oo#..oo....."
-	]
-	var grazing = [
-		".............",
-		".............",
-		".............",
-		".............",
-		".............",
-		".............",
-		".............",
-		"..ooooo......",
-		".#aaaaroo....",
-		"coraarrraa..o",
-		"#orrooooorrro",
-		".oo#..oo.oakf"
-	]
-	var legs = [
-		["..#....o.....", ".#.....#....."],
-		[".o.....#.....", "#.......#...."],
-		["..o...o......", "...#..#......"]
+	_art("dive_in", ["n.........", "nn........", ".dnsjj....", "...nnnsj..", ".....wwsk.", "........sj"])
+	_art("calf", ["..n...", ".dnsnk", "ndssws"])
+	var stag := [".....b.b.", ".....bbb."]
+	var head := [".....o.o.", ".....rakf", ".ooo.orc.", "caarorc..", ".orroo..."]
+	var legs := [
+		["..#..o...", ".#...#..."],
+		[".o...#...", "#.....#.."],
+		["..o..#...", "...##...."]
 	]
 	for step in 3:
-		_art("stag" + str(step), high + legs[step])
-		_art("doe" + str(step), doe + legs[step])
-	_art("eat", grazing + ["..#....o...o#", ".#.....#....."])
-	_art("kid0", ["......o.", ".....raf", "....orkf", "oraafro.", "crafro..", ".o..o...", ".#..#..."])
-	_art("kid1", ["......o.", ".....raf", "....orkf", "oraafro.", "crafro..", ".o..o...", "#....#.."])
-	_art("hare", ["..h.b.", "..h.b.", ".bbhh.", ".hhb#h", "chbbb.", ".#..#."])
-	_art("nibble", [".hbb..", ".bbhh.", "chbb#h", ".#..#h"])
-	_art("leap", ["..bb..", "...hh.", ".hhb#h", "whbb..", "#...#."])
-	_art("clover", ["..f....", ".cgw..c", "l.d..lg", ".udllud", "..dudu."])
-	_art("open", ["#g.g#", "cy#yc", ".g#g.", ".f.f."])
-	_art("fold", [".c.", ".gy", ".#."])
-	_art("duck", ["......kk.", ".....kuk.", ".....kuky", "k....cw..", ".oohbbo..", "..wcck..."])
-	_art("dive", [".k....", "..kbo.", "...bco", "..b#ko"])
-	_art("chick", ["..o.", ".yyg", "byb."])
-	_art("jump", ["....kkj.", "k..jjjnk", ".njgccc.", "k..c...."])
-	_art("school", ["j..jj..", ".jswskj", "n.kkkn."])
-	# Every unflipped profile travels right. Keep the bill and tail in the
-	# same place through the wing strokes, including the level glide.
-	var body = ["w..sssswwkgga", ".sswwwwws....", "s..nnss......"]
-	_art("up", ["..k", "...ns", "....sw", "....sww", ".....swwkk"] + body + ["", "", ""])
-	_art("glide", ["", "", "", ".knsss", "...swwwwkk"] + body + ["", "", ""])
-	_art("down", ["", "", "", "", "........kk"] + body + ["...sww", "..ns", ".k"])
-	_art("plunge", ["s..k...", ".ssw...", ".swww..", ".snswk.", "..kswkg", "...n.g."])
-	_art("catch", ["..ks", ".sj.", "j..j"])
+		_art("stag" + str(step), stag + head + legs[step])
+		_art("doe" + str(step), head + legs[step])
+	_art("eat", [".oooo....", "caarro..o", ".orroorrk", "..#..o..f", ".#...#..."])
+	_art("kid0", ["....o.", "...raf", "caarr.", ".o..#.", ".#..#."])
+	_art("kid1", ["....o.", "...raf", "caarr.", ".o..#.", "#....#"])
+	_art("hare", [".h.b", ".bh#", "chbb", ".#.#"])
+	_art("nibble", [".bb.", "chb#", ".#.#"])
+	_art("leap", [".hh.", "whb#", "#..#"])
+	_art("clover", [".f...", "cg..c", ".d.lg", "udlu."])
+	_art("open", ["ygy", ".#.", "y.y"])
+	_art("fold", ["gy", ".#"])
+	_art("duck", ["...kk.", "...kuy", "kohc..", ".wcc.."])
+	_art("dive", [".k..", ".kbo", "..#o"])
+	_art("chick", [".yg", "by."])
+	_art("jump", ["...j.", "kjsnk", ".jc.."])
+	_art("school", ["j.j.", "nksk"])
+	# Keep the bill registered through the wing strokes and the dive.
+	var body := ["w.sswkga", ".swwws.."]
+	_art("up", ["..k", "...ss", "....sw"] + body + ["", ""])
+	_art("glide", ["", "..ns", "...sww"] + body + ["", ""])
+	_art("down", ["", "", "....kk"] + body + ["...sw", "..k"])
+	_art("plunge", ["s....", ".ss..", ".swkg", "...g."])
+	_art("catch", [".ks", "sj."])
 	for radius in range(2, 10):
 		var h := roundi(radius * .35)
 		var img := Image.create(2 * radius + 1, 2 * h + 1, false, Image.FORMAT_RGBA8)
@@ -363,7 +288,7 @@ func _make_sprites():
 
 func _blit(sea, key: String, pos: Vector2, left: bool, tint = Color.WHITE):
 	var t: Texture2D = sprites[key][int(left)]
-	var origin := (pos - Vector2(t.get_width() * .5, t.get_height())).round()
+	var origin: Vector2 = pos.round() + _anchors[key]
 	if _feet >= 0:
 		sea.forest.draw(t, origin, _feet)
 		_feet = -1
@@ -395,8 +320,8 @@ func _graze(sea, animal, idx: int, t: float):
 	pose += str(1 + step if walking else 0)
 	if not walking and grazer and local > travel + .7 and local < 14.2:
 		pose = "eat"
-	_ground(sea, pos, 4.)
-	_blit(sea, pose, pos + Vector2(0, -step if walking else 0), reverse)
+	_ground(sea, pos, 3.)
+	_blit(sea, pose, pos, reverse)
 	if family in [0, 1, 2]:
 		var behind = smoothstep(0., travel, local - .55)
 		var x = lerpf(animal[0], animal[1], 1. - behind if reverse else behind)
@@ -406,7 +331,7 @@ func _graze(sea, animal, idx: int, t: float):
 		var offset = lerpf(-5., 5., around) * (-1. if reverse else 1.)
 		var q = Vector2(x + offset, animal[2] + 3 + 2. * sin(around * PI))
 		var jump = sin(PI * fposmod(t * 2.7, 1.)) if local < travel + .8 else 0.
-		_ground(sea, q, 2.)
+		_ground(sea, q, 1.5)
 		var looks_back: bool = local >= 14.1
 		_blit(sea, "kid1" if jump > .5 else "kid0", q + Vector2.UP * jump, reverse != looks_back)
 
@@ -434,12 +359,12 @@ func _bunnies(sea, patch, idx: int, t: float, close: float, night: float):
 			var dy := lift * (-11. + 1.5 * sin(flight * TAU * 3.))
 			var spread := flight > 0. and flight < 1. and fmod(age * 3.2, 1.) < .59
 			_blit(
-				sea, "open" if spread else "fold", clover + Vector2(dx, dy - 4),
+				sea, "open" if spread else "fold", clover + Vector2(dx, dy - 3),
 				left, Color(Color.WHITE, close * (1. - night))
 			)
 		if night > 0.:
 			_fireflies(sea, clover, t + idx * 5.2, close * night)
-	_ground(sea, pos, 1.7)
+	_ground(sea, pos, 1.5)
 	var eating: bool = stage == leaps and local > 3. and local < leg - .85 and fmod(local, 2.3) > .6
 	_blit(sea, "leap" if h > .2 else ("nibble" if eating else "hare"), pos + Vector2.UP * (h * 3), left)
 
@@ -474,13 +399,13 @@ func _flock(sea, pond, t: float, close: float):
 	var dip := (fposmod(a, TAU) - .86) / pace
 	if close > 0. and dip >= 0. and dip < 1.6:
 		_ring(sea, center + Vector2(pond[2] * sin(.86) + 3, 2), dip / 1.6, close * .55)
-	_float(sea, pos, cos(a), 3.)
+	_float(sea, pos, cos(a), 2.)
 	_blit(sea, "dive" if dip >= 0. and dip < 1.1 else "duck", pos, left)
 	# Spread the chicks around the bend so their bills don't stack on the adult.
 	for i in range(1, 4):
 		var b := a - i * .57
 		var q = center + Vector2(pond[2] * sin(b), cos(b) * 4.3)
-		_float(sea, q, cos(b), 1.3)
+		_float(sea, q, cos(b), 1.)
 		_blit(sea, "chick", q, cos(b) < 0)
 
 
@@ -520,14 +445,14 @@ func _tern(sea, q: Vector2, age: float, dir: float, strength: float):
 			beat = "glide"
 	elif age < .1:
 		var dive := clampf(1. + age / .6, 0., 1.)
-		pos = q + Vector2(-dir * (10. - 8. * dive), -17. + 18. * dive * dive)
+		pos = q + Vector2(-dir * (10. - 9. * dive), -17. + 18. * dive * dive)
 		beat = "plunge"
 	else:
 		var rise := (age - .1) / 3.
-		pos = q + Vector2(dir * (-2. + 9. * rise + 44. * rise * rise), 1. - 23. * (1. - (1. - rise) ** 3))
+		pos = q + Vector2(dir * (-1. + 9. * rise + 44. * rise * rise), 1. - 23. * (1. - (1. - rise) ** 3))
 		if age > 1.8:
 			beat = "glide"
-		_blit(sea, "catch", pos + Vector2(5. * dir, -2), dir < 0, tint)
+		_blit(sea, "catch", pos + Vector2(3. * dir, -1), dir < 0, tint)
 	_blit(sea, beat, pos, dir < 0, tint)
 
 
@@ -589,14 +514,14 @@ func _woodland(sea, patch: Vector2, i: int, t: float, close: float, night: float
 	var pose := ("boar" if sow else "fox") + str(gait if step else 0)
 	if not step and age < interval - 1. and fmod(age, 3.5) > .8:
 		pose = "root" if sow else "sniff"
-	_ground(sea, p, 4.)
-	_blit(sea, pose, p - Vector2(0, gait if step else 0), left)
+	_ground(sea, p, 2.5)
+	_blit(sea, pose, p, left)
 	if sow:
 		var follow := smoothstep(0., 7., age - .85)
 		var turn := smoothstep(interval - 4., interval - 1., age)
 		var x := (follow * 18. - 9. + lerpf(-5., 5., turn)) * facing
 		var q := patch + Vector2(x, 3. + 1.4 * sin(PI * turn))
-		_ground(sea, q, 2.)
+		_ground(sea, q, 1.5)
 		var hop := sin(t * 11.) * .55 if age < 7.6 else 0.
 		_blit(sea, "piglet", q - Vector2(0, hop), left)
 	if close * night <= .02:

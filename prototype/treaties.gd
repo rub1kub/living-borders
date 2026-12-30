@@ -15,7 +15,8 @@ const SELL_FOOD = 10
 const SELL_WOOD = 11
 const TRIBUTE = 12
 const GOLD_GIFT = 13
-const LAST = GOLD_GIFT
+const WAR = 14
+const LAST = WAR
 const TTL = 16
 const NOTICE = 12
 const DURATION = {PEACE: 60, ALLIANCE: 180, TRIBUTE: 90}
@@ -44,6 +45,7 @@ var _pair_after := {}
 func setup(g):
 	g.s.relations = {}
 	g.s.alliances = {}
+	g.s.wars = {}
 	for a in g.seats:
 		for b in range(a + 1, g.seats):
 			g.s.relations[g.edge(a, b)] = 0
@@ -105,6 +107,7 @@ func _dissolve(g, f: int, i: int, id: int) -> bool:
 
 
 func _pact(g, f: int, i: int, id: int, opt: int):
+	g.s.wars.erase(id)
 	var deadline = g.s.t + duration(g, opt)
 	if opt == ALLIANCE:
 		g.s.alliances[id] = [f, i, deadline]
@@ -121,6 +124,15 @@ func act(g, f, i, opt):
 	var s = g.s
 	if opt < PEACE or opt > LAST or f == i or not g.alive(f) or not g.alive(i):
 		return false
+	if opt == WAR:
+		if not g.can_declare(f, i):
+			return false
+		var pair: int = g.edge(f, i)
+		s.offers.erase(pair)
+		s.wars[pair] = [f, i, s.t]
+		_trust(s, pair, -30)
+		g.note("event.war", [g.capital(f), g.capital(i)])
+		return true
 	if s.winner >= 0 or g.countries() < 3:
 		return false
 	var id = g.edge(f, i)

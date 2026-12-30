@@ -23,7 +23,7 @@ const LIVE := PLAY | DRAFT | ARMY | DIP | COUNTRY | PROGRESS | LAYERS | INFO
 const EVERY := LIVE | ATLAS | EDIT | WATCH | OTHER
 const POPUPS := {
 	"draft": DRAFT, "army": ARMY, "diplomacy": DIP, "country": COUNTRY,
-	"progress": PROGRESS, "layers": LAYERS
+	"progress": PROGRESS, "layers": LAYERS, "plans": PLAN
 }
 const SPECIAL := {KEY_SPACE: "space", KEY_LEFT: "left", KEY_RIGHT: "right", KEY_UP: "up", KEY_DOWN: "down"}
 const MODIFIERS := {KEY_SHIFT: KEY_MASK_SHIFT, KEY_CTRL: KEY_MASK_CTRL, KEY_META: KEY_MASK_META, KEY_ALT: KEY_MASK_ALT}
@@ -41,10 +41,10 @@ const GROUPS := {
 		["book", KEY_MASK_SHIFT | KEY_C, FIELD | DRAFT]
 	],
 	"map": [
-		["pan_up", KEY_UP, PLAY | WATCH],
-		["pan_down", KEY_DOWN, PLAY | WATCH],
-		["pan_left", KEY_LEFT, PLAY | WATCH],
-		["pan_right", KEY_RIGHT, PLAY | WATCH],
+		["pan_up", KEY_UP, (LIVE & ~LAYERS) | WATCH],
+		["pan_down", KEY_DOWN, (LIVE & ~LAYERS) | WATCH],
+		["pan_left", KEY_LEFT, (LIVE & ~LAYERS) | WATCH],
+		["pan_right", KEY_RIGHT, (LIVE & ~LAYERS) | WATCH],
 		["plus", KEY_EQUAL, PLAY | WATCH],
 		["minus", KEY_MINUS, PLAY | WATCH],
 		["normal", KEY_0, PLAY | WATCH],
@@ -76,7 +76,10 @@ const GROUPS := {
 		["slot_4", KEY_5, FIELD | PLAN],
 		["plan_ok", KEY_ENTER, PLAN],
 		["plan_locate", KEY_F, PLAN],
-		["plan_upgrade", KEY_U, FIELD]
+		["plan_upgrade", KEY_U, FIELD],
+		["build1", KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_1, FIELD],
+		["build2", KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_2, FIELD],
+		["build3", KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_3, FIELD]
 	],
 	"works": [
 		["plan_tool_1", KEY_MASK_SHIFT | KEY_1, FIELD | PLAN],
@@ -373,7 +376,7 @@ static func _typing(app) -> bool:
 
 
 func pan(app) -> Vector2:
-	if app.net.comms.opened or _typing(app) or app.popup:
+	if app.net.comms.opened or _typing(app) or (app.popup and app.popup not in app.SIDE_PANELS):
 		return Vector2.ZERO
 	var mods := 0
 	for key in MODIFIERS:
@@ -420,6 +423,14 @@ func _target(app, code: String, numbered := false) -> String:
 
 
 func _resolve(app, id: String) -> String:
+	if id == "claim_ok" and _target(app, "claim_city"):
+		return "claim_city"
+	if id == "plan_page" and app.popup == "plans":
+		return id
+	if id == "confirm":
+		var choice := _target(app, "specialize_", true)
+		if choice:
+			return choice
 	if id == "army_plant":
 		return _target(app, "army_plant_", true)
 	if id in ["alert", "record", "rally"]:
@@ -436,7 +447,7 @@ func _resolve(app, id: String) -> String:
 		if id.begins_with("slot_"):
 			var tool: int = app.builder.shortcut(int(id.right(1)))
 			return "construct" if tool == 0 else "plan_tool_" + str(tool)
-		# Direct selection may also open another build page. It never buys anything.
+		# A blueprint is a preview, including when selected from the catalogue.
 		return id
 	if id == "diplomacy":
 		var g = app.game
@@ -579,7 +590,8 @@ func _navigate(app, id: String, scan: int, now: int):
 	var step := -1 if id.ends_with("_prev") else 1
 	var index := ids.find(_focus)
 	if index < 0:
-		index = -1 if step > 0 else 0
+		# Start in the newly opened sheet. The uncovered HUD remains reachable.
+		index = ids.find("close") - 1 if step > 0 and app.popup and "close" in ids else (-1 if step > 0 else 0)
 	_focus = ids[posmod(index + step, ids.size())]
 	_focus_rect = choices[_focus]
 
@@ -627,8 +639,7 @@ func input(app, e: InputEventKey) -> bool:
 	if not navigation:
 		clear_focus()
 	if id == "fullscreen":
-		var window = app.get_window()
-		window.mode = Window.MODE_WINDOWED if window.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+		app.window_mode.toggle(app)
 		return true
 	if id == "hud":
 		app.clear_claim()
@@ -680,6 +691,10 @@ func input(app, e: InputEventKey) -> bool:
 
 
 func _hint_id(app, key: String) -> String:
+	if key == "claim_city":
+		return "claim_ok"
+	if key.begins_with("specialize_") and key != "specialize_back":
+		return "confirm"
 	if key in ["watch_pause", "watch_speed", "watch_fit"]:
 		return {"watch_pause": "pause", "watch_speed": "speed", "watch_fit": "normal"}[key]
 	for prefix_id in ["talk", "alert", "rally", "record_"]:
@@ -700,6 +715,16 @@ func _hint_id(app, key: String) -> String:
 	return key
 
 
+func focused(key: String) -> bool:
+	return _focus == key
+
+
+func plan_label(app, key: String) -> String:
+	var id := _hint_id(app, key)
+	var code: int = bindings.get(id, 0)
+	return label(code) if code and app.options.hints else ""
+
+
 func hint(app):
 	_outline(app)
 	if not app.options.hints or _focus or app.pressed or app.net.comms.opened:
@@ -713,6 +738,8 @@ func hint(app):
 		return
 	if key in ["", "block", "voice_all", "voice_team"] or now - _since < 490 or _typing(app):
 		return
+	if key == "construct" or key.begins_with("plan_tool_"):
+		return # The building preview already includes its current binding.
 	if key == "solo" and app.page != "title":
 		return
 	var id := _hint_id(app, key)

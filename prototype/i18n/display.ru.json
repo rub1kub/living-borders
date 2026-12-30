@@ -1,0 +1,15 @@
+{
+  "display.tab": "Экран",
+  "display.monitor": "Монитор %d",
+  "display.windowed": "Оконный",
+  "display.frame_hint": "Потяни за рамку, чтобы изменить размер.",
+  "display.max_hint": "Нажми здесь, чтобы уменьшить окно.",
+  "display.size": "Размер",
+  "display.auto": "Авто",
+  "display.maximized": "Развёрнуто",
+  "display.borderless": "Без рамки",
+  "display.borderless_hint": "Весь монитор без смены разрешения.",
+  "display.fullscreen": "Полноэкранный",
+  "display.toggle": "%s — на весь экран и обратно.",
+  "display.full_hint": "Игра займёт весь экран."
+}

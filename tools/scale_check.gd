@@ -1,0 +1,318 @@
+extends SceneTree
+## godot --path prototype --script ../tools/scale_check.gd
+## Set SCALE_PREVIEW for 960x540 map frames. Append -- --bench to time Sea._draw().
+const Game = preload("res://game.gd")
+const Units = preload("res://sprite_scale.gd")
+const Flag = preload("res://heraldry.gd")
+var game
+var sea := Sample.new()
+var light = preload("res://soft_light.gd").new()
+var vp := SubViewport.new()
+var layers = preload("res://ui/layers.gd").new()
+var moving := -1
+var me := 0
+var selected := -1
+var claim_preview := PackedInt32Array()
+var page := "watch"
+var running := true
+var hidden_hud := true
+var icons := {"guard": preload("res://art/icons/guard.png")}
+var options := {"soft": 65, "life": true, "day": true, "weather": false}
+var size := Vector2(960, 540)
+var tick := 37.5
+var failures := 0
+var checks := 0
+var folder := OS.get_environment("SCALE_PREVIEW")
+
+
+class Sample extends "res://sea.gd":
+	var costs: Array[int] = []
+	var measuring := false
+	var probe := false
+
+	func _draw():
+		if probe:
+			# The road layer has its own transform. Use the same unit scale
+			# and origin as Sea for this isolated, double-sided pixel check.
+			frontier.position = Vector2.ZERO
+			frontier.scale = Vector2.ONE
+			forest.begin(self)
+			for side in 2:
+				var p := Vector2(32 + 96 * side, 28)
+				var route := {"a": p - Vector2(8, 0), "b": p + Vector2(8, 0), "from": 0,
+					"to": 1, "steps": 16, "index": 14, "bounds": visible_world}
+				paths[path_id(0, 1)] = route
+				app.tick = 15. * (side + .93 * .5)
+				_shuttle(0, 1)
+				route.a.y += 28
+				route.b.y += 28
+				var order := {"a": side, "b": 1 - side, "f": 0, "kind": Game.SETTLE, "start": 0, "end": 12}
+				app.tick = _arrival(order) * .5
+				convoy(order)
+				parish.img(self, "villager0_0", p + Vector2(24, 0), side == 1)
+				sprite("person0", p + Vector2(48, 0), Color.WHITE, side == 1)
+				parish.img(self, "villager2_0", p + Vector2(72, 0), side == 1)
+			return
+		var start := Time.get_ticks_usec() if measuring else 0
+		super._draw()
+		if measuring:
+			costs.append(Time.get_ticks_usec() - start)
+
+
+func now() -> float:
+	return tick
+
+
+func _initialize():
+	_run.call_deferred()
+
+
+func check(ok: bool, label: String):
+	checks += 1
+	if not ok:
+		failures += 1
+		if failures < 12:
+			push_error(label)
+
+
+func _world(map) -> int:
+	game = Game.new(51, map)
+	var emblem := PackedByteArray()
+	for i in Flag.SIZE:
+		emblem.append(6 if i % Flag.WIDTH < 8 else 13)
+	Flag.apply(game, PackedInt32Array([11, 5, 12]), [emblem])
+	var s = game.s
+	var home: int = game.capital(0)
+	for i in [home, game.adj[home][0]]:
+		s.who[i] = 0
+		var v: Dictionary = s.villages[i]
+		v.n = 21 if i == home else 12
+		v.saved = 28 if i == home else 7
+		v.gifts = [1, 1]
+	s.build[home] = 1
+	sea.model = game
+	sea.setup(self)
+	sea.sync_identity(game)
+	return home
+
+
+func _run():
+	vp.size = Vector2i(size)
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+	vp.add_child(sea)
+	var home: int = _world(Game.World.new())
+	vp.add_child(light)
+	_dimensions()
+	_layout(home)
+	if DisplayServer.get_name() == "headless":
+		folder = ""
+	if not folder.is_empty():
+		check(DirAccess.make_dir_recursive_absolute(folder) == OK, "Output directory")
+	var center: Vector2 = sea.sites[home]
+	await _shot("bay", center, 1.)
+	await _shot("capital", center, 3.6)
+	await _shot("deliveries", center - Vector2(40, -12), 3.3)
+	await _shot("meadow", Vector2(584, 156), 4.8)
+	await _shot("coast", Vector2(165, 246), 4.6)
+	await _shot("grove", Vector2(231, 162), 4.8)
+	var map = Game.World.new()
+	var tiles = Game.World.make_tiles("wall", 700, 55)
+	check(map.configure("wall", 700, "", tiles, [], 3, 12), "Generated map")
+	home = _world(map)
+	center = sea.sites[home]
+	for kind in [Game.Works.MILL, Game.Works.STORE, Game.Works.FORT]:
+		var pos := center + Vector2((kind - 2) * 50, 66)
+		if sea.parish._dry(sea, pos, Vector2i(16, 10)):
+			game.s.works.append({"kind": kind, "pos": pos, "home": home, "f": 0,
+				"launch": Vector2.INF, "start": 1, "end": 12})
+	_layout(home)
+	await _shot("overview", center, 1.)
+	await _shot("district", center, 2.16)
+	await _shot("normal", center, 3.)
+	await _shot("town", center - Vector2(0, 7), 4.6 * 3.)
+	await _shot("workshop", center + Vector2(0, 43), 4.8 * 3.)
+	var saved_homes: PackedVector2Array = sea.parish.spots[home].homes.duplicate()
+	var v = game.s.villages[home]
+	v.saved = 5
+	v.n = 13
+	await _shot("village", center, 8.)
+	check(sea.parish.spots[home].target <= 6, "Early village")
+	v.saved = 28
+	v.n = 21
+	tick = 47.
+	await _shot("growing", center, 8.)
+	check(sea.parish.spots[home].homes == saved_homes, "Growth keeps the same door positions")
+	tick = 98.
+	await _shot("night", center, 3.5 * 3.)
+	if DisplayServer.get_name() != "headless":
+		await _pixels()
+	print("scale_check checks=", checks, " failures=", failures)
+	quit(1 if failures else 0)
+
+
+func _shot(label: String, position: Vector2, zoom: float):
+	game.s.t = floori(tick)
+	sea.clock = tick
+	sea.zoom = zoom
+	sea.focus = position
+	sea.change()
+	sea.queue_redraw()
+	await process_frame
+	await process_frame
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		if not folder.is_empty() or label in ["capital", "town"]:
+			var img := vp.get_texture().get_image()
+			if label in ["capital", "town"]:
+				_roof_pixels(img)
+			if not folder.is_empty():
+				check(img.save_png(folder.path_join(label + ".png")) == OK, label)
+	if label in ["normal", "town", "overview"] and "--bench" in OS.get_cmdline_user_args():
+		sea.measuring = true
+		sea.costs.clear()
+		for n in 48:
+			sea.clock = tick + n * .04
+			sea.queue_redraw()
+			await process_frame
+		sea.measuring = false
+		sea.costs.sort()
+		var n := sea.costs.size()
+		if n > 0:
+			print(label, " draw µs median ", sea.costs[n / 2], " p90 ", sea.costs[n * 9 / 10])
+	check(sea.overview == (label == "overview"), "Camera scale " + label)
+	if label in ["capital", "town", "normal", "district"]:
+		var p: Vector2 = sea.sites[game.capital(0)]
+		var screen := Rect2(Vector2.ZERO, size)
+		check(screen.has_point(sea.screen(p - Vector2(36, 57))), "Flag fits above the keep")
+		check(screen.has_point(sea.screen(p + Vector2(46, 5))), "Annex fits with the keep")
+	if sea.overview:
+		check(sea.parish.actors.is_empty(), "No street details on the overview")
+	for unit in sea.parish.actors:
+		check(sea.parish.solid(sea, unit[4], unit[0]), "Worker on land")
+	print(label, " factor=", snappedf(sea.factor, .001), " actors=", sea.parish.actors.size())
+
+
+func _roof_pixels(img: Image):
+	var plan = sea.parish.spots[game.capital(0)]
+	var tested := 0
+	for lot in plan.pennants:
+		var pole: Vector2 = plan.homes[lot] - Vector2(0, 21 if lot % 4 < 2 else 19)
+		var origin: Vector2 = pole - Vector2(9 if sea._side < 0 else 0, 0)
+		var clip := Rect2i(sea.screen(origin), (Vector2(9, 6) * sea.factor).round())
+		if not Rect2i(Vector2i.ZERO, img.get_size()).encloses(clip):
+			continue
+		var red := 0
+		var blue := 0
+		for y in range(clip.position.y, clip.end.y):
+			for x in range(clip.position.x, clip.end.x):
+				var c := img.get_pixel(x, y)
+				red += int(c.r > .62 and c.g < .35 and c.b < .35)
+				blue += int(c.b > .6 and c.r < .18 and c.g > .32)
+		check(red > 8 and blue > 8, "Player's two-colour cloth clears the roof")
+		tested += 1
+	check(tested > 0, "A roof flag is in frame")
+
+
+func _dimensions():
+	var sprites: Dictionary = sea.sprites
+	var people := Units.PERSON
+	var cart: Texture2D = sprites.cart
+	check(cart.get_size() == Vector2(Units.CART), "Prepared road cart")
+	check(sprites.person0.get_size() == Vector2(Units.GUARD), "Workshop sentry")
+	for kind in 5:
+		var source: Texture2D = sprites.house0 if kind == 4 else sea.parish.art["hut" + str(kind)]
+		var house := Units.house(source, kind == 4)
+		var dims := house.get_size()
+		check(dims.y >= 2 * people.y and dims.y < sprites.town0.get_height(), "Home hierarchy")
+		check(dims.x > cart.get_width() and dims.y > cart.get_height(), "Cart below the eaves")
+		check(dims.x <= 2 * Units.LOT.x and dims.y <= 2 * Units.LOT.y, "House fits plot")
+		check(house.get_image().get_used_rect().end.y == dims.y, "Wall meets ground")
+	check(sprites.tower.get_height() >= 3 * people.y, "Tower hierarchy")
+	check(sprites.keep0.get_height() > sprites.tower.get_height(), "Keep hierarchy")
+	var wild: Dictionary = sea.wild.sprites
+	for name in ["fox0", "boar0", "stag0", "doe0", "kid0", "hare", "duck"]:
+		for tex in wild[name]:
+			var ink: Rect2i = tex.get_image().get_used_rect()
+			check(ink.size.y <= people.y + 3 and ink.end.y == tex.get_height(), name + " grounded")
+	check(wild.hare[0].get_height() < people.y and wild.stag0[0].get_height() > people.y, "Herd scale")
+	print("World px: adult ", people, " guard ", sprites.person0.get_size(), " cart ", cart.get_size(),
+		" tower ", sprites.tower.get_size(), " keep ", sprites.keep0.get_size())
+
+
+func _layout(home: int):
+	var parish = sea.parish
+	parish.begin(sea)
+	parish._place(sea, home)
+	var plan = parish.spots[home]
+	var origin: Vector2 = sea.sites[home].round()
+	var lots: Array[Rect2] = []
+	for door in plan.homes:
+		var center: Vector2 = door - Vector2(0, Units.LOT.y + 1)
+		var box := Rect2(center - Vector2(Units.LOT), Vector2(Units.LOT * 2))
+		check(parish._dry(sea, center, Units.LOT) and parish.solid(sea, home, door), "Dry foundation")
+		check(Rect2(origin - Vector2(85, 85), Vector2(170, 170)).encloses(box), "Camera margin")
+		for other in lots:
+			check(not box.intersects(other), "Distinct homes")
+		for work in game.s.works:
+			var rect := Rect2(work.pos - Vector2(16, 30), Vector2(32, 35))
+			check(not box.intersects(rect), "Workshop clearance")
+		for way in plan.roads:
+			for i in range(1, way.size()):
+				var d := Geometry2D.get_closest_point_to_segment(center, way[i - 1], way[i])
+				check(not box.has_point(d), "Clear walking lane")
+		lots.append(box)
+	var district := Rect2(origin - Vector2(85, 85), Vector2(170, 170))
+	for r in sea.paths.values():
+		if not district.intersects(r.bounds):
+			continue
+		for n in r.steps + 1:
+			var p: Vector2 = sea._path_point(r, float(n) / r.steps)
+			if district.has_point(p):
+				for lot in lots:
+					if lot.has_point(p):
+						check(false, "Home on an intercity road")
+	check(lots.size() >= (9 if sea.classic else 15), "Room for a large town")
+	check(plan.pennants.size() in [1, 2], "Sparse flags")
+	for lot in plan.pennants:
+		var mast: Vector2 = plan.homes[lot] - Vector2(0, 21 if lot % 4 < 2 else 19)
+		var air := Rect2(mast + Vector2(-10 if sea._side < 0 else 0, -1), Vector2(10, 7))
+		for j in lots.size():
+			if j != lot:
+				check(not air.intersects(lots[j]), "Roof flag clearance")
+	print("Lots ", mini(lots.size(), parish.LIMIT), " flags ", plan.pennants)
+
+
+func _pixels():
+	light.visible = false
+	sea.frontier.visible = false
+	sea.surf.visible = false
+	sea.districts.visible = false
+	vp.transparent_bg = true
+	sea.visible_world = Rect2(0, 0, 240, 80)
+	sea._tiles = sea._tiles.duplicate()
+	sea._tiles.fill(1)
+	sea.probe = true
+	sea.queue_redraw()
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var img := vp.get_texture().get_image()
+	var src: Image = sea.sprites.cart.get_image()
+	for side in 2:
+		var foot := Vector2i(32 + 96 * side, 28)
+		for i in 4:
+			var p := foot + Vector2i(24 * i, 0)
+			var clip := Rect2i(p - Vector2i(10, 14), Vector2i(20, 18))
+			var visible := img.get_region(clip).get_used_rect()
+			check(clip.position.y + visible.end.y == p.y, "Boots and wheels on the same row")
+			check(visible.size.y == [Units.CART.y, int(Units.PERSON.y), Units.GUARD.y, 5][i], "Rendered height")
+		var start := foot - Vector2i(Units.CART.x / 2, Units.CART.y)
+		for y in src.get_height():
+			for x in src.get_width():
+				var col := src.get_width() - 1 - x if side else x
+				if src.get_pixel(x, y).a > .99:
+					var expected := src.get_pixel(x, y).to_rgba32()
+					check(img.get_pixel(start.x + col, start.y + y).to_rgba32() == expected, "Shuttle orientation")
+					if y >= 3:
+						check(img.get_pixel(start.x + col, start.y + y + 28).to_rgba32() == expected,
+							"Settler wheels under the flag")

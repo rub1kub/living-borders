@@ -113,6 +113,8 @@ func diplomacy(mode: int, ally: int):
 		"ally's town cannot be attacked"
 	)
 	g.s.who[1] = 3
+	check(not g.act(0, Game.ATTACK, 1), "changing owner does not declare war")
+	check(g.act(0, Game.TREATY, 3, T.WAR), "declare war on the new owner")
 	check(g.act(0, Game.ATTACK, 1), "same town can be attacked when hostile")
 
 
@@ -142,8 +144,10 @@ func borders(mode: int, ally: int):
 		not g.claim(0, line) and not g.s.claims and g.s.f[0] == before,
 		"allied territory cannot be taken or charged"
 	)
-	# A single brush stroke crosses an allied field and an enemy district.
+	# Declaring war allows a march, never a purchase of another country's fields.
+	check(g.act(0, Game.TREATY, 3, T.WAR), "war with the rival district")
 	var allied := PackedInt32Array()
+	var enemy := PackedInt32Array()
 	for i in cells:
 		if g.s.land[i] != ally + 1:
 			continue
@@ -151,25 +155,36 @@ func borders(mode: int, ally: int):
 			allied.append(i)
 		else:
 			g.frontier.place(g.s, i, 3)
+			enemy.append(i)
+	check(not enemy.is_empty() and not g.claim(0, line) and g.s.f[0] == before, "no wartime land purchase")
+	# Open a neutral strip between the two protected districts.
+	for i in enemy.duplicate():
+		if grid.center(i).y < 154.:
+			g.frontier.place(g.s, i, -1)
+			enemy.erase(i)
 	var q = g.frontier.preview(g, 0, line)
 	if not check(
-		not allied.is_empty() and q.cells.size() > 1 and q.foreign and g.claim(0, line),
-		"mixed claim includes reachable enemy fields"
+		not allied.is_empty() and not enemy.is_empty() and q.cells.size() > 2
+		and q.foreign and q.u == 0 and g.claim(0, line),
+		"mixed claim includes reachable neutral fields only"
 	):
 		return
 	for i in q.cells:
-		if g.s.land[i] != 4:
-			check(false, "preview contains land outside the hostile district")
+		if g.s.land[i]:
+			check(false, "mixed preview would transfer occupied land")
 			return
-	# A different order gives the last cell to an ally before our wave arrives.
-	var changed: int = q.cells[-1]
-	g.frontier.place(g.s, changed, ally)
-	allied.append(changed)
+	# Late changes of owner protect both an ally and an enemy from the wave.
+	g.frontier.place(g.s, q.cells[-1], ally)
+	allied.append(q.cells[-1])
+	g.frontier.place(g.s, q.cells[-2], 3)
+	enemy.append(q.cells[-2])
 	step(g, q.time)
 	var intact := true
 	for i in allied:
 		intact = intact and g.s.land[i] == ally + 1
-	check(intact and g.s.land[q.cells[0]] == 1 and not g.s.claims, "recheck allies during capture")
+	for i in enemy:
+		intact = intact and g.s.land[i] == 4
+	check(intact and g.s.land[q.cells[0]] == 1 and not g.s.claims, "recheck ownership during capture")
 
 
 func late_truce():
@@ -190,6 +205,7 @@ func late_truce():
 	step(g, 59)
 	check(g.peace(0, 1), "late truce lasts its full minute")
 	g.tick([])
+	check(not g.at_war(0, 1) and g.act(0, Game.TREATY, 1, T.WAR), "declare after truce expires")
 	check(not g.peace(0, 1) and g.act(0, Game.ATTACK, 1), "attack after expiry")
 	check(
 		(
@@ -213,6 +229,8 @@ func route(g, f: int, sites: Array):
 func capture(g, attacker: int, owner: int) -> bool:
 	var target: int = g.capital(owner)
 	if not check(g.act(owner, Game.GUARD, 0, 0), "manual defence for the scripted defeat"):
+		return false
+	if not check(g.act(attacker, Game.TREATY, owner, T.WAR), "declare before besieging the capital"):
 		return false
 	if not check(g.act(attacker, Game.ATTACK, target), "start siege %d -> %d" % [attacker, owner]):
 		return false

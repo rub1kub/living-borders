@@ -1,0 +1,7 @@
+{
+  "difficulty.label": "Сложность",
+  "difficulty.easy": "Лёгкая",
+  "difficulty.normal": "Обычная",
+  "difficulty.easy_hint": "Боты атакуют города с %s, столицы с %s.",
+  "difficulty.normal_hint": "Боты атакуют, как только готовы."
+}

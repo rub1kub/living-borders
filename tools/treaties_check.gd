@@ -63,12 +63,19 @@ func trade():
 
 func peace():
 	var g = Game.new(12)
-	g.s.t = 50
+	g.s.t = 49
 	g.s.who[1] = 1
 	var units = g.s.f[0].u
+	check(not g.act(0, Game.TREATY, 1, T.WAR), "opening peace bars a declaration")
+	g.tick([])
+	check(not g.act(0, Game.ATTACK, 1) and g.s.jobs.is_empty(), "a neutral town is protected")
+	check(g.act(0, Game.TREATY, 1, T.WAR) and g.at_war(1, 0), "war applies to both sides")
+	var wartime_trust = g.s.relations[g.edge(0, 1)]
+	check(wartime_trust < 0, "declaration hurts trust")
+	check(not g.act(1, Game.TREATY, 0, T.WAR), "cannot declare twice")
 	check(g.act(0, Game.ATTACK, 1), "start attack")
 	g.tick([])
-	check(g.s.relations[g.edge(0, 1)] < 0, "attack hurts trust")
+	check(g.s.relations[g.edge(0, 1)] < wartime_trust, "attack hurts trust further")
 	check(g.act(0, Game.TREATY, 1, T.PEACE) and g.act(1, Game.TREATY, 0, T.ACCEPT), "accept truce")
 	check(g.s.jobs.is_empty() and g.s.f[0].u == units, "cancel attack and return units")
 	check(g.peace(1, 0) and not g.act(0, Game.ATTACK, 1), "truce blocks attack")
@@ -76,7 +83,7 @@ func peace():
 		g.tick([])
 	check(g.peace(0, 1), "truce lasts 60 seconds")
 	g.tick([])
-	check(not g.peace(0, 1), "truce expires")
+	check(not g.peace(0, 1) and not g.at_war(0, 1), "expiry returns the countries to neutrality")
 	g.s.t = Game.OPEN - 1
 	check(g.act(0, Game.TREATY, 1, T.PEACE) and g.act(1, Game.TREATY, 0, T.ACCEPT), "late truce")
 	check(g.act(0, Game.TREATY, 2, T.GIFT), "gift before opening")
@@ -174,6 +181,7 @@ func alliances():
 	var foreign = g.defence(g.capital(1))
 	var town = g.defence(1)
 	var troops = g.s.f[0].u
+	check(g.act(0, Game.TREATY, 1, T.WAR), "declare before the raid")
 	check(g.act(0, Game.ATTACK, 1), "raid before alliance")
 	check(agree(g, 0, 1, T.ALLIANCE), "accept defensive pact")
 	check(g.s.jobs.is_empty() and g.s.f[0].u == troops, "pact returns both armies")

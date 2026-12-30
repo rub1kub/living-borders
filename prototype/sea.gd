@@ -18,7 +18,7 @@ const CRESTS = [
 	[0, 14, 10, 14, 0],
 	[4, 4, 4, 4, 4],
 	[1, 2, 4, 8, 16],
-	[4, 10, 17, 10, 4],
+	[4, 14, 4, 21, 14],  # Anchor
 	[17, 10, 4, 10, 17],
 	[0, 31, 0, 31, 0],
 	[4, 14, 31, 4, 4],
@@ -27,7 +27,7 @@ const CRESTS = [
 	[4, 4, 31, 4, 4],
 	[0, 4, 10, 17, 0],
 	[16, 8, 4, 2, 1],
-	[4, 14, 31, 14, 4],
+	[21, 31, 14, 10, 27],  # Tower
 	[14, 8, 8, 8, 14],
 	[17, 0, 4, 0, 17]
 ]
@@ -40,6 +40,7 @@ var districts = preload("res://districts.gd").new()
 var walls = preload("res://walls.gd").new()
 var structures = preload("res://structures_view.gd").new()
 var battle = preload("res://battle_view.gd").new()
+var siege_scene := preload("res://sack_view.gd").new()
 var card_style = preload("res://card_style.gd").new()
 var _plot_revision := -1
 var _match_id := 0
@@ -67,7 +68,7 @@ var _coast: Image
 var _tiles := PackedByteArray()
 var _reserved := {}
 var _crossings := {}
-var _water_routes := []
+var _visible_roads := []
 const Surf = preload("res://surf.gd")
 var surf: Surf
 var flotilla = preload("res://fleet_view.gd").new()
@@ -166,7 +167,6 @@ func set_world(data, ready_image: Image = null):
 	paths.clear()
 	_reserved.clear()
 	_crossings.clear()
-	_water_routes.clear()
 	moving.clear()
 	for n in edges.size():
 		cache_path(n)
@@ -197,7 +197,6 @@ func sync_plots(game):
 	edges = map_data.edges + game.new_roads
 	paths.clear()
 	_crossings.clear()
-	_water_routes.clear()
 	for n in edges.size():
 		var e = edges[n]
 		if e[1] in game.adj[e[0]]:
@@ -417,10 +416,9 @@ func cache_path(n: int):
 	var crossing = n >= LANE_START if classic else map_data.waterways.has(key)
 	if app.game.map_data == map_data and not app.game.s.plots.is_empty():
 		crossing = app.game.cross(e[0], e[1])
-	if crossing:
-		_water_routes.append(route)
-		if not classic:
-			_index_area(_crossings, Rect2i(route.bounds).grow(100), route)
+	route.water = crossing
+	if crossing and not classic:
+		_index_area(_crossings, Rect2i(route.bounds).grow(100), route)
 
 
 func _path_point(r, u: float) -> Vector2:
@@ -515,9 +513,26 @@ func change():
 		if visible_world.has_point(sites[i]):
 			visible_sites.append(i)
 	visible_lanes.clear()
-	for route in _water_routes:
+	_visible_roads.clear()
+	for route in paths.values():
 		if visible_world.intersects(route.bounds):
-			visible_lanes.append(route)
+			_visible_roads.append(route)
+			if route.water:
+				visible_lanes.append(route)
+
+
+# HUDs use the same flag as the map, including the player's own design.
+# Use the seat's crest only when no custom cloth was submitted.
+func draw_banner(canvas: CanvasItem, f: int, bounds: Rect2):
+	if f < 0 or f >= crests.size():
+		return
+	canvas.draw_rect(bounds.grow(1), DARKEST)
+	if f < banners.size() and banners[f]:
+		canvas.draw_texture_rect(banners[f], bounds, false)
+		return
+	canvas.draw_rect(bounds, INKS[f])
+	var span := Vector2.ONE * roundf(bounds.size.y * .72)
+	canvas.draw_texture_rect(crests[f], Rect2((bounds.get_center() - span * .5).round(), span), false)
 
 
 func marker_flag(p: Vector2) -> Rect2:
@@ -830,6 +845,25 @@ func convoy(j):
 		flag(p + Vector2(4 if left else -3, -7), j.f, false)
 
 
+# The same breadth-first supply tree that funds a town determines its next
+# stop. Visit edges, not just towns, so a long road stays busy mid-screen.
+func _traffic(s):
+	var routes := {}
+	for route in _visible_roads:
+		var a: int = route.from
+		var b: int = route.to
+		var f: int = s.who[a]
+		if f < 0 or s.who[b] != f or moving.has(a) or moving.has(b):
+			continue
+		if not routes.has(f):
+			routes[f] = model._network(f).via
+		var via: PackedInt32Array = routes[f]
+		if via[a] == b:
+			_shuttle(a, b)
+		elif via[b] == a:
+			_shuttle(b, a)
+
+
 func _shuttle(i: int, home: int):
 	if model.s.villages[i].alert >= 0 or model.s.villages[home].alert >= 0:
 		return
@@ -842,7 +876,7 @@ func _shuttle(i: int, home: int):
 	var start := i if trip < 15. else home
 	var u := travel / .93
 	var q = point_on(r, start, u)
-	var afloat = not classic and _water(Vector2i(q)) and not model.iced(i, home)
+	var afloat = _water(Vector2i(q)) and not model.iced(i, home)
 	sprite("boat" if afloat else "cart", q, Color.WHITE, _faces_left(r, start, u))
 
 
@@ -944,7 +978,11 @@ func _draw():
 		bridge(h)
 	flotilla.draw(self)
 	if active >= 0 and model.job_at(active).get("kind", -1) != Game.ATTACK:
-		var origin = model.route(app.me, active)
+		var origin: int = model.route(app.me, active)
+		if app.page == "" and app.get("march") != null:
+			var base: int = app.march.source if app.march.source >= 0 else app.march_origin
+			if base >= 0:
+				origin = base if base in model.adj[active] and s.who[base] == app.me else -1
 		if origin >= 0 and s.who[active] != app.me:
 			track(paths[path_id(origin, active)], origin, Color("ffdf87"), true)
 	moving.clear()
@@ -992,21 +1030,14 @@ func _draw():
 			line(p + Vector2(0, -7), p, DARKEST, 2)
 			line(p + Vector2(-3, -6), p + Vector2(3, -6), Color("6e4834"), 4)
 			line(p + Vector2(-3, -7), p + Vector2(3, -7), Color("d9ab6d"), 2)
-		var home = model.capital(f)
-		if (
-			detail >= .62
-			and i != Game.BEACON
-			and home >= 0
-			and i != home
-			and i in model.adj[home]
-			and model.alive(f)
-		):
-			_shuttle(i, home)
+	if app.options.life and detail >= .62 and not overview:
+		_traffic(s)
 	parish.finish(self)
 	structures.paint(self)
 	model.nomads.draw(self)
 	if app.options.day:
 		day.paint(self)
+	siege_scene.paint(self)
 	battle.routes(self)
 	for j in s.jobs:
 		if j.kind == Game.ATTACK:

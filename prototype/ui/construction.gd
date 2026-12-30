@@ -1,28 +1,18 @@
 extends RefCounted
-## Five plans per page, the town always first. Only the explicit confirmation spends resources.
+## The preview is movable. Only an explicit confirmation spends resources.
 const L = preload("res://i18n/catalog.gd")
 const Works = preload("res://works.gd")
 const Ships = preload("res://fleet_view.gd")
-const INFO := [
-	"plot.tip", "works.mill", "works.tip_store", "works.defence", "works.tip_shipyard",
-	"works.tip_mine", "works.tip_market", "works.tip_barracks", "works.tip_battery",
-	"works.tip_academy", "works.tip_harbor", "works.tip_granary"
-]
+const Menu = preload("res://ui/build_menu.gd")
+var menu := Menu.new()
 # Sprites rise from their ground anchor. Include the mill sails and the yard crane.
 const SIZE := [
 	Vector2.ZERO, Vector2(27, 30), Vector2(24, 20), Vector2(33, 22), Vector2(31, 24),
 	Vector2(30, 24), Vector2(31, 19), Vector2(28, 22), Vector2(30, 21), Vector2(27, 30),
 	Vector2(30, 26), Vector2(26, 25)
 ]
-const PAGES := [
-	[0, Works.MILL, Works.STORE, Works.FORT, Works.SHIPYARD],
-	[0, Works.MINE, Works.MARKET, Works.GRANARY, Works.HARBOR],
-	[0, Works.BARRACKS, Works.BATTERY, Works.ACADEMY, Works.FORT]
-]
 const STANCES := ["fleet.convoy", "fleet.patrol", "fleet.raid"]
 const MISSIONS := ["fleet.tip_convoy", "fleet.tip_patrol", "fleet.tip_raid"]
-var _page := 0
-var _world := 0
 var picked := -1
 var active := false
 var kind := 0
@@ -223,7 +213,7 @@ func draw_picked(app):
 	var hot: bool = city_link and app.target(Rect2(x, y + 38, room, 37), "alert" + str(b.home))
 	app.draw_rect(Rect2(x, y + 48, 5, 15), flag)
 	app.text_at(x + 15, y + 63, owner, 18, app.BONE if hot or not city_link else app.GOLD, app.body, 0, room - 15.)
-	var effect := _effect(g, b.kind, b.home, level)
+	var effect := Menu.effect(g, b.kind, b.home, level)
 	app.text_at(x, y + 91, effect, 17, app.LOW, app.body, 0, room)
 	if town:
 		var action := Rect2(right - 165, y + 53, 150, 44)
@@ -236,14 +226,6 @@ func draw_picked(app):
 		_upgrade_row(app, box, upgrade_left, level)
 	elif navy:
 		_fleet_row(app, box)
-
-
-func _effect(g, building: int, town: int, level := 1) -> String:
-	if level > 1:
-		return L.t("works.defence_iii" if level == 3 else "works.defence_ii")
-	if building == Works.MINE and town >= 0 and g.has_method("biome") and g.biome(town) == 2:
-		return L.t("works.tip_highland")
-	return L.t(INFO[building])
 
 
 func _fleet_row(app, box: Rect2):
@@ -295,9 +277,9 @@ func _upgrade_row(app, box: Rect2, left: int, level: int):
 	var wallet = app.game.s.f[app.me]
 	var cost_x := right - (321. if q.gold else 278.)
 	app.text_at(x, y + 6., tip, 17, app.BONE, app.body, 0, cost_x - x - 6.)
-	_price(app, cost_x, y, "wood", q.w, wallet.w)
+	Menu.price(app, cost_x, y, "wood", q.w, wallet.w)
 	if q.gold:
-		_price(app, cost_x + 51., y, "gold", q.gold, wallet.get("gold", 0))
+		Menu.price(app, cost_x + 51., y, "gold", q.gold, wallet.get("gold", 0))
 	app.text_at(right - 221., y + 6., str(q.time) + L.t("hud.s"), 17, app.LOW)
 	var action := Rect2(right - 165., y - 22., 150., 44.)
 	app.btn(action, "plan_upgrade", L.t("works.upgrade"), not q.err, 17, q.err != "")
@@ -312,7 +294,7 @@ func refresh(app, force := false):
 		active = true
 		app.moving = source
 		force = true
-	if not active:
+	if not active or app.popup == "plans":
 		return
 	var pos := point
 	if not pos.is_finite():
@@ -338,22 +320,27 @@ func refresh(app, force := false):
 
 
 func handle(app, key: String, p: Vector2) -> bool:
-	if key == "plan_page":
-		close()
-		app.moving = -1
-		_page = (_page + 1) % PAGES.size()
+	if key == "plan_page" and source < 0 and app.popup in ["", "plans"]:
+		app.popup = "" if app.popup else "plans"
+		_shown_point = Vector2.INF
 		return true
+	if app.popup == "plans":
+		if key in ["block", "minus", "plus", "normal", "pause", "speed"]:
+			return false
+		app.popup = ""
+		if key in ["esc", "close", "", "plan_cancel", "plan_ok", "plan_locate"]:
+			return true
 	if key == "plan_upgrade":
 		var b := _selected(app.game.s.works)
 		if b and not Works.upgrade_quote(app.game, app.me, picked).err:
 			if not app.net.play_upgrade(picked):
 				app.toast(L.t("hud.order_no_longer_available"))
+			else:
+				app.play_fx("wood")
 		return true
 	if key == "construct" or key.begins_with("plan_tool_"):
 		var tool := 0 if key == "construct" else int(key.trim_prefix("plan_tool_"))
 		if tool >= 0 and tool < Works.NAMES.size() and source < 0:
-			if tool not in PAGES[_page]:
-				_page = PAGES.find_custom(func(row): return tool in row)
 			if not active or tool != kind:
 				begin(app)
 			kind = tool
@@ -371,9 +358,11 @@ func handle(app, key: String, p: Vector2) -> bool:
 		close()
 		app.moving = -1
 	elif key == "plan_locate":
-		if point.is_finite():
+		if point.is_finite() and not _visible(app):
 			app.zoom_to(point)
 			refresh(app, true)
+		elif kind:
+			_find_site(app)
 	elif key == "":
 		var destination: Vector2 = app.sea.world(p)
 		# The first tap in the overview moves the camera, not a pinned site.
@@ -445,7 +434,7 @@ func preview(sea):
 		var focus := _picked_pos - Vector2(0, 9)
 		sea.draw_arc(focus, 21., .06, TAU - .06, 38, Color(sea.app.GOLD, .86), 1.2, true)
 		return
-	if not active or not offer:
+	if not active or not offer or sea.app.popup != "":
 		return
 	var pos: Vector2 = offer.pos
 	var me: int = sea.app.me
@@ -469,154 +458,140 @@ func preview(sea):
 
 
 func shelf_top(app) -> float:
-	return _shelf_rect(app).position.y
-
-
-func _shelf_rect(app) -> Rect2:
-	# Reserve the bottom corners for cards and the map navigation controls.
-	var scale := maxf(.4, app.get_viewport_transform().get_scale().x)
-	var w := minf(maxf(650., 420. / scale), app.size.x - 641.)
-	var height := clampf(31. / scale, 54., 68.) if app.options.compact and not active else clampf(35. / scale, 64., 72.)
-	var bottom := height + 22.
-	if w < 585.:
-		w = minf(650., app.size.x - 32.)
-		bottom += 74.
-	return Rect2((app.size.x - w) * .5, app.size.y - bottom, w, height)
-
-
-func _price(app, x: float, y: float, icon: String, price: int, stock: int):
-	app.icon(icon, x + 9., y, 19.)
-	var color: Color = app.LOW if stock >= price else app.RED
-	app.text_at(x + 22., y + 6., str(price), 16, color, app.bold)
+	return menu.rect(app).position.y
 
 
 func shortcut(slot: int) -> int:
-	return PAGES[_page][slot] if slot >= 0 and slot < PAGES[_page].size() else -1
+	return Menu.QUICK[slot] if slot >= 0 and slot < Menu.QUICK.size() else -1
 
 
-func shelf(app):
-	if _world != app.game.get_instance_id():
-		_world = app.game.get_instance_id()
-		_page = 0
-	var box := _shelf_rect(app)
-	var stock = app.game.s.f[app.me]
-	var step := (box.size.x - 78.) / 5.
-	var y := box.get_center().y
-	app.panel(box, Color("10232af9"), app.LINE, 7)
-	app.target(box, "block")
-	for slot in PAGES[_page].size():
-		var k := shortcut(slot)
-		var tile := Rect2(box.position + Vector2(4. + step * slot, 3.), Vector2(step, box.size.y - 6.))
-		var hover: bool = app.target(tile, "construct" if k == 0 else "plan_tool_" + str(k))
-		var focus := active and k == kind
-		if focus or hover:
-			var tint: Color = app.GOLD if focus else app.LINE
-			app.panel(tile.grow(-1.), Color("30433e"), tint, 4., false)
-		elif slot and not (active and kind == shortcut(slot - 1)):
-			var edge := Vector2(tile.position.x, y - 21.)
-			app.draw_line(edge, edge + Vector2(0, 42), Color("41504c"))
-		var span := minf(33. if active else 43., step * .29)
-		var dual: bool = k == 0 or Works.GOLD[k] > 0
-		var mid := tile.get_center().x
-		var simple: bool = app.options.compact and not active
-		var center := Vector2(mid - (35. if dual else 22.), y + 10.)
-		if simple:
-			center = Vector2(tile.position.x + span * .5 + 3., y)
-		if k == 0:
-			var tex = app.sea.sprites["town" + str(app.sea.color_order[app.me])]
-			var dims: Vector2 = tex.get_size()
-			dims = (dims * span / maxf(dims.x, dims.y)).round()
-			app.draw_texture_rect(tex, Rect2((center - dims * .5).round(), dims), false)
-		else:
-			app.sea.structures.icon(app, k, center, span)
-		var ink: Color = app.GOLD if focus or hover else app.BONE
-		var title: String = {0: "plot.city", Works.FORT: "works.fort_short"}.get(k, Works.NAMES[k])
-		if simple:
-			app.text_at(tile.position.x + span + 6., y + 6, L.t(title), 17, ink, app.bold, 0, step - span - 10.)
-			if hover and app.selected < 0:
-				var tooltip := Rect2(mid - 57., box.position.y - 47., 114., 39.)
-				app.panel(tooltip)
-				var price: int = 4 if k == 0 else Works.COST[k]
-				_price(app, mid - (44. if dual else 17.), tooltip.get_center().y, "wood", price, stock.w)
-				if dual:
-					_price(app, mid + 4, tooltip.get_center().y, "food" if k == 0 else "gold",
-						4 if k == 0 else Works.GOLD[k], stock.g if k == 0 else stock.gold)
-			continue
-		app.center(mid, y - 7., L.t(title), 17, ink, app.bold, step - 8.)
-		var x := mid - 20. if dual else mid - 1.
-		var wood: int = 4 if k == 0 else Works.COST[k]
-		_price(app, x, y + 11., "wood", wood, stock.w)
-		if k == 0:
-			_price(app, x + 36., y + 11., "food", 4, stock.g)
-		elif dual:
-			_price(app, x + (43. if wood >= 10 else 36.), y + 11., "gold", Works.GOLD[k], stock.get("gold", 0))
-	var page := Rect2(box.end.x - 70., box.position.y + 4., 65., box.size.y - 8.)
-	var over: bool = app.target(page, "plan_page")
-	app.panel(page, Color("344441" if over else "1f3438"), app.GOLD if over else app.LINE, 4, false)
-	var cx := page.get_center().x
-	app.center(cx, y - 2., L.t("works.more"), 17, app.BONE, app.bold, 55.)
-	for i in PAGES.size():
-		var start := Vector2(cx + 13. * (i - 1) - 4., y + 10.)
-		app.draw_rect(Rect2(start, Vector2(9., 3.)), app.GOLD if i == _page else Color("556965"))
+func _find_site(app):
+	var origin: Vector2 = point if point.is_finite() else app.sea.focus
+	var candidate: Vector2 = preload("res://ui/site_finder.gd").find(app.game, app.me, kind, origin)
+	if not candidate.is_finite():
+		app.toast(L.t("plan.no_coast" if kind in [Works.HARBOR, Works.SHIPYARD] else "plan.missing"))
+		return
+	point = candidate
+	_shown_point = Vector2.INF
+	app.zoom_to(point)
+	refresh(app, true)
+
+
+func _reason(app) -> String:
+	var why: String = offer.err
+	if kind:
+		if why == L.t("plot.far"):
+			return L.t("plan.site_near")
+		if why == L.t("works.already") and offer.a >= 0:
+			return L.t("plan.site_spent") % app.game.title(offer.a)
+	return why
+
+
+func _explain(app, top: float):
+	if app.sea.overview or not offer or not offer.err:
+		return
+	var mark: Vector2 = app.sea.screen(offer.pos)
+	if not Rect2(Vector2.ZERO, app.size).has_point(mark) or app.hit(mark) != "":
+		return
+	var why := _reason(app)
+	var scale := maxf(.36, app.get_viewport_transform().get_scale().x)
+	var ratio := maxf(1., .73 / scale)
+	var font := 17 * ratio
+	var width: float = ceilf(app.body.get_string_size(why, 0, -1, app.font_pixels(font, scale)).x / scale)
+	var size := Vector2(minf(width + 36 * ratio, app.size.x - 36.), 42 * ratio)
+	var gap: float = clampf(app.sea.factor * 30., 26 * ratio, 118 * ratio)
+	var above := mark.y - gap - size.y
+	var y := above if above > 112. else mark.y + gap
+	var x := clampf(mark.x - size.x * .5, 15., app.size.x - size.x - 15.)
+	var box := Rect2(x, minf(y, top - size.y - 9.), size.x, size.y)
+	app.panel(box, Color("291f20fa"), Color("ce8362"), 5)
+	app.center(box.get_center().x, box.position.y + 27 * ratio, why, font, Color("ffe5cd"), app.body, size.x - 22. * ratio)
+
+
+func _guidance(app, chosen: bool) -> String:
+	if app.sea.overview:
+		return L.t("plot.overview")
+	if source >= 0:
+		return L.t("plot.home_hint" if source == app.game.capital(app.me) else "plot.move_hint")
+	if not offer or (offer.err and not offer.get("site_ok", false)):
+		return Menu.where(kind)
+	if kind == Works.FORT:
+		var count := fort_sites(app.game, offer.pos, app.me, false).size()
+		return L.t("works.in_range") % count if count else L.t("works.no_towns")
+	if kind:
+		var title: String = app.game.title(offer.a)
+		if kind == Works.MINE and app.game.biome(offer.a) == 2:
+			return L.t("plan.site_ore") % title
+		return L.t("works.serves") % title if chosen else Menu.where(kind)
+	if chosen:
+		return L.t("plot.ferry" if offer.sea else "plot.road") % [
+			app.game.title(offer.a), L.t("hud.fields" if offer.crop else "hud.forest")
+		]
+	return Menu.where(kind)
 
 
 func draw(app):
-	var box := _shelf_rect(app)
+	var b := menu.rect(app)
+	var ratio := maxf(1., .69 / maxf(.4, app.get_viewport_transform().get_scale().x))
 	if source < 0:
-		shelf(app)
-		box.position.y -= 76.
-	box.size.y = 70.
-	app.panel(box, Color("10232af9"), app.LINE, 7)
-	app.target(box, "block")
+		menu.shelf(app)
+		b.position.y -= 106 * ratio
+	else:
+		b.position.y = b.end.y - 98 * ratio
+	b.size.y = 98 * ratio
+	# On the overview leave the country visible down to the bottom map edge.
+	if app.sea.overview:
+		var bottom := b.end.y
+		b.size.y = 62 * ratio
+		b.position.y = bottom - b.size.y
+	var width := minf(maxf(764 * ratio, b.size.x), app.size.x - 32.)
+	b.position.x = (app.size.x - width) * .5
+	b.size.x = width
+	app.panel(b, Color("10232afc"), app.LINE, 7)
+	app.target(b, "block")
 	var home: bool = source == app.game.capital(app.me)
 	var chosen := point.is_finite()
 	var locate := chosen and not _visible(app)
-	var error: bool = chosen and (not offer or offer.err != "")
-	var x := box.position.x + 15.
-	var y := box.position.y
-	var right := box.end.x - (231. if chosen else 78.)
-	var message := L.t("plot.choose" if not chosen else "plot.adjust")
-	var tip := (
-		L.t("plot.home_hint" if home else "plot.move_hint") if source >= 0
-		else _effect(app.game, kind, offer.get("a", -1))
-	)
-	if app.sea.overview:
-		message = L.t("plot.overview")
-	elif locate:
-		message = L.t("plot.adjust")
-	elif error:
-		message = offer.get("err", L.t("hud.order_no_longer_available"))
-	elif kind == Works.FORT and offer and not offer.err:
-		var count := fort_sites(app.game, offer.pos, app.me, false).size()
-		message = L.t("works.in_range") % count if count else L.t("works.no_towns")
-	elif chosen and kind:
-		message = L.t("works.serves") % app.game.title(offer.a)
-	elif chosen and source < 0:
-		message = L.t("plot.ferry" if offer.sea else "plot.road") % [
-			app.game.title(offer.a), L.t("hud.fields" if offer.crop else "hud.forest")
-		]
-	var summary_end := right
-	if chosen and not error and not home and not locate:
-		summary_end -= 59.
-		app.text_at(summary_end + 6., y + 27., str(offer.time) + L.t("hud.s"), 17, app.LOW)
-		for item in ["w", "g", "gold"]:
-			if offer.get(item, 0):
-				summary_end -= 50. if offer[item] >= 10 else 43.
-				var asset := "food" if item == "g" else "gold" if item == "gold" else "wood"
-				_price(app, summary_end, y + 21., asset, offer[item], app.game.s.f[app.me][item])
-	var ink: Color = app.RED if error and not locate else app.BONE
-	app.text_at(x, y + 27., message, 18, ink, app.bold, 0, summary_end - x - 4.)
-	app.text_at(x, y + 53., tip, 16, app.LOW, app.body, 0, right - x)
-	_shown_point = Vector2.INF
-	if chosen:
-		var ok := Rect2(box.end.x - 218., y + 11., 150., 48.)
-		if locate:
-			app.btn(ok, "plan_locate", L.t("army.locate"), true, 17)
+	var valid: bool = chosen and not locate and not offer.is_empty() and not offer.err
+	var find: bool = kind > 0 and not valid and not locate
+	var x := b.position.x + 17 * ratio
+	var y := b.position.y
+	var right := b.end.x - (226. if chosen or find else 76.) * ratio
+	var label := Menu.title(kind)
+	if source >= 0:
+		label = L.t("plot.move_home" if home else "hud.relocate")
+	var tip := Menu.effect(app.game, kind, offer.get("a", -1)) if source < 0 else L.t("plot.choose")
+	var msg := _guidance(app, chosen)
+	var edge := right
+	if source < 0:
+		var time: int = offer.time if offer else Works.duration(app.game, app.me, kind) if kind else 12
+		edge -= 65 * ratio
+		app.text_at(edge, y + 27 * ratio, L.t("plan.cost_time") % time, 17 * ratio, app.LOW, app.body)
+		if offer:
+			for item in ["w", "g", "gold"]:
+				if offer.get(item, 0):
+					edge -= (54. if offer[item] >= 10 else 46.) * ratio
+					var asset := "food" if item == "g" else "gold" if item == "gold" else "wood"
+					Menu.price(app, edge, y + 21 * ratio, asset, offer[item], app.game.s.f[app.me][item], ratio)
 		else:
-			var label := "plot.move_home" if home else "hud.relocate"
-			if source < 0:
-				label = "plot.build" if kind else "plot.place"
-			app.btn(ok, "plan_ok", L.t(label), not error, 18, error)
-			if not error:
-				_shown_point = point
-	app.btn(Rect2(box.end.x - 58., y + 11., 46., 48.), "plan_cancel", "×", false, 23)
+			edge -= 106 * ratio
+			Menu._cost(app, kind, edge, y + 21 * ratio, ratio)
+	app.text_at(x, y + 27 * ratio, label, 20 * ratio, app.GOLD, app.bold, 0, edge - x - 4.)
+	if app.sea.overview:
+		app.text_at(x, y + 50 * ratio, msg, 16 * ratio, app.LOW, app.body, 0, right - x)
+		y -= 18 * ratio
+	else:
+		app.text_at(x, y + 55 * ratio, tip, 18 * ratio, app.BONE, app.body, 0, right - x)
+		app.text_at(x, y + 81 * ratio, msg, 17 * ratio, app.LOW, app.body, 0, right - x)
+	_shown_point = Vector2.INF
+	var ok := Rect2(b.end.x - 217 * ratio, y + 26 * ratio, 146 * ratio, 48 * ratio)
+	if locate or find:
+		app.btn(ok, "plan_locate", L.t("army.locate" if locate else "plan.find"), locate, 17 * ratio)
+	elif valid:
+		var action := "plot.move_home" if home else "hud.relocate"
+		if source < 0:
+			action = "plot.build" if kind else "plot.place"
+		app.btn(ok, "plan_ok", L.t(action), true, 18 * ratio)
+		_shown_point = point
+	app.btn(Rect2(b.end.x - 58 * ratio, y + 26 * ratio, 46 * ratio, 48 * ratio), "plan_cancel", "×", false, 23 * ratio)
+	_explain(app, b.position.y)

@@ -55,17 +55,24 @@ func changed_land():
 	if raw.cells.is_empty():
 		check(false, "start strip available")
 		return
-	g.frontier.place(g.s, raw.cells[-1], 1)
-	var first = g.frontier.preview(g, 0, strip)
-	var agreed = g.frontier.terms(first)
+	var agreed = g.frontier.terms(raw)
 	var money := Vector3i(p.g, p.w, p.u)
+	var contested: int = raw.cells[-1]
+	g.frontier.place(g.s, contested, 1)
 	g.s.t = 50
+	check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "war declared while confirming the strip")
 	var current = g.frontier.preview(g, 0, strip)
-	check(first.err == "" and current.err == "" and first.u == 0 and current.u > 0, "one enemy parcel enters the price at 00:50")
+	check(not raw.err and not current.err and current.foreign and current.u == 0
+		and contested not in current.cells and current.cells.size() < raw.cells.size(),
+		"newly occupied parcel leaves the civilian order even during war")
 	check(not g.claim(0, strip, agreed), "expired land price")
 	check(money == Vector3i(p.g, p.w, p.u) and g.s.claims.is_empty(), "no mutation on rejection")
 	check(g.claim(0, strip, g.frontier.terms(current)), "fresh price accepted")
-	check(p.u == money.z - current.u, "exact approved commitment")
+	check(Vector3i(p.g, p.w, p.u) == money - Vector3i(current.g, current.w, 0),
+		"charge only for the accepted neutral land")
+	for tick in current.time:
+		g.tick([])
+	check(g.s.land[contested] == 2 and g.s.land[current.cells[0]] == 1, "enemy parcel stays occupied")
 
 
 func surplus_reserve():
@@ -77,6 +84,7 @@ func surplus_reserve():
 	p.u = 10
 	p.w = 30
 	g.s.f[0].skills[2] = 6
+	check(g.act(1, Game.TREATY, 0, g.treaties.WAR), "declare before using excess squads")
 	var offer = g.rate(1, 3, Game.ATTACK)
 	check(offer.err == "" and g.cap(1) < offer.u and offer.u < p.u and offer.siege == 0, "use excess squads from a lost barracks")
 	check(offer.w >= 0 and g.act(1, Game.ATTACK, 3) and p.w == 30 - offer.w, "a march cannot generate timber")

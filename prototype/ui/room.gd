@@ -126,6 +126,10 @@ func open(app, hosting: bool):
 
 func handle(app, key: String):
 	var maximum := Rules.capacity(size_scale)
+	if key in ["difficulty_easy", "difficulty_normal"]:
+		if not online:
+			app.set_option("gentle_bots", key == "difficulty_easy")
+		return
 	if not online and key.begins_with("deploy_"):
 		if key == "deploy_auto":
 			solo_site = -1
@@ -296,6 +300,9 @@ func _start(app, world, ready_image):
 			app.open_menu("network")
 			app.toast(app.net.status)
 	else:
+		# A fresh planner belongs to this match. Never change the demo or
+		# put a private solo preference into a shared world or lobby.
+		app.game.planner.gentle = app.options.gentle_bots
 		app.running = true
 		app.close_menu()
 
@@ -358,9 +365,19 @@ func draw(a):
 		_stepper(a, rx, y + 165, "bots", L.t("room.bots"), bots, 0, limit - players)
 	else:
 		_stepper(a, rx, y + 105, "bots", L.t("room.opponents"), solo_bots, 1, limit - 1)
-		_ui.wrap_text(rx, y + 189, L.t("deployment.solo_hint"), 432, 18, a.LOW, 23)
+		var easy: bool = a.options.gentle_bots
+		_ui.text_at(rx, y + 191, L.t("difficulty.label"), 19, a.BONE, a.bold, 0, 137)
+		_choice(a, Rect2(rx + 144, y + 161, 142, 43), "difficulty_easy", L.t("difficulty.easy"), easy)
+		_choice(a, Rect2(rx + 294, y + 161, 142, 43), "difficulty_normal", L.t("difficulty.normal"), not easy)
+		var detail := L.t("difficulty.normal_hint")
+		if easy:
+			detail = L.t("difficulty.easy_hint") % [
+				a.fmt(a.game.planner.GENTLE_OPENING), a.fmt(a.game.planner.GENTLE_SIEGE)
+			]
+		_ui.text_at(rx, y + 229, detail, 17, a.LOW, a.body, 0, 436)
 	var mode := team_mode()
-	_ui.draw_line(Vector2(rx, y + 237), Vector2(end, y + 237), a.LINE)
+	var divider := y + (237 if online else 243)
+	_ui.draw_line(Vector2(rx, divider), Vector2(end, divider), a.LINE)
 	_ui.text_at(rx, y + 274, L.t("teams.format"), 19, a.BONE, a.bold)
 	var summary := L.t("deployment.total") % [total(), limit]
 	if mode == 1:
@@ -392,8 +409,12 @@ func draw(a):
 			_ui.text_at(x, y + 601, L.t("deployment.lan"), 18, a.LOW, a.body, 0, 490)
 	else:
 		var slot := picks[0]
-		_ui.text_at(x, y + 601, L.t("deployment.yours") % (maxi(0, slot) + 1), 19, a.GOLD, a.bold, 0, 317)
-		_ui.btn(Rect2(x + 331, y + 572, 159, 47), "deploy_auto", L.t("deployment.auto"), false, 17, slot < 0)
+		var label_y := y + (586 if slot < 0 else 601)
+		_ui.text_at(x, label_y, L.t("deployment.yours") % (maxi(0, slot) + 1), 19, a.GOLD, a.bold, 0, 317)
+		if slot < 0:
+			_ui.text_at(x, y + 612, L.t("deployment.solo_hint"), 17, a.LOW, a.body, 0, 490)
+		else:
+			_ui.btn(Rect2(x + 331, y + 572, 159, 47), "deploy_auto", L.t("deployment.auto"), false, 17)
 	var finishing := worker != null and (not _cancelled or _draft_key != _key())
 	var caption := L.t("room.cancelling" if finishing else "menu.host_a_lobby" if online else "menu.start_match")
 	_ui.btn(Rect2(rx, y + 570, 436, 51), "host" if online else "play_solo", caption,
@@ -401,20 +422,18 @@ func draw(a):
 
 
 func loading(a):
-	_ui.fit(a, Vector2(520, 226))
+	_ui.fit(a, Vector2(520, 196))
 	var p = a.size * .5
 	a.draw_rect(Rect2(Vector2.ZERO, a.size), Color("03151acd"))
-	_ui.panel(Rect2(p - Vector2(260, 113), Vector2(520, 226)), a.INK, a.LINE, 8)
-	_ui.center(p.x, p.y - 55, L.t("room.loading"), 30, a.BONE, a.head, 460)
+	_ui.panel(Rect2(p - Vector2(260, 98), Vector2(520, 196)), a.INK, a.LINE, 8)
+	_ui.center(p.x, p.y - 43, L.t("room.loading"), 30, a.BONE, a.head, 460)
 	_ui.center(
 		p.x,
-		p.y - 9,
+		p.y - 1,
 		_ui.fit_name(map_title(), a.body, 19, 238) + "   ·   " + L.t("room.sites") % Rules.towns(size_scale),
 		19,
 		a.GOLD,
 		a.body,
 		466
 	)
-	for j in 5:
-		a.diamond(_ui.point(p + Vector2((j - 2) * 18, 21)), 4 * _ui.scale, a.GOLD if j == int(a.time * 4) % 5 else a.LINE)
-	_ui.btn(Rect2(p.x - 75, p.y + 48, 150, 44), "esc", L.t("menu.back"), false, 17)
+	_ui.btn(Rect2(p.x - 75, p.y + 30, 150, 44), "esc", L.t("menu.back"), false, 17)

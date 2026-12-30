@@ -4,6 +4,8 @@ const L = preload("res://i18n/catalog.gd")
 const LIMIT := 80
 const INTERVAL := 1000
 const WIDTH := 452
+const TEXT_INSET := 34
+const LINE_WIDTH := WIDTH - TEXT_INSET - 20
 const ROWS := 4
 const PREVIEW_MS := 8000
 const ORIGIN := Vector2(22, 130)
@@ -272,8 +274,8 @@ func _draw_players(app, x: float, y: float):
 	for i in mini(3, people.size() - _page * 3):
 		var seat: int = people[i + _page * 3]
 		var top := y + i * 49
-		app.diamond(Vector2(x + 12, top + 21), 5, app.C[seat])
-		app.text_at(x + 27, top + 27, _name(app, seat), 17, app.BONE, app.bold, 0, 200)
+		app.sea.draw_banner(app, seat, Rect2(x, top + 12, 30, 18))
+		app.text_at(x + 40, top + 27, _name(app, seat), 17, app.BONE, app.bold, 0, 187)
 		var label := L.t("chat.unmute") if seat in _muted else L.t("chat.mute")
 		app.btn(Rect2(x + 236, top, 128, 42), "chat_mute_" + str(seat), label, false, 16)
 	if last:
@@ -294,7 +296,7 @@ func _wrap(app, msg: Dictionary):
 	var channel := L.t("chat.team") if msg.team else L.t("chat.all")
 	var value := "%s · %s — %s" % [channel, _name(app, msg.seat), msg.text]
 	var paragraph := TextParagraph.new()
-	paragraph.width = WIDTH - 40
+	paragraph.width = LINE_WIDTH
 	paragraph.break_flags = TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 	paragraph.add_string(value, app.body, px)
 	msg.px = px
@@ -325,9 +327,9 @@ func _draw_lines(app, x: float, y: float):
 		app.target(preview, "chat_open")
 	for i in range(visible - 1, -1, -1):
 		var msg: Dictionary = _messages[i]
-		app.diamond(Vector2(x + 6, y + 13), 4, app.C[msg.seat])
+		app.sea.draw_banner(app, msg.seat, Rect2(x + 1, y + 6, 25, 15))
 		for line in msg.lines:
-			app.text_at(x + 18, y + 19, line, 16, app.MINT if msg.team else app.BONE, app.body, 0, WIDTH - 40)
+			app.text_at(x + TEXT_INSET, y + 19, line, 16, app.MINT if msg.team else app.BONE, app.body, 0, LINE_WIDTH)
 			y += 25
 
 

@@ -16,11 +16,23 @@ func turn(g, f: int) -> void:
 	if s.winner >= 0 or not g.alive(f):
 		return
 	var p = s.f[f]
-	# A village with a ferry costs 4 food and 6 wood. Keep two more food for
-	# recruitment. Don't delay the first foundation to buy a field.
-	var surplus := mini(p.g - 6, p.w - 6)
+	# Keep a full overland charter with the next council decision imminent.
+	# If a harvest is due first, use part of it for the next charter and keep
+	# the recruitment reserve in hand. Never pre-spend the harvest itself.
+	var reserve := 4
+	if g.timers[f] >= s.t + g.INCOME - s.t % g.INCOME:
+		reserve = 2
+	# Approaching the Beacon often needs the two extra wood for a ferry.
+	var ferry := 2 if s.beacon and s.t < g.open_at else 0
+	var stock := mini(p.g, p.w - ferry)
+	var surplus := stock - reserve
 	if surplus <= 0:
-		return
+		# A string of towns can consume every delivery on another road.
+		# If no decision is imminent, let a three-town country defer one
+		# charter for its starter field. Keep recruitment funds intact.
+		if p.settled or stock < 3 or g.timers[f] - s.t < g.INCOME / 2 or g.count(f) < 3:
+			return
+		surplus = 1
 	for claim in s.claims:
 		if claim.f == f:
 			return
@@ -35,30 +47,19 @@ func turn(g, f: int) -> void:
 	var need := int(p.w + 2 * income[1] < p.g + 2 * income[0])
 	var round_id := elapsed / PERIOD
 	var phase: float = GOLDEN_ANGLE * (round_id + f * 3) + (g.map_data.seed % 360) * PI / 180.
-	var generous := surplus >= 4 and towns.size() >= 4 and mini(income[0], income[1]) >= 5
-	var radius: float = g.frontier.tile_step * (10.8 if generous else 9.2)
+	# Size a compact first field for the starter price. Larger harvests
+	# can support wider annexations. The real quote still has the last word.
+	var extent := 9.5
+	if surplus == 1:
+		extent = 6.8 if p.settled else 7.8
+	elif surplus >= 4 and towns.size() >= 4 and mini(income[0], income[1]) >= 5:
+		extent = 12.
+	var radius: float = g.frontier.tile_step * extent
 	var target := _target(g, f, towns, round_id, phase, radius, need, style)
 	if not target.is_finite():
 		return
 	var points := _contour(g, f, target, radius, phase, need)
-	if _civilian(g, f, points, surplus):
-		g.claim(f, points)
-
-
-func _civilian(g, f: int, points: PackedVector2Array, surplus: int) -> bool:
-	# Civilians never spend a garrison. Reserve provisions for the next
-	# foundation even if distance or other orders make this land expensive.
-	var land: PackedByteArray = g.s.land
-	var free := 0
-	for idx in g.frontier.grid.outline(points, g.frontier.brush()):
-		if not land[idx]:
-			free += 1
-		elif land[idx] != f + 1:
-			return false
-	if not free:
-		return false
-	var q = g.frontier.preview(g, f, points)
-	return not q.err and not q.foreign and not q.u and q.g <= surplus and q.w <= surplus
+	g.frontier.order(g, f, points, PackedInt64Array(), surplus)
 
 
 func _target(
@@ -70,29 +71,54 @@ func _target(
 	var land: PackedByteArray = g.s.land
 	# Rotate through a bounded sample, including the approaches between towns.
 	# Don't use the middle of a strait or a severed road as a starting point.
-	var count := mini(3, towns.size() - 1)
+	var roads := PackedVector2Array()
+	var count := mini(4, towns.size() - 1)
 	for k in count:
 		var i: int = towns[1 + (cycle + k * (towns.size() - 1) / count) % (towns.size() - 1)]
 		var pos: Vector2 = g.positions[i]
 		anchors.append(pos)
-		for j in g.adj[i]:
-			if j == g.BEACON or g.s.who[j] != f:
+		for step in g.adj[i].size():
+			var j: int = g.adj[i][(step + cycle) % g.adj[i].size()]
+			if j == g.BEACON or g.s.who[j] != f or g.cross(i, j):
 				continue
 			var mid := pos.lerp(g.positions[j], .5)
 			var idx: int = grid.index_of(mid)
-			if idx >= 0 and land[idx] == f + 1:
-				anchors.append(mid)
-				break
+			if idx < 0 or land[idx] != f + 1 or mid in roads:
+				continue
+			# Buy across the road to widen both banks, or fill a pocket
+			# on either side if the middle is already well developed.
+			roads.append(mid)
+			var flank := (pos - mid).orthogonal().normalized() * (radius * .6)
+			for side in [mid + flank, mid - flank]:
+				var edge: int = grid.index_of(side)
+				if edge >= 0 and grid.site(edge) >= 0 and not land[edge]:
+					anchors.append(side)
+			break
 	var best := -INF
 	var target := Vector2.INF
+	var axis := Vector2.from_angle(phase)
+	for mid in roads:
+		var value := _score(g, f, mid, axis, radius, need, style, true)
+		if value > best:
+			best = value
+			target = mid
 	for k in anchors.size():
 		var anchor := anchors[k]
+		var cell: int = grid.index_of(anchor)
+		if cell < 0:
+			continue
+		if not land[cell]:
+			var value := _score(g, f, anchor, axis, radius, need, style)
+			if value > best:
+				best = value
+				target = anchor
+			continue
 		var rays := 8 if k == 0 else 4
 		for n in rays:
 			var dir := Vector2.from_angle(phase + k * GOLDEN_ANGLE + TAU * n / rays)
 			# Probe outwards until we meet a neutral cell. Stop at a coast or
 			# neighbour instead of jumping to an unrelated patch further away.
-			for step in range(1, 17):
+			for step in range(1, 15):
 				var pos := anchor + dir * (step * radius * .18)
 				var idx: int = grid.index_of(pos)
 				if idx < 0 or grid.site(idx) < 0:
@@ -102,6 +128,7 @@ func _target(
 				if land[idx] != 0:
 					break
 				var value := _score(g, f, pos, dir, radius, need, style)
+				value -= maxf(0., step - 6.) * 1.6
 				if k == 0:
 					value += 4. if style == Council.WARDEN else 1.
 				if value > best:
@@ -111,7 +138,9 @@ func _target(
 	return target
 
 
-func _score(g, f: int, pos: Vector2, axis: Vector2, radius: float, need: int, style: int) -> float:
+func _score(
+	g, f: int, pos: Vector2, axis: Vector2, radius: float, need: int, style: int, road := false
+) -> float:
 	var grid = g.frontier.grid
 	var land: PackedByteArray = g.s.land
 	var yields: PackedByteArray = g.frontier.yields
@@ -140,15 +169,17 @@ func _score(g, f: int, pos: Vector2, axis: Vector2, radius: float, need: int, st
 			else:
 				foreign += 1
 		opposite += int(sides == 2)
-	if friendly == 0 or foreign > 2:
+	if friendly == 0 or foreign > 2 or (road and neutral < 6):
 		return -INF
 	var score := neutral * (1.45 if style == Council.PIONEER else 1.)
 	score += useful * (1.7 if style == Council.STEWARD else .85)
 	score += mini(friendly, 6) * 1.7 + mini(opposite, 3) * 3.5
-	if opposite >= 5:
+	if road:
+		score += 21.
+	elif opposite >= 4 or (opposite >= 3 and friendly >= 9):
 		# A surrounded pocket has few unclaimed samples. Prefer closing it
 		# even when the outer edge promises a larger immediate harvest.
-		score += 16.
+		score += 30.
 	score += mini(coast, 4) * (1.65 if style == Council.PILOT else .3)
 	return score - foreign * 6.
 
@@ -160,7 +191,7 @@ func _contour(g, f: int, center: Vector2, radius: float, phase: float, need: int
 	for i in SIDES:
 		var angle := TAU * i / SIDES
 		var dir := Vector2.from_angle(phase + angle)
-		var reach := .96 + .12 * sin(angle * 2. + phase) + .09 * cos(angle * 3. - phase)
+		var reach := .97 + .09 * sin(angle * 2. + phase) + .065 * cos(angle * 3. - phase)
 		# Follow useful ground, hug friendly banks and trim the arc short of
 		# competing borders. The authoritative preview checks every cell.
 		for step in range(1, 7):
@@ -171,8 +202,10 @@ func _contour(g, f: int, center: Vector2, radius: float, phase: float, need: int
 			if land[idx] != 0 and land[idx] != f + 1:
 				reach = minf(reach, (step - 1) * .2)
 				break
-			if step == 4 and (land[idx] == f + 1 or g.frontier.yields[idx] == need):
-				reach += .09
+			if step >= 4 and land[idx] == f + 1:
+				reach = maxf(reach, step * .2 + .04)
+			elif step == 4 and g.frontier.yields[idx] == need:
+				reach += .065
 		points.append(center + dir * radius * maxf(.05, reach))
 	points.append(points[0])
 	return points

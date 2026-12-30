@@ -5,6 +5,14 @@ const Hearth = preload("res://hearth.gd")
 const SAMPLE = 12
 
 
+func march(g, site: int) -> bool:
+	var owner: int = g.s.who[site]
+	if owner >= 0 and not g.at_war(0, owner):
+		if g.rate(0, site, Game.ATTACK).err or not g.act(0, Game.TREATY, owner, g.treaties.WAR):
+			return false
+	return g.act(0, Game.ATTACK, site)
+
+
 func player(g, mode):
 	var p = g.s.f[0]
 	var t = g.s.t
@@ -20,10 +28,10 @@ func player(g, mode):
 		for i in [0, 20, 3]:
 			if g.act(0, Game.MILITIA, i):
 				return
-	if g.act(0, Game.ATTACK, 20):
+	if march(g, Game.BEACON):
 		return
 	if mode == "rush" and g.s.who[3] == 0 and g.s.who[8] == 0:
-		if g.act(0, Game.ATTACK, 5):
+		if march(g, 5):
 			return
 	for i in [3] if mode == "wait" else [3, 2, 1, 4]:
 		if g.act(0, Game.SETTLE, i):
@@ -38,7 +46,7 @@ func player(g, mode):
 		for i in [5, 15, 10, 8, 18, 13, 19, 16, 7, 12, 14, 9, 11, 6, 17]:
 			if g.s.who[i] in [0, -1]:
 				continue
-			if g.act(0, Game.ATTACK, i):
+			if march(g, i):
 				return
 
 
@@ -136,6 +144,7 @@ func probes():
 	g.s.who[8] = 1
 	for t in 60:
 		g.tick([])
+	assert(g.act(1, Game.TREATY, 0, g.treaties.WAR))
 	print("attack available at 60 ", g.rate(1, 3, Game.ATTACK))
 	print("attack ", g.act(1, Game.ATTACK, 3), " response ", g.rate(0, 3, Game.BUILD, 3))
 	var units = g.s.f[0].u
@@ -156,6 +165,7 @@ func probes():
 	for t in 8:
 		g.tick([])
 	assert(g.s.totals[0] == 8)
+	assert(g.act(1, Game.TREATY, 0, g.treaties.WAR))
 	assert(g.act(1, Game.ATTACK, Game.BEACON))
 	assert(g.act(0, Game.MILITIA, Game.BEACON))
 	assert(g.defence(Game.BEACON) == 5)
@@ -243,6 +253,7 @@ func villagers():
 	for h in before.n:
 		assert(roles[h] == Hearth.role(g.s.villages[3], h))
 	print("moved from 2 to 3 at ", g.s.t, ", retained ", village.n, " roles ", roles)
+	assert(g.act(1, Game.TREATY, 0, g.treaties.WAR))
 	assert(g.act(1, Game.ATTACK, 3))
 	assert(g.act(0, Game.MILITIA, 3))
 	before = village.duplicate(true)

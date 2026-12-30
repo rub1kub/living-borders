@@ -268,6 +268,7 @@ func district():
 	app.tap("", app.sea.screen(g.Works.suggest(g, 0, g.capital(0), g.Works.FORT)))
 	await snap("fort")
 	app.tap("plan_cancel", Vector2.ZERO)
+	assert(g.act(1, g.TREATY, 0, g.treaties.WAR))
 	assert(g.act(1, g.ATTACK, 0))
 	var j = g.job_at(0)
 	app.tap("army", Vector2.ZERO)

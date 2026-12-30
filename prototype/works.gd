@@ -252,6 +252,7 @@ static func quote(g, f: int, kind: int, point: Vector2) -> Dictionary:
 			return q
 		q.launch = port
 	if not q.err:
+		q.site_ok = true
 		q.err = _cost_error(s.f[f], q)
 	return q
 

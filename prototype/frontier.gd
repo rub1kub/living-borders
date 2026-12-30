@@ -79,9 +79,9 @@ func brush() -> float:
 func preview(g, f, points):
 	var s = g.s
 	var q = {
-		"err": "", "cells": PackedInt32Array(), "towns": [],
+		"err": "", "cells": PackedInt32Array(), "town": -1,
 		"g": 0, "w": 0, "u": 0, "time": 0, "foreign": false,
-		"gain": [0, 0], "stroke": false, "blocked": 0
+		"stroke": false, "blocked": 0
 	}
 	if points.size() < 2 or points.size() > 192 or not g.alive(f) or s.winner >= 0:
 		q.err = L.t("borders.outline_land_along_your_border")
@@ -111,19 +111,10 @@ func preview(g, f, points):
 	for job in s.jobs:
 		if job.kind in [g.SETTLE, g.MOVE]:
 			occupied[grid.index_of(sites[job.b])] = true
-	# A border stroke can take fields and roads, never the urban core.
-	# Build this small set only for towns inside the player's brush area.
-	var district := {}
-	var core_radius := 15. if g.map_data.scale == 1 else 23.
-	var vicinity := bounds.grow(core_radius + brush() * 1.5)
-	for i in sites.size():
-		if i == g.BEACON or s.who[i] < 0 or s.who[i] == f or not vicinity.has_point(sites[i]):
-			continue
-		for idx in grid.disc(sites[i], core_radius):
-			if s.land[idx] == s.who[i] + 1:
-				district[idx] = true
+	# A stroke is a civilian survey. Foreign land is never transferred,
+	# even at war. Only a victorious army can take the city's district.
 	var possible = PackedInt32Array()
-	var protected_land = false
+	var rival := -1
 	var owned = true
 	var town = false
 	for idx in raw:
@@ -131,25 +122,34 @@ func preview(g, f, points):
 		if owner == f:
 			continue
 		owned = false
-		if owner >= 0 and (s.t < 50 or g.peace(f, owner)):
-			protected_land = true
+		if owner >= 0:
+			q.foreign = true
+			rival = owner
 			continue
-		# Land claims are never a hidden settlement or an attack on a town.
-		# Leave city centres under the control of the actual garrison.
-		if district.has(idx) or (centres.has(idx) and s.who[centres[idx]] >= 0):
+		if centres.has(idx) and s.who[centres[idx]] >= 0:
 			town = true
 			continue
 		if not occupied.has(idx):
 			possible.append(idx)
 	q.cells = grid.touching(possible, s.land, f)
 	q.blocked = possible.size() - q.cells.size()
-	for idx in q.cells:
-		if s.land[idx]:
-			q.foreign = true
-		q.gain[yields[idx]] += 1
 	if q.cells.is_empty():
-		if protected_land:
-			q.err = L.t("rules.peace_until_00_50") if s.t < 50 else L.t("borders.a_truce_still_applies_here")
+		if rival >= 0:
+			# Suggest a town for inspection. A rejected brush stroke is never
+			# converted to an order, even when its owner is already at war.
+			var nearest := INF
+			for i in sites.size():
+				if s.who[i] == rival and i != g.BEACON:
+					var distance: float = sites[i].distance_squared_to(bounds.get_center())
+					if distance < nearest:
+						nearest = distance
+						q.town = i
+			if g.at_war(f, rival):
+				q.err = L.t("borders.garrison")
+			elif g.peace(f, rival):
+				q.err = L.t("borders.a_truce_still_applies_here")
+			else:
+				q.err = L.t("war.neutral_land")
 		elif owned:
 			q.err = L.t("borders.you_already_own_this_land")
 		elif town:
@@ -171,21 +171,17 @@ func preview(g, f, points):
 	var distance := _farthest(q.cells, towns)
 	var span := maxf(0., sqrt(distance) / (tile_step * 32.) - 1.)
 	# One compact opening plot leaves room for a charter and a mill.
-	var starter: bool = not p.settled and n <= 210. and span < .5 and not q.foreign
+	var starter: bool = not p.settled and n <= 210. and span < .5
 	var cost := 1. if starter else n * (1. + overreach + span * .42) / 135.
 	var discount: int = g.perk(f, "claim")
 	q.g = maxi(1, ceili(cost * 100. / (100. + discount)))
 	q.w = q.g
 	q.time = clampi(4 + ceili(n / 78. + span * 3. + overreach * 2.), 5, 90)
 	q.remote = span > 0.5
-	if q.foreign:
-		q.u = maxi(1, ceili(n / 260.))
 	if p.g < q.g:
 		q.err = L.t("borders.food_shortfall") % (q.g - p.g)
 	elif p.w < q.w:
 		q.err = L.t("borders.wood_shortfall") % (q.w - p.w)
-	elif p.u < q.u:
-		q.err = L.t("borders.squad_shortfall") % (q.u - p.u)
 	return q
 
 
@@ -218,16 +214,19 @@ static func terms(q: Dictionary) -> PackedInt64Array:
 	return PackedInt64Array([q.g, q.w, q.u, q.time, q.cells.size(), hash(q.cells)])
 
 
-func order(g, f, points, agreed := PackedInt64Array()):
+func order(g, f, points, agreed := PackedInt64Array(), civilian_budget := -1):
 	var q = preview(g, f, points)
 	if q.err or (not agreed.is_empty() and agreed != terms(q)):
+		return false
+	# A civilian survey may buy neutral land only, within its pre-set budget.
+	# Use the same quote as the actual payment and wave, without a second raster pass.
+	if civilian_budget >= 0 and (q.foreign or q.u or maxi(q.g, q.w) > civilian_budget):
 		return false
 	var s = g.s
 	var p = s.f[f]
 	p.settled = true
 	p.g -= q.g
 	p.w -= q.w
-	p.u -= q.u
 	# The same wave order is used for preview, authoritative settlement and LAN.
 	s.claims.append({"f": f, "cells": q.cells, "next": 0, "start": s.t, "end": s.t + q.time})
 	return true
@@ -245,7 +244,7 @@ func step(g):
 		for n in range(progress.next, to):
 			var idx = progress.cells[n]
 			var old = s.land[idx] - 1
-			if old >= 0 and old != f and (s.t < 50 or g.peace(f, old)):
+			if old >= 0:
 				continue
 			if centres.has(idx) and s.who[centres[idx]] >= 0 and s.who[centres[idx]] != f:
 				continue

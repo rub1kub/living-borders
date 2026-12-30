@@ -31,7 +31,7 @@ func _ready():
 	coop = "--coop" in args
 	relay = "--relay" in args
 	var version: String = ProjectSettings.get_setting("application/config/version", "")
-	states.append(version)
+	states.append(version.get_slice(".", 0) + "." + version.get_slice(".", 1) if "--mixed-patch" in args else version)
 	print("BOOT export ", OS.get_name(), " ", Engine.get_architecture_name(), " ", version,
 		" ", "coop" if coop else "duel")
 	await get_tree().process_frame
@@ -273,6 +273,7 @@ func run():
 		g.rng.seed = 12071
 		for seat in g.seats:
 			g.timers[seat] = g.rng.randi_range(6, 12)
+	var first: int = g.s.next # The host supplies the draw schedule, including in mixed-patch matches.
 	fingerprint()
 	# Toggle the real starting setting. GUARD defaults changed after 0.5.
 	var guard: bool = not g.s.f[1].guard
@@ -288,10 +289,10 @@ func run():
 			return g.s.f[1].guard == guard and g.s.plots.size() == 1 and link.comms._messages.size() == 1
 		):
 			return failed("authoritative orders and chat")
-		for k in 15:
+		for k in first:
 			g.tick(link.bots())
 		link.sync()
-	if not await wait_for(func(): return g.s.t == 15):
+	if not await wait_for(func(): return g.s.t == first):
 		return failed("first draw")
 	fingerprint()
 	if link.comms._messages.size() != 1:
@@ -314,8 +315,8 @@ func run():
 		for k in 15:
 			g.tick(link.bots())
 		link.sync()
-	if not await wait_for(func(): return g.s.t == 30):
-		return failed("second delivery")
+	if not await wait_for(func(): return g.s.t == first + 15):
+		return failed("delivery after draw")
 	fingerprint()
 	if g.s.f[1].last != card or g.s.f[1].cards[card] != 1 or not g.s.f[1].hand.is_empty():
 		return failed("chosen card")
@@ -328,6 +329,24 @@ func run():
 		return failed("host did not receive pin")
 	if not await production():
 		return
+	# Older hosts do not publish declarations, and their guests cannot
+	# produce that action. Only a same-patch duel tests the new contract.
+	if not coop and g.s.has("wars") and "--mixed-patch" not in OS.get_cmdline_user_args():
+		var land: PackedByteArray = g.s.land.duplicate()
+		if not host:
+			app.look_at_site(g.capital(0))
+			if not await click_button("declare_0"):
+				return
+			if g.s.wars or app.war_prompt != 0:
+				return failed("war must be confirmed")
+			if not await click_button("declare_0"):
+				return
+		if not await wait_for(func(): return g.at_war(1, 0)):
+			return failed("missing declaration")
+		if g.s.land != land or g.s.wars[g.edge(0, 1)] != [1, 0, g.s.t]:
+			return failed("declaration changed territory or sender")
+		states.append("WAR %s" % str(g.s.wars[g.edge(0, 1)]))
+		print("PASS declared war without a land transfer")
 	if not host:
 		report.rpc_id(1, states)
 		if not await wait_for(func(): return matched):

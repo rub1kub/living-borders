@@ -3,15 +3,16 @@ extends RefCounted
 const L = preload("res://i18n/catalog.gd")
 const Art = preload("res://insignia.gd")
 const Deck = preload("res://deck.gd")
-const WIDTH := 1160.
-const COLUMN := 364.
-const GAP := 12.
-const MARGIN := 22.
-const ROW := 150.
-const OFFER_TEXT := Vector2(COLUMN - 30, 88)
-const OFFER_BONUS := Vector2(COLUMN - 30, 75)
-const BOOK_TEXT := Vector2(COLUMN - 24, ROW - 84)
-const BOOK_BONUS := Vector2(2 * COLUMN + GAP - 24, 46)
+
+# Both pages share their footprint, including when the hand changes mid-press.
+const WIDTH := 552.
+const HEIGHT := 618.
+const MARGIN := 12.
+const INNER := WIDTH - 2 * MARGIN
+const BASE_TEXT := Vector2(INNER - 244, 86)
+const OFFER_TEXT := Vector2(INNER - 206, 60)
+const OFFER_BONUS := Vector2(INNER - 24, 62)
+const BOOK_TEXT := Vector2(INNER - 154, 61)
 const COLORS := [
 	Color("a8d6e1"), Color("afd198"), Color("eeb873"), Color("87cecf"),
 	Color("f1c982"), Color("ceb1dc"), Color("d5ab92"), Color("e5cb94")
@@ -48,23 +49,6 @@ func handle(key: String) -> bool:
 	return true
 
 
-func _window(a, height: float, bottom: bool) -> Rect2:
-	var b := ui.fit(a, Vector2(WIDTH, height), .78)
-	# Keep both screens below alerts, even if one appears during a press.
-	ui.scale = minf(ui.scale, (a.size.y - 140.) / height)
-	var y: float = a.size.y - height * ui.scale - 16.
-	if not bottom:
-		var screen := Rect2(Vector2.ZERO, a.size)
-		a.target(screen, "close")
-		a.draw_rect(screen, Color("04151985"))
-		y = maxf(124., ui.box(b).position.y)
-	b.position.y += (y - ui.box(b).position.y) / ui.scale
-	ui.panel(b, Color("0d2229fd"), a.LINE, 8)
-	ui.target(b, "block")
-	ui.btn(Rect2(b.end.x - 65, b.position.y + 12, 44, 44), "close", "×", false, 24)
-	return b
-
-
 func _wrap(face: Font, words: PackedStringArray, width: int, px: int) -> PackedStringArray:
 	var lines := PackedStringArray()
 	var row := ""
@@ -80,11 +64,18 @@ func _wrap(face: Font, words: PackedStringArray, width: int, px: int) -> PackedS
 	return lines
 
 
+func _type_size(a, size: int) -> int:
+	# A label should still rasterize to 12 pixels at the smallest text setting.
+	var ratio: float = a.get_viewport_transform().y.y * ui.scale * a.options.text * .01
+	return maxi(size, ceili(11.5 / ratio))
+
+
 func _paragraph(a, label: String, area: Vector2, size: int) -> Dictionary:
 	# Wrap at the final raster size, including the player's text preference.
 	var physical: float = a.get_viewport_transform().y.y
 	var ratio := physical * ui.scale
 	var width := floori(area.x * ratio) - 1
+	size = _type_size(a, size)
 	var words := label.split(" ", false)
 	for i in range(words.size() - 1, 0, -1):
 		if words[i] in ["с", "с.", "s", "s."] and words[i - 1].is_valid_int():
@@ -96,6 +87,8 @@ func _paragraph(a, label: String, area: Vector2, size: int) -> Dictionary:
 		var px := maxi(10, a.font_pixels(size * ui.scale, physical))
 		lines = _wrap(a.body, words, width, px)
 		step = roundf(px * 1.18) / ratio
+		if px <= 12 and step * lines.size() > area.y:
+			step = roundf(px * 1.1) / ratio
 		if step * lines.size() <= area.y or px <= 10:
 			break
 		size -= 1
@@ -112,56 +105,73 @@ func _description(a, label: String, rect: Rect2, shade: Color, size := 19, middl
 			text.lines[j], text.size, shade, a.body, 0, rect.size.x)
 
 
+func _picture(a, id: int, slot: Rect2, caption: String, color: Color, marked := false):
+	# Retain the 120 x 54 pixel painting's aspect ratio at every UI scale.
+	var art := Rect2(slot.position, Vector2(slot.size.x, slot.size.x * .45))
+	art.position.y += (slot.size.y - art.size.y - (26. if caption else 0.)) * .5
+	a.draw_texture_rect(Art.card(id, Deck.path(int(id / 3))), ui.box(art), false)
+	if caption:
+		if marked:
+			var tag := Rect2(art.position.x, art.end.y, art.size.x, 26)
+			a.draw_rect(ui.box(tag), Color("483b28") if color == a.GOLD else Color("50312a"))
+		ui.center(art.get_center().x, art.end.y + 19, caption, _type_size(a, 17), color, a.bold, art.size.x - 6)
+
+
+func _progress(p: Dictionary, k: int) -> String:
+	var owned := 0
+	for id in range(k * 3, k * 3 + 3):
+		if p.cards[id]:
+			owned += 1
+	return L.t("deal.steps") % owned
+
+
+func _bonus(a, k: int, level: int, unlock: bool) -> String:
+	var name := L.t(Deck.BONUSES[k])
+	var title := L.t("deal.raise") % [name, level] if level else L.t("deal.reward") % name
+	if unlock and level == 1:
+		title = L.t("deal.unlock") % name
+	return title + " " + a.game.bonus(k, maxi(1, level))
+
+
 func draft(a):
-	var g = a.game
-	var s = g.s
-	var p = s.f[a.me]
+	var p: Dictionary = a.game.s.f[a.me]
 	if p.hand.size() != 3:
 		return
-	var show_bonus: bool = p.hand.any(func(id): return g.upgrade(a.me, id))
-	var b := _window(a, 530 if show_bonus else 430, true)
-	var x := b.position.x + MARGIN
-	var y := b.position.y
-	ui.text_at(x, y + 45, L.t("hud.your_nation_s_fate"), 31, a.BONE, a.head, 0, 382)
-	ui.text_at(b.end.x - 280, y + 42, L.t("deal.left") % a.fmt(s.next - s.t),
-		20, a.LOW, a.bold, 2, 450)
-	ui.btn(Rect2(b.end.x - 253, y + 12, 174, 44), "book",
-		L.t("deal.held" if p.choices else "deal.all"), false, 19)
+	var b := ui.side(a, L.t("hud.your_nation_s_fate"), WIDTH, HEIGHT)
+	ui.btn(Rect2(b.end.x - 232, b.position.y + 10, 164, 42), "book", L.t("deal.library"), false, _type_size(a, 19))
 	for j in 3:
-		var id: int = p.hand[j]
-		var card := Rect2(x + j * (COLUMN + GAP), y + 70, COLUMN, b.size.y - 90)
-		_offer(a, p, id, card)
+		var card := Rect2(b.position.x + MARGIN, b.position.y + 62 + j * 184, INNER, 176)
+		_offer(a, p, p.hand[j], card)
 
 
 func _offer(a, p: Dictionary, id: int, card: Rect2):
 	var k := int(id / 3)
-	var route := Deck.path(k)
 	var key := "take" + str(id)
 	var hover := ui.target(card, key)
 	var down: bool = hover and a.pressed and a.pressed_id == key
-	var fill := Color("40504a") if down else Color("28454a") if hover else Color("172f37")
+	var fill := Color("40504a") if down else Color("28454a") if hover else Color("19343c")
 	a.draw_rect(ui.box(card), fill)
-	var art := Rect2(card.position, Vector2(COLUMN, 164))
-	a.draw_texture_rect(Art.card(id, route), ui.box(art), false)
-	if hover:
-		ui.draw_line(art.position + Vector2(0, 164), art.end, a.GOLD, 6 if down else 3)
-	var x := card.position.x + 15
-	var y := art.end.y
-	var w := COLUMN - 30
-	var auto: bool = p.auto == id
-	ui.text_at(x, y + 29, L.t(Deck.FAMILIES[k]), 18, COLORS[route], a.bold, 0, w - 119 if auto else w)
-	if auto:
-		ui.text_at(x + w, y + 29, L.t("hud.auto_pick").strip_edges(), 17, a.LOW, a.bold, 2, 112)
+	var unlock: bool = a.game.upgrade(a.me, id)
+	var auto := ""
+	var time: int = a.game.s.next - a.game.s.t
+	if p.auto == id:
+		auto = L.t("hud.auto_pick") + a.fmt(time)
+	var art := Rect2(card.position + Vector2(12, 0), Vector2(170, 108) if unlock else Vector2(208, 176))
+	_picture(a, id, art, auto, a.RED if time <= 7 else a.GOLD, p.auto == id)
+	var x := art.end.x + 12
+	var w := card.end.x - x - 12
+	var y := card.position.y + (0 if unlock else 15)
+	ui.text_at(x, y + 22, L.t(Deck.FAMILIES[k]), _type_size(a, 18), COLORS[Deck.path(k)], a.bold, 0, w - 74)
+	ui.text_at(x + w, y + 22, _progress(p, k), _type_size(a, 17), a.LOW, a.bold, 2, 68)
 	var n: int = p.cards[id] + 1
 	var title := L.t(Deck.CARDS[id]) + ("  ×" + str(n) if n > 1 else "")
-	ui.text_at(x, y + 64, title, 26, a.GOLD if hover else a.BONE, a.head, 0, w)
-	_description(a, a.game.desc(id, n), Rect2(Vector2(x, y + 76), OFFER_TEXT), a.BONE, 21)
-	if a.game.upgrade(a.me, id):
+	ui.text_at(x, y + (47 if unlock else 56), title, 23, a.GOLD if hover else a.BONE, a.bold, 0, w)
+	var area := Rect2(Vector2(x, y + (51 if unlock else 67)), OFFER_TEXT if unlock else BASE_TEXT)
+	_description(a, a.game.desc(id, n), area, a.BONE, 20)
+	if unlock:
 		var level: int = a.game.family(a.me, k) + 1
-		var bonus := L.t(Deck.BONUSES[k])
-		bonus = L.t("deal.can") + " · " + bonus if level == 1 else bonus + "  ×" + str(level)
-		ui.text_at(x, y + 190, bonus, 19, a.GOLD, a.bold, 0, w)
-		_description(a, a.game.bonus(k, level), Rect2(Vector2(x, y + 197), OFFER_BONUS), a.MINT)
+		var band := Rect2(card.position + Vector2(12, 111), OFFER_BONUS)
+		_description(a, _bonus(a, k, level, true), band, a.MINT, 18, true)
 
 
 func _sets(p: Dictionary) -> Array:
@@ -182,79 +192,59 @@ func _sets(p: Dictionary) -> Array:
 func collection(a):
 	var p: Dictionary = a.game.s.f[a.me]
 	var groups := _sets(p)
-	var count := maxi(1, ceili(groups.size() / 3.))
-	page = clampi(page, 0, count - 1)
-	var rows := mini(3, groups.size() - page * 3)
-	var b := _window(a, 176 + rows * ROW, false)
+	var count := groups.size()
+	page = clampi(page, 0, maxi(0, count - 1))
+	var b := ui.side(a, L.t("deal.library") + " (%d)" % Deck.CARDS.size(), WIDTH, HEIGHT)
 	var x := b.position.x + MARGIN
 	var y := b.position.y
-	ui.text_at(x, y + 44, L.t("deal.title") % Deck.CARDS.size(), 29, a.BONE, a.head, 0, 345)
-	_tab(a, Rect2(x + 376, y + 12, 172, 44), "book_held", L.t("deal.held"),
-		not all_sets, not p.choices)
-	_tab(a, Rect2(x + 564, y + 12, 172, 44), "book_all", L.t("deal.all"), all_sets and path < 0)
 	if p.hand:
-		ui.btn(Rect2(b.end.x - 253, y + 12, 174, 44), "cards", L.t("hud.back_to_picks"), false, 19)
-	var lane := (WIDTH - 2 * MARGIN) / Deck.PATHS.size()
-	a.draw_rect(ui.box(Rect2(x, y + 68, WIDTH - 2 * MARGIN, 44)), Color("172f37"))
-	for i in Deck.PATHS.size():
-		var tab := Rect2(x + i * lane, y + 68, lane, 44)
-		_tab(a, tab, "path_" + str(i), L.t(Deck.PATHS[i]), path == i)
-	for row in rows:
-		_set_row(a, p, groups[page * 3 + row], x, y + 114 + row * ROW)
-	var foot := b.end.y - 52
-	var hint := L.t("deal.note" if p.choices else "deal.missing")
-	ui.text_at(x, foot + 29, hint, 18, a.LOW, a.body, 0, 774 if count > 1 else WIDTH - 2 * MARGIN)
+		ui.btn(Rect2(b.end.x - 232, y + 10, 164, 42), "cards", L.t("hud.back_to_picks"), false, _type_size(a, 19))
+	_tab(a, Rect2(x, y + 60, 134, 40), "book_held", L.t("deal.held"), not all_sets, not p.choices)
+	_tab(a, Rect2(x + 138, y + 60, 134, 40), "book_all", L.t("deal.all"), all_sets and path < 0)
 	if count > 1:
-		ui.btn(Rect2(x + 796, foot, 104, 42), "book_prev", L.t("deal.prev"), false, 17, page == 0)
-		ui.center(x + 950, foot + 28, "%d / %d" % [page + 1, count], 18, a.BONE, a.bold, 88)
-		ui.btn(Rect2(x + 1000, foot, 116, 42), "book_next", L.t("deal.next"),
-			false, 17, page + 1 == count)
+		var size := _type_size(a, 17)
+		ui.btn(Rect2(x + 280, y + 60, 88, 40), "book_prev", L.t("deal.prev"), false, size, page == 0)
+		ui.center(x + 399, y + 87, "%d/%d" % [page + 1, count], size, a.BONE, a.bold, 58)
+		ui.btn(Rect2(x + 430, y + 60, 98, 40), "book_next", L.t("deal.next"), false, size, page + 1 == count)
+	for i in Deck.PATHS.size():
+		var tab := Rect2(x + (i % 4) * 133, y + 106 + int(i / 4) * 39, 129, 36)
+		_tab(a, tab, "path_" + str(i), L.t(Deck.PATHS[i]), path == i)
+	if groups:
+		_family(a, p, groups[page], x, y + 184)
+	var hint := L.t("deal.repeat" if p.choices else "deal.missing")
+	ui.center(b.get_center().x, b.end.y - 15, hint, _type_size(a, 17), a.LOW, a.body, INNER - 6)
 
 
 func _tab(a, b: Rect2, key: String, title: String, active: bool, disabled := false):
 	var hover := not disabled and ui.target(b, key)
-	if hover:
-		a.draw_rect(ui.box(b), Color("28454a"))
-	if active:
-		ui.draw_line(b.end - Vector2(b.size.x, 0), b.end, a.GOLD, 3)
+	var fill := Color("365054") if hover else Color("474333") if active else Color("19333b")
+	a.draw_rect(ui.box(b), fill)
 	var color: Color = a.DIM if disabled else a.GOLD if active else a.BONE if hover else a.LOW
-	ui.center(b.get_center().x, b.get_center().y + 7, title, 18, color, a.bold, b.size.x - 12)
+	ui.center(b.get_center().x, b.get_center().y + 6, title, _type_size(a, 18), color, a.bold, b.size.x - 10)
 
 
-func _set_row(a, p: Dictionary, k: int, x: float, y: float):
+func _family(a, p: Dictionary, k: int, x: float, y: float):
 	var level: int = a.game.family(a.me, k)
-	var owned := 0
+	ui.text_at(x + 10, y + 25, L.t(Deck.FAMILIES[k]), 22, COLORS[Deck.path(k)], a.bold, 0, INNER - 106)
+	ui.text_at(x + INNER - 10, y + 24, _progress(p, k), _type_size(a, 18), a.LOW, a.bold, 2, 86)
+	var band := Rect2(Vector2(x + 12, y + 30), OFFER_BONUS)
+	_description(a, _bonus(a, k, level, false), band, a.MINT if level else a.LOW, 18, true)
 	for j in 3:
 		var id := k * 3 + j
-		var copies: int = p.cards[id]
-		if copies > 0:
-			owned += 1
-		var card := Rect2(x + j * (COLUMN + GAP), y + 48, COLUMN, ROW - 50)
-		_entry(a, card, id, copies, p.pin == id)
-	ui.text_at(x + 12, y + 32, L.t(Deck.FAMILIES[k]), 22, COLORS[Deck.path(k)], a.head, 0, 246)
-	ui.text_at(x + COLUMN - 12, y + 31, L.t("deal.steps") % owned, 17, a.LOW, a.bold, 2, 86)
-	var bonus := L.t(Deck.BONUSES[k]) + ("  ×" + str(level) if level else "")
-	var effect: String = bonus + "  ·  " + a.game.bonus(k, maxi(1, level))
-	var band := Rect2(Vector2(x + COLUMN + GAP + 12, y + 1), BOOK_BONUS)
-	_description(a, effect, band, a.MINT if level else a.LOW, 18, true)
+		_entry(a, Rect2(x, y + 98 + j * 101, INNER, 96), id, p.cards[id], p.pin == id)
 
 
 func _entry(a, b: Rect2, id: int, copies: int, pinned: bool):
 	var hover := copies > 0 and ui.target(b, "pin" + str(id))
+	var fill := Color("28454a") if hover else Color("1d383f") if copies else Color("142c34")
+	a.draw_rect(ui.box(b), fill)
+	var caption := ""
 	if copies:
-		a.draw_rect(ui.box(b), Color("28454a") if hover else Color("1d383f"))
-	else:
-		a.draw_rect(ui.box(b), Color("122931"))
-	if pinned or hover:
-		var pos := b.position + Vector2(b.size.x - 25, 0)
-		var flag := PackedVector2Array()
-		for offset in [Vector2(-8, 0), Vector2(8, 0), Vector2(8, 22), Vector2(0, 16), Vector2(-8, 22)]:
-			flag.append(ui.point(pos + offset))
-		a.draw_colored_polygon(flag, a.GOLD if pinned else a.LOW)
-	var x := b.position.x + 12
-	var y := b.position.y
+		caption = L.t(("deal.unpin" if hover else "deal.pinned") if pinned else "deal.pin")
+	_picture(a, id, Rect2(b.position + Vector2(10, 0), Vector2(120, b.size.y)),
+		caption, a.GOLD if pinned or hover else a.LOW, pinned)
+	var x := b.position.x + 142
 	var title := L.t(Deck.CARDS[id]) + ("  ×" + str(copies) if copies else "")
-	ui.text_at(x, y + 25, title, 20, a.BONE if copies else a.LOW,
-		a.bold, 0, COLUMN - (57 if copies else 24))
-	var body := Rect2(Vector2(x, y + 32), BOOK_TEXT)
-	_description(a, a.game.desc(id, maxi(1, copies)), body, a.BONE if copies else a.LOW)
+	ui.text_at(x, b.position.y + 26, title, 20, a.BONE if copies else a.LOW, a.bold, 0, BOOK_TEXT.x)
+	var area := Rect2(Vector2(x, b.position.y + 31), BOOK_TEXT)
+	_description(a, a.game.desc(id, maxi(1, copies)), area, a.BONE if copies else a.LOW, 19)

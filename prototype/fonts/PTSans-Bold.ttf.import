@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://cbodga6g6wwt"
-path="res://.godot/imported/SourceSerif4.ttf-bd2c9dfa84d048645f21cb10bf5a4b38.fontdata"
+uid="uid://crxp14sisq73c"
+path="res://.godot/imported/PTSans-Bold.ttf-210a6eecced426f1a2cea18afdcfa509.fontdata"
 
 [deps]
 
-source_file="res://fonts/SourceSerif4.ttf"
-dest_files=["res://.godot/imported/SourceSerif4.ttf-bd2c9dfa84d048645f21cb10bf5a4b38.fontdata"]
+source_file="res://fonts/PTSans-Bold.ttf"
+dest_files=["res://.godot/imported/PTSans-Bold.ttf-210a6eecced426f1a2cea18afdcfa509.fontdata"]
 
 [params]
 
@@ -22,8 +22,8 @@ msdf_size=48
 allow_system_fallback=false
 force_autohinter=false
 modulate_color_glyphs=false
-hinting=1
-subpixel_positioning=1
+hinting=3
+subpixel_positioning=4
 keep_rounding_remainders=true
 oversampling=0.0
 Fallbacks=null

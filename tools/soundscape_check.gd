@@ -242,6 +242,121 @@ func orders():
 	return true
 
 
+func volleys():
+	app.reset()
+	app.running = true
+	app.close_menu()
+	var old: int = app.options.ambience
+	app.set_option("ambience", 0)
+	step(.5)
+	meter.clear_buffer()
+	app.play_fx("march")
+	only("march")
+	await measure("Приказ о походе")
+	await clear_fx()
+	var g = app.game
+	var town: int = g.capital(1)
+	var start: int = g.capital(0)
+	g.s.t = 60
+	check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "Перед осадой объявлена война")
+	g.start_job(0, Game.ATTACK, town, Game.SIEGE, {
+		"a": start, "time": 15, "power": 12, "u": 5, "siege": 1, "guns": 1
+	})
+	var j: Dictionary = g.s.jobs[0]
+	app.sea.focus = g.positions[town]
+	app.sea.zoom = 3.
+	app.sea.change()
+	var last := ""
+	var close_db := -80.
+	for n in mix.Battle.VOLLEY_TIMES.size():
+		var when: float = j.clash + mix.Battle.VOLLEY_TIMES[n] * (j.end - j.clash) / 6.
+		g.s.t = floori(when)
+		app.frac = when - g.s.t - .025
+		step(.8)
+		check(voices().is_empty(), "До вспышки тихо")
+		app.frac += .05
+		if n == 2:
+			app.sea.detail = .20
+		meter.clear_buffer()
+		step(.05)
+		var take := "volley" if (town + j.start + n) % 2 == 0 else "volley_far"
+		check(last != take, "Соседние залпы звучат по-разному")
+		last = take
+		if only(take):
+			if n == 0:
+				close_db = voices()[0].volume_db
+			if n == 2:
+				check(voices()[0].volume_db < close_db - 10., "Обзор приглушает залпы")
+		await measure("Залп %d" % (n + 1))
+		await clear_fx()
+		step(.6)
+		check(voices().is_empty(), "Повторный снимок не дублирует залп")
+	# One pass per branch. Seeking back only establishes a baseline.
+	for mode in ["paused", "effects", "far", "cart", "skip"]:
+		g.s.t = j.clash
+		app.frac = .02
+		app.sea.focus = g.positions[start if mode == "far" else town]
+		app.sea.zoom = 4.8
+		app.sea.change()
+		step(.6)
+		app.paused = mode == "paused"
+		var level: int = app.options.effects
+		if mode == "effects":
+			app.set_option("effects", 0)
+		j.guns = 0 if mode == "cart" else 1
+		g.s.t += 2 if mode == "skip" else 0
+		app.frac = .5
+		step(.5)
+		app.paused = false
+		app.set_option("effects", level)
+		step(.1)
+		check(voices().is_empty(), "Нет ложного залпа " + mode)
+	app.set_option("ambience", old)
+	await clear_fx()
+	return true
+
+
+func arrivals():
+	app.reset()
+	app.running = true
+	app.close_menu()
+	var g = app.game
+	var pos: Vector2 = g.positions[g.capital(app.me)]
+	app.sea.focus = pos
+	app.sea.zoom = 2.
+	app.sea.change()
+	step(4.)
+	var work := {"f": app.me, "pos": pos, "end": 1}
+	var ship := {"f": app.me, "p": pos, "pay": 2, "paid_on": 2}
+	g.s.works.append(work)
+	g.s.fleet.append(ship)
+	g.s.t = 1
+	step(.6)
+	only("wood")
+	await clear_fx()
+	step(.6)
+	check(voices().is_empty(), "Завершение стройки звучит один раз")
+	g.s.t = 2
+	step(.8)
+	only("coin")
+	await clear_fx()
+	ship.paid_on = 3
+	g.s.t = 3
+	step(1.)
+	check(voices().is_empty(), "Второй корабль не создаёт частый звон")
+	ship.f = 1
+	ship.paid_on = 4
+	g.s.t = 4
+	step(6.)
+	check(voices().is_empty(), "Чужой груз не озвучивает доход игрока")
+	work.upgrade_end = 5
+	g.s.t = 5
+	step(.8)
+	only("wood")
+	await clear_fx()
+	return true
+
+
 func attack():
 	var g = app.game
 	var enemy := 1 - int(app.me)
@@ -464,7 +579,7 @@ func run():
 	meter.buffer_length = 1.
 	var slot := AudioServer.get_bus_effect_count(0)
 	AudioServer.add_bus_effect(0, meter)
-	for probe in [title, camera, orders, alerts, matches, overlap, silence]:
+	for probe in [title, camera, orders, volleys, arrivals, alerts, matches, overlap, silence]:
 		if not await probe.call():
 			check(false, "Не завершён сценарий " + str(probe))
 			break

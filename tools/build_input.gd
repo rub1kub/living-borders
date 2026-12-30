@@ -33,6 +33,14 @@ func wallet() -> Vector2i:
 	return Vector2i(p.g, p.w)
 
 
+func hover_tool(id: String):
+	var mouse := InputEventMouseMotion.new()
+	mouse.position = root.get_final_transform() * app.get_global_transform_with_canvas() * control(id).get_center()
+	Input.parse_input_event(mouse)
+	await frame()
+	check(app.hit(app.pointer) == id and not app.builder.active, "Hover does not place " + id)
+
+
 func _shelf_input():
 	var original = app.options.duplicate()
 	var before := wallet()
@@ -53,18 +61,26 @@ func _shelf_input():
 			)
 			last = b.end.x
 		controls_fit("Полка %s" % preset[2])
-		for page in [1, 2, 0]:
-			await button("plan_page")
-			for slot in 5:
-				var tool: int = app.builder.shortcut(slot)
-				var id: String = "plan_tool_" + str(tool) if tool else "construct"
-				var rect := control(id)
-				check(
-					tool == app.builder.PAGES[page][slot] and rect.size.y >= 48.
-					and app.hit(rect.get_center()) == id,
-					"Работает вкладка %d, постройка %s" % [page, app.L.t(Works.NAMES[tool])]
-				)
-			controls_fit("Группа %d %s" % [page, preset[2]])
+		await hover_tool("plan_tool_4")
+		await capture_frame("shelf_" + preset[2])
+		await button("plan_page")
+		check(app.popup == "plans", "Каталог открывается одним нажатием")
+		for tool in Works.NAMES.size():
+			var id: String = "plan_tool_" + str(tool) if tool else "construct"
+			var rect := control(id)
+			check(
+				rect.size.y >= 48. and app.hit(rect.get_center()) == id
+				and app.buttons.filter(func(entry): return entry[1] == id).size() == 1,
+				"Есть ровно одна кнопка %s" % app.L.t(Works.NAMES[tool])
+			)
+		controls_fit("Каталог %s" % preset[2])
+		await hover_tool("plan_tool_" + str(Works.MINE))
+		check(control("close").end.x < app.size.x * .49, "Map stays open next to the catalogue")
+		await capture_frame("catalogue_" + preset[2])
+		await key(KEY_ESCAPE)
+		check(not app.popup and not app.builder.active, "Закрытие каталога без смены инструмента")
+		for slot in 5:
+			check(app.builder.shortcut(slot) == slot, "Быстрый доступ не переставил здания")
 	app.options = original
 	app.apply_options()
 	await frame()
@@ -304,6 +320,23 @@ func build(kind: int, pos: Vector2, home: int) -> bool:
 	)
 	if kind == Works.SHIPYARD:
 		await rejected(INLAND, "works.shore")
+		check(app.builder._reason(app) == app.L.t("works.shore"), "The marker explains that a shipyard needs water")
+		await capture_frame("yard_inland")
+		var camera: Vector2 = app.sea.focus
+		var zoom: float = app.sea.zoom
+		await key(KEY_F)
+		check(app.builder.offer.get("site_ok", false) and app.builder.point.is_finite()
+				and wallet() == budget and s.works.size() == count,
+				"Find shore pins a legal site without payment")
+		await key(KEY_N)
+		var pinned: Vector2 = app.builder.point
+		await key(KEY_N)
+		check(not app.popup and app.builder.active and app.builder.point == pinned, "The catalogue preserves the preview")
+		await capture_frame("yard_coast")
+		app.sea.zoom = zoom
+		app.sea.focus = camera
+		app.sea.change()
+		await frame()
 	if kind == Works.FORT:
 		await touch(app.sea.screen(pos))
 	else:

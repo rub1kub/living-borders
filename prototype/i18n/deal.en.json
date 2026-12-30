@@ -1,0 +1,10 @@
+{
+  "deal.library": "Card book",
+  "deal.unlock": "Unlocks %s.",
+  "deal.raise": "Bonus “%s” ×%d.",
+  "deal.reward": "Set bonus “%s”.",
+  "deal.pin": "Pin",
+  "deal.pinned": "Pinned",
+  "deal.unpin": "Unpin",
+  "deal.repeat": "A pinned card returns in the next hand."
+}

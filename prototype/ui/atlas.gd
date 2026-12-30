@@ -394,9 +394,7 @@ func draw_browser(x, y):
 				0,
 				222
 			)
-			if kind == key:
-				a.diamond(Vector2(r.end.x - 15, r.position.y + 20), 4, a.GOLD)
-	draw_starts(app, map_rect, spots, capitals, size_scale, 9)
+	_draw_starts()
 	var bottom = y + 615
 	a.btn(Rect2(x + 28, bottom, 257, 56), "edit", L.t("atlas.edit"), false, 19)
 	if field.visible:
@@ -418,18 +416,25 @@ func draw_browser(x, y):
 		a.btn(Rect2(x + 1026, bottom, 124, 56), "play_map", L.t("atlas.play"), true, 19)
 
 
-static func draw_starts(a, rect: Rect2, sites: Array, homes: Array, scale_value: int, radius: int):
-	if sites.size() <= 20 or homes.is_empty():
+# These are starting sites, not assigned players. Use the strategic map's
+# own castle and lighthouse silhouettes, preserving the gold home marker.
+func _draw_starts():
+	if spots.size() <= Rules.BEACON or capitals.is_empty():
 		return
-	for f in range(homes.size() + int(a.room.beacon)):
-		var goal = f == homes.size()
-		var site = 20 if goal else homes[f]
-		var pt = rect.position + sites[site] * rect.size / (Vector2(840, 480) * scale_value)
-		var color = a.BONE if goal else a.C[f]
-		a.diamond(pt, radius + 1, a.DARK)
-		a.diamond(pt, radius - 1, color)
-		if goal or f == 0:
-			a.diamond(pt, radius - 4, a.DARK)
+	var mine := 0
+	if not app.room.online and spots == app.room.spots:
+		mine = maxi(0, capitals.find(app.room.solo_site))
+	var scale_px: float = maxf(.35, app.get_viewport_transform().get_scale().x)
+	for slot in range(capitals.size() + int(app.room.beacon)):
+		var goal := slot == capitals.size()
+		var site: int = Rules.BEACON if goal else capitals[slot]
+		var pt: Vector2 = map_rect.position + spots[site] * map_rect.size / (Vector2(840, 480) * size_scale)
+		var seat := 0 if slot == mine else mine if slot == 0 else slot
+		var texture: Texture2D = app.sea.markers[-1][2] if goal else app.sea.markers[seat][1]
+		var important := goal or slot == mine
+		var span := Vector2.ONE * maxf(26. if important else 20., (18. if important else 15.) / scale_px)
+		var corner := (pt - span * .5).round().clamp(map_rect.position, map_rect.end - span)
+		app.draw_texture_rect(texture, Rect2(corner, span), false)
 
 
 func draw_editor(x, y):

@@ -76,6 +76,7 @@ func _siege():
 	var target: int = g.adj[g.capital(0)].filter(func(i): return i != Game.BEACON)[0]
 	g.s.who[target] = 1
 	p.artillery = 1
+	check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "Declare war on the target owner")
 	var order: Dictionary = g.rate(0, target, Game.ATTACK, Game.SIEGE)
 	var terms := g.march_terms(target, order)
 	check(not order.err and order.guns == M.SUPPORT and order.mobile == 1, "Mobile siege forecast")

@@ -78,12 +78,9 @@ func _empty(app, x: float, y: float, width: float):
 		hint = L.t("servers.lan_hint")
 	elif not label:
 		label = L.t("servers.empty")
-	var emblem: Vector2 = _ui.point(Vector2(x, y - 21))
-	app.menu._emblem(emblem.x, emblem.y)
+	_ui.icon("crest", x, y - 21, 88)
 	_ui.center(x, y + 68, label, 26, app.BONE, app.head, width)
-	if directory.busy:
-		_progress(app, x, y + 106)
-	elif hint:
+	if hint:
 		_ui.center(x, y + 108, hint, 19, app.LOW, app.body, width)
 
 
@@ -129,11 +126,6 @@ func _list(app, area: Rect2):
 		else:
 			_ui.btn(button, "server_join_" + room.code, L.t("servers.join"), false, 19)
 		y += ROW_HEIGHT
-
-
-func _progress(app, x: float, y: float):
-	for i in 5:
-		app.diamond(_ui.point(Vector2(x + (i - 2) * 18, y)), 4 * _ui.scale, app.GOLD if i == int(app.time * 4) % 5 else app.LINE)
 
 
 func handle_lobby(app, key: String) -> bool:
@@ -201,14 +193,14 @@ func draw_lobby(app):
 	if _remove not in net._seats or net.preparing:
 		_remove = -1
 	if net.player_limit <= 0:
-		var wait: Rect2 = _ui.fit(app, Vector2(590, 290))
+		var wait: Rect2 = _ui.fit(app, Vector2(590, 246))
 		var p := Vector2(wait.get_center().x, wait.position.y)
 		app.draw_rect(Rect2(Vector2.ZERO, app.size), Color("06141cb0"))
 		_ui.panel(wait, app.INK, app.LINE, 10)
 		_ui.center(p.x, p.y + 64, L.t("menu.lobby"), 34, app.BONE, app.head, 512)
-		_ui.center(p.x, p.y + 124, net.status, 19, app.LOW, app.body, 512)
-		_progress(app, p.x, p.y + 163)
-		_ui.btn(Rect2(p.x - 158, p.y + 203, 316, 54), "esc", L.t("menu.leave_lobby"))
+		var status: String = net.status if net.status else L.t("network.connecting")
+		_ui.center(p.x, p.y + 116, status, 19, app.LOW, app.body, 512)
+		_ui.btn(Rect2(p.x - 158, p.y + 161, 316, 54), "esc", L.t("menu.leave_lobby"))
 		return
 	var frame: Rect2 = _ui.fit(app, Vector2(1060, 644))
 	var x := frame.position.x + 32

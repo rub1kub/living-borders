@@ -16,6 +16,9 @@ const WORK_DELAY := [96, 73, 86, 79]
 const WOOD_RESERVE := 10
 const RAID_FROM := [82, 140, 128, 105]
 const SIEGE_FROM := [135, 175, 160, 150]
+# Solo only. Give both sides time to settle before early raids and capital attacks.
+const GENTLE_OPENING := 180
+const GENTLE_SIEGE := 480
 
 
 # Private to the match host. An order can be in flight across multiple turns.
@@ -37,9 +40,11 @@ class Memory:
 	var rival := -1
 	var press_until := 0
 	var siege_until := 0
+	var regroup_until := 0
 
 
 var styles = []
+var gentle := false
 var _memory := []
 var _rng := RandomNumberGenerator.new()
 var _routes := {}
@@ -98,6 +103,10 @@ func _objective(g, f, m: Memory, net: Array, leader: int) -> int:
 	var target := -1
 	for enemy in g.seats:
 		if enemy == f or not g.alive(enemy) or g.peace(f, enemy):
+			continue
+		# During the early game, prefer a real frontier to surrounding a
+		# lone capital. All capitals obey the same opening time below.
+		if gentle and g.s.t < GENTLE_SIEGE and not m.aggressors.has(enemy) and g.count(enemy) == 1:
 			continue
 		var city: int = g.capital(enemy)
 		var distance := _nearest(net, _distances(g, city))
@@ -266,6 +275,8 @@ func _invest(g, f: int, style: int, m: Memory):
 
 
 func _admiralty(g, f: int, style: int):
+	if gentle and g.s.t < GENTLE_OPENING:
+		return # Keep the default escort order during the opening.
 	var own := false
 	var trade := false
 	var danger := false
@@ -277,7 +288,7 @@ func _admiralty(g, f: int, style: int):
 			own = own or not ship.trade
 			trade = trade or ship.trade
 			danger = danger or ship.hp < ship.hull
-		elif ship.trade and not g.peace(f, ship.f):
+		elif ship.trade and g.at_war(f, ship.f):
 			prize = true
 	if not own:
 		return
@@ -476,6 +487,19 @@ func _open_route(g, m: Memory) -> bool:
 		and g.s.t >= m.respond_at + g.HOLD)
 
 
+# Only the choice to march changes. Defending, building and contesting the
+# Beacon stay available. Avoid piling onto a nation already under attack.
+func _ready_to_raid(g, f: int, style: int, m: Memory, owner: int, town: int) -> bool:
+	var opening := GENTLE_SIEGE if town == g.capital(owner) else GENTLE_OPENING
+	var stagger: int = [0, 18, 12, 6][style] + f % 6
+	if g.s.t < maxi(m.regroup_until, opening + stagger):
+		return false
+	for job in g.s.jobs:
+		if job.kind == g.ATTACK and job.b != g.BEACON and g.s.who[job.b] == owner:
+			return false
+	return true
+
+
 func _plan(g, f, style, m: Memory):
 	var s = g.s
 	var wide = g.map_data.scale >= 6
@@ -496,6 +520,9 @@ func _plan(g, f, style, m: Memory):
 	var campaign: bool = wide and net.size() >= 12 and (
 		(target >= 0 and s.t >= CAMPAIGN_FROM) or _open_route(g, m)
 	)
+	# On a long crossing a single column can lose its foothold before the
+	# next arrives. Mature empires can sustain multiple fronts after 15 min.
+	var cautious: bool = gentle and not (campaign and s.t >= 900)
 	var leading: bool = campaign and target >= 0 and net.size() > g.count(target)
 	var flanking = target >= 0 and not advantage and _flank(g, m, style, net, hops, remaining)
 	var landing = s.beacon and remaining == 1
@@ -558,9 +585,20 @@ func _plan(g, f, style, m: Memory):
 		elif owner < 0:
 			kind = g.SETTLE
 			value = _settlement(g, i, style, inc, net.size())
+			if not campaign:
+				value += _hinterland(g, f, i)
+				# On a long route to a rival, fix shortages before extending
+				# another road. The Beacon race has its own port priorities.
+				var stock = s.f[f]
+				if wide and not s.beacon and net.size() >= 3 and mini(stock.g, stock.w) < 9:
+					var shortage: int = stock.w + inc[1] - stock.g - inc[0]
+					if absi(shortage) >= 6 and g.is_crop(i) == (shortage > 0):
+						value += mini(28, absi(shortage) * 2)
 			if port and not landing and (style == PILOT or s.t > 120):
 				value += 23
 		else:
+			if cautious and not _ready_to_raid(g, f, style, m, owner, i):
+				continue
 			var home = i in g.adj[capital]
 			var enemy_capital = g.capital(owner)
 			var raid = m.aggressors.get(owner, {})
@@ -661,10 +699,18 @@ func _plan(g, f, style, m: Memory):
 		# at the enemy's budget. Do not turn the last chance into a late arrival.
 		var setback = m.failures.get(i)
 		var loaded: bool = s.f[f].artillery > 0 and price.u >= 5 and i != g.BEACON and (holder < 0 or holding)
-		if kind == g.ATTACK and owner >= 0 and not under_attack and (
-			loaded or setback or i == g.capital(owner) or i == g.BEACON
-			or (campaign and hops[i] <= remaining + 1
-				and g.perk(f, "speed") >= (CROSSING_SPEED if g.cross(price.a, i) else ROAD_SPEED))
+		# In the last duel, losing a landing to militia can close the only
+		# road inland. Accept a slower crossing if the reserve can cover it.
+		var reinforce := false
+		if campaign and kind == g.ATTACK and hops[i] <= remaining + 1:
+			var ferry: bool = g.cross(price.a, i)
+			var pace := CROSSING_SPEED if ferry else ROAD_SPEED
+			reinforce = (ferry and duel and not s.beacon) or g.perk(f, "speed") >= pace
+		# On Easy, try an ordinary first march against a capital. A failed
+		# attempt gives the commander a reason to send a larger force.
+		var probe: bool = cautious and owner >= 0 and i == g.capital(owner) and not setback
+		if kind == g.ATTACK and owner >= 0 and not under_attack and not probe and (
+			loaded or setback or i == g.capital(owner) or i == g.BEACON or reinforce
 		):
 			var deadline: int = g.HOLD - s.held if holder >= 0 and not holding else -1
 			var extra: int = g.SIEGE if loaded else g.suggest_attack(f, i, 2, deadline)
@@ -708,11 +754,17 @@ func _plan(g, f, style, m: Memory):
 		if value > best:
 			best = value
 			action = [f, kind, i, opt]
+	if action and action[1] == g.ATTACK and not g.can_march(f, action[2]):
+		var rival: int = s.who[action[2]]
+		if not g.act(f, g.TREATY, rival, g.treaties.WAR):
+			return
 	if action and g.act.callv(action):
 		if action[1] == g.ATTACK:
 			var site = action[2]
 			var job = g.job_at(site)
 			m.raids[site] = {"enemy": s.who[site], "end": job.end, "origin": job.a}
+			if cautious and site != g.BEACON:
+				m.regroup_until = job.end + [12, 20, 18, 15][style]
 			if leading and hops[site] < remaining:
 				m.raids[site].advance = job.end + 1
 			# A second force can open another front while the first order is in flight.
@@ -739,6 +791,21 @@ func _plan(g, f, style, m: Memory):
 				g.timers[f] = s.t + _rng.randi_range(5, 9)
 	elif wide or urgent:
 		g.timers[f] = s.t + _rng.randi_range(4, 8)
+
+
+func _hinterland(g, f: int, i: int) -> int:
+	# A second road broadens the frontier and protects the new town from
+	# being cut off. During a campaign the route to the objective comes first.
+	var links := 0
+	var nearest := INF
+	for n in g.adj[i]:
+		if n != g.BEACON and g.s.who[n] == f and not g.cross(n, i):
+			links += 1
+			nearest = minf(nearest, g.positions[n].distance_to(g.positions[i]))
+	if not links:
+		return 0
+	var proximity := clampi(roundi(26. - nearest / g.frontier.tile_step), -5, 5)
+	return mini(2, links - 1) * 17 + proximity
 
 
 func _settlement(g, i, style, inc, towns) -> int:

@@ -646,10 +646,10 @@ func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
 	if not _can_play() or not _valid_command(kind, i, opt):
 		return false
 	if kind == Game.ATTACK:
-		var live: PackedInt64Array = app.game.march_terms(i, app.game.rate(app.me, i, kind, opt))
-		if live.is_empty() or (not terms.is_empty() and terms != live):
+		var live: Dictionary = app.game.checked_march(app.me, i, opt, terms)
+		if not live:
 			return false
-		terms = live
+		terms = app.game.march_terms(i, live)
 	elif kind == Game.TREATY:
 		terms = app.game.treaties.terms(app.game, app.me, i, opt)
 	if mode == CLIENT:
@@ -1095,6 +1095,41 @@ func _valid_works(works: Variant, sites: int) -> bool:
 	return true
 
 
+# Preceding protocol-7 hosts have no public battle aftermath.
+static func _valid_wars(wars: Variant, tick: int, seats: int) -> bool:
+	if not wars is Dictionary or wars.size() > seats * (seats - 1) / 2:
+		return false
+	for pair in wars:
+		var pact = wars[pair]
+		if not pact is Array or pact.size() != 3:
+			return false
+		for index in 2:
+			if not pact[index] is int or pact[index] < 0 or pact[index] >= seats:
+				return false
+		if not pact[2] is int or pact[2] < 50 or pact[2] > tick:
+			return false
+		if not pair is int or pact[0] == pact[1] or pair != Game.World.edge(pact[0], pact[1]):
+			return false
+	return true
+
+
+static func _valid_aftermath(recent: Variant, tick: int, sites: int, seats: int) -> bool:
+	if not recent is Array or recent.size() > sites * Game.AFTERMATH_TIME:
+		return false
+	for item in recent:
+		if not item is Dictionary or not item.get("won") is bool:
+			return false
+		if not item.get("time") is int or item.time > tick or tick - item.time >= Game.AFTERMATH_TIME or item.time < 0:
+			return false
+		for key in ["attacker", "defender", "source", "target"]:
+			var size := sites if key in ["source", "target"] else seats
+			if not item.get(key) is int or item[key] < 0 or item[key] >= size:
+				return false
+		if not item.get("loot") is int or item.loot not in [0, 1] or (item.loot and not item.won):
+			return false
+	return true
+
+
 func _restore_update(state: Dictionary) -> bool:
 	var old: Dictionary = app.game.s
 	var expected: int = app.game.frontier.grid.COUNT
@@ -1103,6 +1138,8 @@ func _restore_update(state: Dictionary) -> bool:
 		or not state.get("t") is int or state.t < 0
 		or not state.get("who") is Array
 		or state.who.size() != old.who.size()
+		or not _valid_wars(state.get("wars", {}), state.t, app.game.seats)
+		or not _valid_aftermath(state.get("aftermath", []), state.t, old.who.size(), app.game.seats)
 		or not state.get("f") is Array
 		or state.f.size() != app.game.seats
 		or not state.get("villages") is Dictionary

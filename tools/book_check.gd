@@ -3,11 +3,11 @@ extends "first_input.gd"
 ## Omit --headless for the visual matrix. No multiplayer sessions.
 const OFFSCREEN := Vector2i(-24000, -24000)
 const Deck = preload("res://deck.gd")
-const L = preload("res://i18n/catalog.gd")
 const Cards = preload("res://ui/cards.gd")
 var player: Dictionary
 var target_size := Vector2i(960, 540)
 var prefix := ""
+var panel := Rect2()
 
 
 func run():
@@ -23,6 +23,11 @@ func run():
 	root.size = target_size
 	await frame()
 	app = load("res://main.tscn").instantiate()
+	if not app.get_script() or not app.get_script().can_instantiate():
+		printerr("Card checks could not load main.gd")
+		app.free()
+		quit(1)
+		return
 	root.add_child(app)
 	app.reset()
 	app.running = true
@@ -33,19 +38,23 @@ func run():
 	while app.game.s.t < app.game.FIRST:
 		app.game.tick([])
 	await frame()
+	check(app.popup == "" and player.hand.size() == 3, "Deal leaves the map open")
 	await exercise_input()
+	var screens := [Vector2i(960, 540)]
 	if DisplayServer.get_name() != "headless":
-		for resolution in [Vector2i(960, 540), Vector2i(1440, 840), Vector2i(1920, 1080)]:
-			target_size = resolution
-			root.size = target_size
-			root.position = OFFSCREEN
-			for lang in ["ru", "en"]:
-				for zoom in [65, 110]:
+		screens.append_array([Vector2i(1440, 840), Vector2i(1920, 1080)])
+	for resolution in screens:
+		target_size = resolution
+		root.size = target_size
+		root.position = OFFSCREEN
+		for lang in ["ru", "en"]:
+			for zoom in [65, 110]:
+				for font in [90, 115]:
 					app.options.ui = zoom
-					app.options.text = 90 if zoom == 65 else 115
+					app.options.text = font
 					app.options.language = lang
 					app.apply_options()
-					prefix = "%s_%d_%d_" % [lang, target_size.x, zoom]
+					prefix = "%s_%d_%d_%d_" % [lang, target_size.x, zoom, font]
 					await samples()
 	finish()
 
@@ -60,8 +69,20 @@ func rect_for(action: String) -> Rect2:
 func exercise_input():
 	await button("cards")
 	check(app.popup == "draft", "Open a real hand")
+	var close := rect_for("close")
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = KEY_C
+		event.physical_keycode = KEY_C
+		event.shift_pressed = true
+		event.pressed = down
+		Input.parse_input_event(event)
+		await frame()
+	check(app.popup == "book", "Shift+C opens the collection from the hand")
+	await button("cards")
 	await button("book")
 	check(app.popup == "book" and app.almanac.all_sets, "No holdings opens the full deck")
+	check(close.is_equal_approx(rect_for("close")), "Switch pages without moving the close button")
 	await button("book_next")
 	check(app.almanac.page == 1, "Next page")
 	await button("book_prev")
@@ -75,7 +96,7 @@ func exercise_input():
 	await button("cards")
 	var id: int = player.hand[1]
 	var art := rect_for("take" + str(id))
-	await click(art.position + Vector2(5, 5))
+	await click(art.position + art.size * Vector2(.18, .43))
 	check(player.cards[id] == 1 and player.choices == 1 and app.popup == "",
 		"Pick once on the illustration")
 	await button("cards")
@@ -92,6 +113,16 @@ func exercise_input():
 	app.game.draw(app.me)
 	await frame()
 	await button("cards")
+	await button("close")
+	check(not app.popup and player.hand.size() == 3, "Closing the panel keeps the hand available")
+	for corner in corners():
+		await button("cards")
+		check(app.popup == "draft" and not app.hit(corner), "Map corner has no modal target")
+		await click(corner)
+		check(not app.pressed and player.hand.size() == 3, "Click the map without picking")
+		if app.popup:
+			await key(KEY_ESCAPE)
+	await button("cards")
 	id = player.hand[0]
 	var point := rect_for("take" + str(id)).end - Vector2(6, 6)
 	for down in [true, false]:
@@ -105,17 +136,41 @@ func exercise_input():
 				"Touch feedback before release")
 	check(player.choices == 2 and player.hand.is_empty() and app.popup == "",
 		"One tap at the bottom edge")
+	for slot in 3:
+		app.game.draw(app.me)
+		id = player.hand[slot]
+		var copies: int = player.cards[id]
+		await frame()
+		await key(KEY_C)
+		await key(KEY_1 + slot)
+		check(player.cards[id] == copies + 1 and not player.hand, "Pick by key " + str(slot + 1))
+	app.game.draw(app.me)
+	id = player.auto
+	var picked: int = player.cards[id]
+	var deadline: int = app.game.s.next
+	while app.game.s.t < deadline:
+		app.game.tick([])
+	await frame()
+	check(player.cards[id] == picked + 1 and player.hand.size() == 3 and app.popup == "",
+		"Timeout takes exactly the marked card and leaves the new hand closed")
+
+
+func corners() -> Array:
+	return [Vector2(3, 3), Vector2(app.size.x - 3, 3), Vector2(3, app.size.y - 3),
+		app.size - Vector2(3, 3)]
 
 
 func samples():
+	app.notice = ""
 	player.cards.fill(0)
 	player.choices = 0
 	player.last = -1
 	player.pin = -1
-	player.hand = [43, 132, 159]
+	player.hand = [43, 132, 193]
 	player.auto = 132
 	app.pointer = Vector2.ZERO
 	app.popup = "draft"
+	panel = Rect2()
 	await capture("first")
 	player.cards[132] = 1
 	player.last = 132
@@ -123,44 +178,48 @@ func samples():
 	app.almanac.begin(player)
 	app.popup = "book"
 	await capture("one")
-	var small := rect_for("block").size.y
-	player.cards[43] = 1
-	player.choices = 2
-	await capture("two")
-	var medium := rect_for("block").size.y
+	if target_size.x == 960:
+		var deadline: int = app.game.s.next
+		app.game.s.next = app.game.s.t + 5
+		player.cards[133] = 1
+		player.choices = 2
+		player.hand = [43, 134, 193]
+		player.auto = 134
+		app.popup = "draft"
+		await capture("mixed")
+		app.game.s.next = deadline
+		app.popup = "book"
+	player.hand = [193, 210, 100]
+	player.auto = 210
 	for id in player.hand:
-		var level := 1 if id == 159 else 9999
+		var level := 1 if id == 100 else 9999
 		for j in 3:
 			player.cards[int(id / 3) * 3 + j] = level
 		player.cards[id] -= 1
 	player.choices = Deck.total(player.cards)
-	player.pin = 43
-	await capture("three")
-	check(small < medium and medium < rect_for("block").size.y, "Height follows visible rows")
-	check_text(true)
-	app.almanac.handle("book_all")
-	app.almanac.handle("book_next")
-	await capture("page")
+	player.pin = 210
+	player.last = 210
+	await capture("pinned")
+	app.almanac.handle("path_0")
+	await capture("filter")
 	app.popup = "draft"
 	await capture("bonus")
-	check_text(false)
+	check_text()
 
 
-func check_text(book: bool):
+func check_text():
 	var smallest := 100
 	for n in [1, 9999]:
 		for id in Deck.CARDS.size():
 			var s: String = app.game.desc(id, n)
-			var px := measure(s, Cards.BOOK_TEXT if book else Cards.OFFER_TEXT, 19 if book else 21)
-			smallest = mini(smallest, px)
-		for k in Deck.FAMILIES.size():
-			var s: String = app.game.bonus(k, n)
-			if book:
-				s = L.t(Deck.BONUSES[k]) + " ×%d · " % n + s
-			var px := measure(s, Cards.BOOK_BONUS if book else Cards.OFFER_BONUS, 18 if book else 19)
-			smallest = mini(smallest, px)
-	check(smallest >= 12, "%s%s, all effects at ×1 and ×9999, minimum %d px" % [
-		prefix, "book" if book else "draft", smallest])
+			smallest = mini(smallest, measure(s, Cards.BOOK_TEXT, 19))
+			smallest = mini(smallest, measure(s, Cards.OFFER_TEXT, 20))
+			smallest = mini(smallest, measure(s, Cards.BASE_TEXT, 20))
+	for k in Deck.FAMILIES.size():
+		for level in [0, 1, 9999]:
+			var s: String = app.almanac._bonus(app, k, level, level > 0)
+			smallest = mini(smallest, measure(s, Cards.OFFER_BONUS, 18))
+	check(smallest >= 12, "%s all effects at ×1 and ×9999, minimum %d px" % [prefix, smallest])
 
 
 func measure(s: String, area: Vector2, size: int) -> int:
@@ -180,24 +239,43 @@ func measure(s: String, area: Vector2, size: int) -> int:
 
 func capture(label: String):
 	await frame()
-	await RenderingServer.frame_post_draw
 	var name := prefix + label
-	var area := Rect2(Vector2.ZERO, app.size)
-	var panel := rect_for("block")
-	var ok := area.encloses(panel) and panel.position.y >= 123.
+	var found := Rect2()
+	var start := -1
+	for i in app.buttons.size():
+		var row: Array = app.buttons[i]
+		if row[1] == "block" and row[0].position.is_equal_approx(Vector2(20, 86)):
+			found = row[0]
+			start = i
+			break
+	if not panel.has_area():
+		panel = found
+	var ok := found.has_area() and found.is_equal_approx(panel)
+	ok = ok and found.end.x <= app.size.x * .47 and found.end.y <= app.size.y - 101
+	var last := 0.
+	var targets := 0
+	for i in range(start + 1, app.buttons.size()):
+		var row: Array = app.buttons[i]
+		var key: String = row[1]
+		if key in ["block", "close", "book", "cards"] or key.begins_with("path_") or (
+			key.begins_with("book_") or key.begins_with("pin") or key.begins_with("take")
+		):
+			ok = ok and panel.encloses(row[0]) and app.hit(row[0].get_center()) == key
+		if key.begins_with("take"):
+			ok = ok and row[0].position.y >= last and key == "take" + str(player.hand[targets])
+			last = row[0].end.y
+			targets += 1
 	if app.popup == "draft":
-		var targets := 0
-		for row in app.buttons:
-			if row[1].begins_with("take"):
-				targets += 1
-				ok = ok and panel.encloses(row[0]) and app.hit(row[0].get_center()) == row[1]
 		ok = ok and targets == 3
 	else:
 		for i in Deck.PATHS.size():
 			var key := "path_" + str(i)
 			ok = ok and app.hit(rect_for(key).get_center()) == key
-	check(ok, name + " controls fit")
-	if "--shots" in OS.get_cmdline_user_args():
+	for corner in corners():
+		ok = ok and app.hit(corner) == ""
+	check(ok, name + " side panel, targets and free map corners")
+	if "--shots" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
 		var folder := OS.get_environment("TEMP").path_join("Godot_Isles")
 		DirAccess.make_dir_recursive_absolute(folder)
 		var image := root.get_texture().get_image()

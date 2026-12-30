@@ -1,0 +1,15 @@
+{
+  "display.tab": "Display",
+  "display.monitor": "Monitor %d",
+  "display.windowed": "Windowed",
+  "display.frame_hint": "Drag the window edges to resize.",
+  "display.max_hint": "Click here to restore a smaller window.",
+  "display.size": "Size",
+  "display.auto": "Auto",
+  "display.maximized": "Maximized",
+  "display.borderless": "Borderless",
+  "display.borderless_hint": "Fill the monitor at its current resolution.",
+  "display.fullscreen": "Fullscreen",
+  "display.toggle": "Press %s to enter or exit fullscreen.",
+  "display.full_hint": "The game fills the entire screen."
+}

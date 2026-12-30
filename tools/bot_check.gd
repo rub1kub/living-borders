@@ -76,7 +76,7 @@ func openings():
 		g.s.beacon = true
 		var first := {}
 		var choices := {}
-		for tick in 36:
+		for tick in Game.FIRST + 21:
 			g.tick([0, 1, 2, 3])
 			for j in g.s.jobs:
 				if not first.has(j.f):
@@ -120,6 +120,7 @@ func last_route():
 		g.s.who[Game.BEACON] = f
 		g.s.held = 40
 		g.s.f[f].u = 2
+		check(g.act(rival, Game.TREATY, f, g.treaties.WAR), "declare war on the landing owner")
 		check(g.act(rival, Game.ATTACK, port), "raid the only landing")
 		var defend := -1
 		for tick in 20:
@@ -178,7 +179,9 @@ func retaliation():
 	g.s.who[3] = 0
 	g.s.who[7] = 1
 	g.s.f[0].u = 0
-	check(g.act(1, Game.ATTACK, 2), "neighbor attacks the fields")
+	check(g.act(1, Game.TREATY, 0, g.treaties.WAR), "declare war on the field owner")
+	if not check(g.act(1, Game.ATTACK, 2), "neighbor attacks the fields"):
+		return
 	var reply: int = g.job_at(2).end + 2
 	g.timers[0] = reply
 	while g.s.t < reply - 1:
@@ -244,6 +247,7 @@ func aid():
 	g.s.who[15] = -1
 	g.s.f[2].g = 15
 	g.s.f[2].w = 15
+	check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "holder declares war on the other port")
 	check(g.act(0, Game.ATTACK, 8), "holder raids another port")
 	for tick in 3:
 		g.tick([])
@@ -319,6 +323,7 @@ func coastal_projects():
 	check(Works.active(g, 3, Works.SHIPYARD) and not before.err and not after.err
 		and before.w - after.w == 2 and before.time - after.time == 3, "pilot saves a crossing")
 	check(Works.assigned(g, 2, 13, Works.FORT) and g.defence(13) - g.perk(2, "defense") == defence, "fort still under construction")
+	check(g.act(1, Game.TREATY, 2, g.treaties.WAR), "declare war before raiding the fort")
 	if not check(g.act(1, Game.ATTACK, 13), "player raids before the fort opens"):
 		return
 	var raid = g.job_at(13)
@@ -440,6 +445,34 @@ func campaign_cards():
 		"the next copy still costs a full draft")
 
 
+func final_crossing():
+	# Keep the last island and its coastal approaches in the defender's hands.
+	var world := World.new()
+	var tiles := World.make_tiles("islands", 623, 55)
+	if not check(world.configure("islands", 623, "", tiles, [], 6, 2), "final crossing"):
+		return
+	var g := Game.new(623, world)
+	g.planner._setup(g)
+	g.s.beacon = false
+	g.s.t = 510
+	var home := g.capital(1)
+	for i in g.s.who.size():
+		if i != Game.BEACON:
+			g.s.who[i] = int(i == home or i in g.adj[home])
+	var p = g.s.f[0]
+	p.g = 32
+	p.w = 32
+	p.u = 12
+	g.planner._plan(g, 0, AI.PILOT, g.planner._memory[0])
+	if not check(g.at_war(0, 1) and g.s.jobs.size() == 1, "declare before the landing"):
+		return
+	var j = g.s.jobs[0]
+	check(j.kind == Game.ATTACK and j.b != home and g.cross(j.a, j.b)
+		and j.power > g.defence(j.b) + 2 and not g.act(1, Game.MILITIA, j.b),
+		"secure the landing against militia without a speed card")
+	check(p.u == 12 - j.units and p.u >= 2 and p.g < 32 and p.w < 32, "pay for crossing and keep a reserve")
+
+
 func vacant_beacon():
 	var g := Game.new(920)
 	g.s.beacon = true
@@ -461,16 +494,22 @@ func vacant_beacon():
 func fleet_orders():
 	var g = Game.new(772)
 	g.planner._setup(g)
+	g.s.t = 60
 	var p = g.s.f[0]
 	var trader := {"f": 1, "trade": true, "hp": 4, "hull": 4}
 	var ship := {"f": 0, "trade": false, "hp": 8, "hull": 8}
 	g.s.fleet = [ship, trader]
 	g.planner._admiralty(g, 0, AI.PILOT)
+	check(p.naval == AI.Fleet.PATROL, "the pilot leaves a neutral merchant alone")
+	check(g.act(0, Game.TREATY, 1, T.WAR), "declare before a naval raid")
+	g.planner._admiralty(g, 0, AI.PILOT)
 	check(p.naval == AI.Fleet.RAID, "a pilot sees an exposed merchant")
-	g.s.truce[g.edge(0, 1)] = 300
+	if not check(g.act(0, Game.TREATY, 1, T.PEACE) and g.act(1, Game.TREATY, 0, T.ACCEPT), "agree to a truce"):
+		return
 	g.planner._admiralty(g, 0, AI.PILOT)
 	check(p.naval == AI.Fleet.PATROL, "a truce ends the raid")
-	g.s.truce.clear()
+	g.s.t = g.s.truce[g.edge(0, 1)]
+	check(g.act(1, Game.TREATY, 0, T.WAR), "war resumes after the truce expires")
 	g.s.fleet.append({"f": 0, "trade": true, "hp": 3, "hull": 4})
 	g.planner._admiralty(g, 0, AI.PILOT)
 	check(p.naval == AI.Fleet.ESCORT, "an endangered convoy takes priority")
@@ -558,6 +597,7 @@ func _initialize():
 	specialities()
 	commerce_cards()
 	campaign_cards()
+	final_crossing()
 	vacant_beacon()
 	fleet_orders()
 	keep_deadline()

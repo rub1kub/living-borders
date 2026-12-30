@@ -29,6 +29,16 @@ func frame():
 	await process_frame
 
 
+func capture_frame(label: String):
+	if "--shots" not in OS.get_cmdline_user_args() or DisplayServer.get_name() == "headless":
+		return
+	await frame()
+	await RenderingServer.frame_post_draw
+	var folder := OS.get_environment("TEMP").path_join("Godot_Isles")
+	DirAccess.make_dir_recursive_absolute(folder)
+	check(root.get_texture().get_image().save_png(folder.path_join(label + ".png")) == OK, "Saved frame " + label)
+
+
 func check(ok, message):
 	checks += 1
 	if not ok:
@@ -172,6 +182,11 @@ func extremes():
 
 
 func drag_path(points: PackedVector2Array):
+	var end: Vector2 = await begin_drag_path(points)
+	await end_drag_path(end)
+
+
+func begin_drag_path(points: PackedVector2Array) -> Vector2:
 	var transform = root.get_final_transform() * app.get_global_transform_with_canvas()
 	var point = transform * points[0]
 	var hover = InputEventMouseMotion.new()
@@ -196,6 +211,10 @@ func drag_path(points: PackedVector2Array):
 		point = motion.position
 		Input.parse_input_event(motion)
 		await frame()
+	return point
+
+
+func end_drag_path(point: Vector2):
 	var release = InputEventMouseButton.new()
 	release.button_index = MOUSE_BUTTON_LEFT
 	release.position = point
@@ -474,8 +493,15 @@ func run():
 	await button("home")
 	check(app.selected == 0, "Find capital")
 	check(player.w >= 6, "One harvest pays the rest of the mill after a plot and a town")
+	var budget: int = player.w
 	await button("build1")
-	check(not app.game.job_at(0).is_empty(), "Order mill")
+	check(app.game.job_at(0).is_empty() and player.w == budget, "Specialization is previewed before purchase")
+	await key(KEY_ESCAPE)
+	check(app.selected == 0 and app.game.job_at(0).is_empty(), "Escape returns to town choices")
+	await button("build1")
+	await button("specialize_1")
+	if not check(not app.game.job_at(0).is_empty(), "Order farming"):
+		return finish()
 	await button("pause")
 	if not await wait_until(app.game.job_at(0).end):
 		return finish()

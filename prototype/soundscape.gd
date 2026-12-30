@@ -2,6 +2,7 @@ extends RefCounted
 ## The mix follows the local camera, never the simulation's random stream.
 ## Play through each phrase, leave quiet intervals and keep orders audible.
 const DAY := preload("res://day.gd")
+const Battle = preload("res://battle_view.gd")
 const SONGS := {
 	"coast": preload("res://audio/tide.ogg"),
 	"night": preload("res://audio/tide_night.ogg"),
@@ -11,11 +12,17 @@ const TRIM := {"coast": 8., "night": -2., "march": 9.}
 const CUES := {
 	"tap": -7., "back": -3., "coin": -6., "deal": -1.,
 	"wood": -11., "bell": -4., "signal": -1., "paper": -10.,
-	"ice": -11., "shore": 2., "grove": -2.
+	"ice": -11., "shore": 2., "grove": -2.,
+	"march": -4., "volley": -2., "volley_far": -1.
 }
 var music: AudioStreamPlayer
 var sounds := {}
 var clocks := {}
+var _battle_game := -1
+var _battle_at := -1.
+var _town_tick := -1
+var _town_game := -1
+var _heard_goods := 0.
 var last_track := ""
 var next_music := 0.
 var next_place := 0.
@@ -67,7 +74,7 @@ func _proximity(app) -> float:
 	return smoothstep(.55, 1.50, app.sea.detail)
 
 
-func cue(app, key: String, moving := false, channel := "effects"):
+func cue(app, key: String, moving := false, channel := "effects", trim := 0.):
 	if not _listen(app, channel) or not sounds.has(key):
 		return
 	var near := _proximity(app) if channel == "ambience" else 1.
@@ -84,7 +91,10 @@ func cue(app, key: String, moving := false, channel := "effects"):
 		"signal", "bell", "deal":
 			group = key
 			delay = 1.1
-		"coin":
+		"volley", "volley_far":
+			group = "volley"
+			delay = .23
+		"march", "coin":
 			group = key
 			delay = .3
 	if channel == "ambience":
@@ -97,7 +107,7 @@ func cue(app, key: String, moving := false, channel := "effects"):
 	var sound := AudioStreamPlayer.new()
 	app.add_child(sound)
 	sound.stream = sounds[key]
-	var db: float = CUES[key] - (6. if moving else 0.)
+	var db: float = CUES[key] + trim - (6. if moving else 0.)
 	sound.set_meta("channel", channel)
 	sound.set_meta("base_db", db)
 	sound.volume_db = db + app.gain(channel) + linear_to_db(near)
@@ -189,7 +199,81 @@ func _place(app, dt: float):
 	next_place = app.time + 24.
 
 
+# Use the exact pose clock of battle_view. A delayed snapshot, a resume
+# and the first frame of a match only establish a new baseline.
+func _battle(app):
+	var g = app.game
+	var t: float = app.now()
+	var match_id: int = g.get_instance_id()
+	var previous := _battle_at
+	_battle_at = t
+	if _battle_game != match_id or not app.running or app.page or app.paused or not _listen(app, "effects"):
+		_battle_game = match_id
+		return
+	if t <= previous or t - previous > 1.05 or g.s.winner >= 0:
+		return
+	var volume := -100.
+	var take := ""
+	var center: Vector2 = app.size * .5
+	# Several simultaneous flashes share the loudest cue, never a pile of samples.
+	for j in g.s.jobs:
+		if j.kind != g.ATTACK or j.get("guns", 0) <= 0 or j.get("siege", 0) <= 0:
+			continue
+		var clash: float = j.get("clash", j.end - 6)
+		if t < clash or t >= j.end:
+			continue
+		var duration := maxf(.001, j.end - clash)
+		for n in Battle.VOLLEY_TIMES.size():
+			var at: float = clash + Battle.VOLLEY_TIMES[n] * duration / 6.
+			if previous >= at or t < at or t - at > .45:
+				continue
+			var delta: Vector2 = (app.sea.screen(g.positions[j.b]) - center) / center
+			var edge := maxf(absf(delta.x), absf(delta.y))
+			if edge > 1.10:
+				continue
+			var zoom := smoothstep(.18, 1.45, app.sea.detail)
+			if zoom < .10 and app.me != j.f and app.me != g.s.who[j.b]:
+				continue
+			var db := -14. * (1. - zoom) - 10. * smoothstep(.45, 1.1, edge)
+			if db > volume:
+				volume = db
+				take = "volley" if (j.b + j.start + n) % 2 == 0 else "volley_far"
+	if take:
+		cue(app, take, false, "effects", volume)
+
+
+# A real payment or finished building gets one quiet sound when the player
+# is looking at it. Do not make the map noisy as the number of towns grows.
+func _town(app):
+	var g = app.game
+	var t: int = g.s.t
+	var id: int = g.get_instance_id()
+	if _town_tick == t and _town_game == id:
+		return
+	var next: bool = _town_game == id and _town_tick + 1 == t
+	_town_tick = t
+	_town_game = id
+	if not next or app.time < duck_to or _proximity(app) < .30 or not _listen(app, "effects"):
+		return
+	var view := Rect2(Vector2.ZERO, app.size)
+	for b in g.s.works:
+		if b.f != app.me or not (b.end == t or b.get("upgrade_end", -1) == t or b.get("keep_end", -1) == t):
+			continue
+		if view.has_point(app.sea.screen(b.pos)):
+			cue(app, "wood")
+			return
+	if app.time < _heard_goods:
+		return
+	for ship in g.s.fleet:
+		if ship.f == app.me and ship.pay > 0 and ship.paid_on == t and view.has_point(app.sea.screen(ship.p)):
+			cue(app, "coin", true)
+			_heard_goods = app.time + 5.
+			return
+
+
 func mix(app, dt: float):
 	if not app.muted and is_instance_valid(music):
 		_song(app, dt)
 		_place(app, dt)
+		_battle(app)
+		_town(app)

@@ -61,6 +61,8 @@ func fixture() -> bool:
 		g.s.who[i] = 2
 	for f in g.seats:
 		g.s.f[f].u = g.cap(f)
+	if not check(g.act(1, Game.TREATY, 0, g.treaties.WAR), "Enemy declares war"):
+		return false
 	if not check(g.act(1, Game.ATTACK, 0), "Incoming siege"):
 		return false
 	var end: int = g.job_at(0).end
@@ -207,6 +209,8 @@ func finish_match():
 	var g = app.game
 	for enemy in [1, 3]:
 		var target: int = g.capital(enemy)
+		if not check(g.act(2, Game.TREATY, enemy, g.treaties.WAR), "Teammate declares war"):
+			return
 		if not check(g.act(2, Game.ATTACK, target), "Teammate attacks " + g.country(enemy)):
 			return
 		var end: int = g.job_at(target).end

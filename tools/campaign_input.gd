@@ -4,16 +4,6 @@ extends "nickname_input.gd"
 const Flag = preload("res://heraldry.gd")
 
 
-func snap(label: String):
-	if "--shots" not in OS.get_cmdline_user_args() or DisplayServer.get_name() == "headless":
-		return
-	await frame()
-	await RenderingServer.frame_post_draw
-	var folder := OS.get_environment("TEMP").path_join("Godot_Isles")
-	DirAccess.make_dir_recursive_absolute(folder)
-	check(root.get_texture().get_image().save_png(folder.path_join(label + ".png")) == OK, "Saved frame " + label)
-
-
 func customize():
 	await button("profile")
 	controls_fit("Profile")
@@ -41,13 +31,13 @@ func customize():
 	await button("ink_4")
 	check(editor._ink == 4, "Palette hit at second highlight")
 	await drag_path(PackedVector2Array([from+Vector2(144,0),from+Vector2(144,264)]))
-	await snap("flag")
+	await capture_frame("flag")
 	await button("profile_save")
 	check(app.page == "title" and not editor.field.visible, "Saved, back to title")
 	check(app.options.color == 11 and app.nickname == "Север" and persisted(), "Profile persists")
 	var saved: PackedByteArray = Flag.decode(app.options.flag)
 	check(saved.size() == 240 and saved.count(1) == 19 and saved.count(4) == 12, "Exact saved design")
-	await snap("identity")
+	await capture_frame("identity")
 	await button("profile")
 	await button("flag_restore")
 	await button("color_auto")
@@ -91,7 +81,7 @@ func far_claim():
 	var cells: PackedInt32Array = app.quote.cells.duplicate()
 	var price: int = app.quote.g
 	var seconds: int = app.quote.time
-	await snap("outline17")
+	await capture_frame("outline17")
 	await button("layers")
 	await button("layer_3")
 	check(app.quote and app.quote.cells == cells and app.layers.mode == 3, "Resource view preserves the pending outline")
@@ -120,9 +110,134 @@ func far_claim():
 		Input.parse_input_event(e)
 		await frame()
 	check(app.page == "" and app.popup == "country" and app.partner == 1, "Right-click inspects opponent")
-	await snap("country")
+	await capture_frame("country")
 	await key(KEY_ESCAPE)
 	check(app.page == "" and not app.popup, "Esc closes the profile before the menu")
+
+
+func development():
+	var g = app.game
+	var f: int = app.me
+	var p: Dictionary = g.s.f[f]
+	var before := p.duplicate(true)
+	var settings: Dictionary = app.options.duplicate()
+	# Read the actual hit rectangles, independently of the layout transform.
+	var side := func() -> Rect2:
+		var panel := Rect2()
+		for item in app.buttons:
+			if item[1] == "block" and item[0].get_area() > panel.get_area():
+				panel = item[0]
+		check(panel.has_area() and panel.position.y >= app.ledger.bounds.end.y
+				and panel.end.y <= app.size.y - 87 and panel.end.x < app.size.x * .5,
+			"%s between the wallet and the draw, left of centre" % app.popup)
+		for corner in [Vector2(4, 4), Vector2(app.size.x - 4, 4), Vector2(4, app.size.y - 4), app.size - Vector2(4, 4)]:
+			check(app.hit(corner) == "", "%s leaves map corner %s free" % [app.popup, corner])
+		controls_fit(app.popup)
+		return panel
+	p.era = 0
+	p.tech = 0
+	p.civic = 0
+	p.skills = [0, 0, 0]
+	p.gold = 8
+	p.g = 9
+	p.w = 9
+	p.u = 3
+	await frame()
+	await button("progress")
+	check(app.popup == "progress", "Development opens from HUD")
+	var initial: Rect2 = side.call()
+	await capture_frame("progress")
+	var cap: int = g.cap(f)
+	var recruits: int = g.recruits(f)
+	await button("train_0")
+	check(p.skills[0] == 1 and p.gold == 2 and g.cap(f) == cap + 2 and g.recruits(f) == recruits,
+		"First supply rank expands reserve, no free squad yet")
+	check(not app.buttons.any(func(item): return str(item[1]).begins_with("train_")),
+		"No unaffordable upgrade can be clicked")
+	await click(app.pointer)
+	await key(KEY_1)
+	check(p.skills[0] == 1 and p.gold == 2 and app.popup == "progress", "Disabled price ignores click and key")
+	await capture_frame("progress_short")
+	await button("stock")
+	check(app.popup == "stock" and initial.is_equal_approx(side.call()), "Review gold production in place")
+	await capture_frame("stock_early")
+	var switch: Vector2 = app.pointer
+	var zoom: float = app.sea.zoom
+	var focus: Vector2 = app.sea.focus
+	var corner: Vector2 = app.size - Vector2(6, 6)
+	var position: Vector2 = root.get_final_transform() * app.get_global_transform_with_canvas() * corner
+	for down in [true, false]:
+		var wheel := InputEventMouseButton.new()
+		wheel.position = position
+		wheel.global_position = position
+		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+		wheel.pressed = down
+		Input.parse_input_event(wheel)
+		await frame()
+	check(app.popup == "stock" and app.sea.zoom > zoom, "Mouse wheel reaches the exposed map corner")
+	app.sea.focus = focus
+	app.sea.zoom = zoom
+	app.sea.change()
+	await click(switch)
+	check(app.popup == "progress", "Same switch returns to upgrades")
+	p.gold = g.Chronicle.cost(p, 0)
+	await frame()
+	await button("train_0")
+	check(p.skills[0] == 2 and p.gold == 0 and g.cap(f) == cap + 4 and g.recruits(f) == recruits + 1,
+		"Supply upgrade at exact price grants the displayed extra recruit")
+	p.skills = [99, 50, 143]
+	p.gold = 10001
+	p.era = 27
+	p.tech = 743
+	p.civic = 35
+	p.g = 126789
+	p.w = 10000000
+	for ui in [65, 110]:
+		for text_size in [90, 115]:
+			app.options.ui = ui
+			app.options.text = text_size
+			app.apply_options()
+			await frame()
+			var label := str(ui) + ("_90" if text_size == 90 else "")
+			var panel: Rect2 = side.call()
+			check(app.popup == "progress", "Long eras and prices at UI %d, text %d" % [ui, text_size])
+			await capture_frame("progress_" + label)
+			await button("stock")
+			check(app.popup == "stock" and panel.is_equal_approx(side.call()), "Exact amounts in the same panel")
+			await capture_frame("stock_large_" + label)
+			await button("progress")
+			check(app.popup == "progress" and app.hit(app.pointer) == "stock", "Fixed position for both links")
+	var price: int = g.Chronicle.cost(p, 1)
+	await button("train_1")
+	check(p.skills[1] == 51 and p.gold == 10001 - price, "Affordable high rank still reachable at exact cost")
+	await key(KEY_O)
+	check(app.popup == "stock", "O switches to stock")
+	await key(KEY_P)
+	check(app.popup == "progress", "P switches to development")
+	for branch in 3:
+		var level: int = p.skills[branch]
+		p.gold = g.Chronicle.cost(p, branch)
+		await frame()
+		await key([KEY_1, KEY_2, KEY_3][branch])
+		check(p.skills[branch] == level + 1 and p.gold == 0, "Keyboard purchase %d" % branch)
+	await button("close")
+	check(app.popup == "", "Close leaves the map open")
+	await key(KEY_O)
+	await button("home")
+	check(app.popup == "" and app.selected == g.capital(f), "Find capital selects the home town")
+	await key(KEY_P)
+	var home: Vector2 = app.sea.screen(g.positions[g.capital(f)])
+	check(app.popup == "progress" and app.hit(home) == "", "Home town stays accessible next to development")
+	await click(home)
+	check(app.popup == "" and app.selected == g.capital(f), "One click selects the exposed town")
+	await key(KEY_ESCAPE)
+	app.sea.focus = focus
+	app.sea.zoom = zoom
+	app.sea.change()
+	p.merge(before, true)
+	app.options = settings
+	app.apply_options()
+	await frame()
 
 
 func layouts():
@@ -137,7 +252,7 @@ func layouts():
 	p.u = 11
 	app.notice = ""
 	await frame()
-	await snap("hud")
+	await capture_frame("hud")
 	var saved: Dictionary = app.options.duplicate()
 	for ui in [65, 80, 110]:
 		app.options.ui = ui
@@ -149,10 +264,10 @@ func layouts():
 		var box: Rect2 = app.ledger.bounds
 		check(app.hit(box.position + Vector2(30,32)) == "home" and app.hit(box.position + Vector2(80,32)) == "stock"
 				and app.hit(box.end - Vector2(32,32)) == "army", "Three distinct resource targets")
-		await snap("hud_" + str(ui))
+		await capture_frame("hud_" + str(ui))
 		await button("stock")
 		check(app.popup == "stock","Exact values")
-		await snap("stock_" + str(ui))
+		await capture_frame("stock_" + str(ui))
 		await button("close")
 	app.options = saved
 	app.apply_options()
@@ -160,24 +275,22 @@ func layouts():
 	p.w = 10000000
 	p.gold = 9876
 	await frame()
-	await snap("large")
-	await button("progress")
-	await snap("progress")
-	await button("close")
+	await capture_frame("large")
+	await development()
 	for i in app.layers.LABELS.size():
 		await button("layers")
 		if i == 0:
-			await snap("layers")
+			await capture_frame("layers")
 			await button("weather")
 			check(not app.options.weather, "Weather off without changing the clock")
 			await button("weather")
 		await button("layer_" + str(i))
 		check(app.layers.mode == i and app.popup == "", "Map mode " + str(i))
-		await snap("mode_" + str(i))
+		await capture_frame("mode_" + str(i))
 	await key(KEY_L)
 	await button("layer_0")
 	await button("home")
-	await snap("capital")
+	await capture_frame("capital")
 	await button("close")
 	await button("construct")
 	await click(app.sea.screen(app.game.positions[0]) + Vector2(75,45))
@@ -192,9 +305,9 @@ func layouts():
 		app.game.tick([])
 	await frame()
 	check(app.popup == "" and app.game.s.f[app.me].hand.size() == 3,"New cards attract attention without taking input")
-	await snap("offer")
+	await capture_frame("offer")
 	await button("cards")
-	await snap("cards")
+	await capture_frame("cards")
 	# Simulate two successive drafts that happen to show the same card in
 	# the same position. Releasing the pointer must not spend the new hand.
 	var old_hand: Array = p.hand.duplicate()
@@ -222,7 +335,7 @@ func layouts():
 		break
 	check(p.choices == old_picks + 1 and p.hand == old_hand and app.popup == "draft", "One gesture never consumes two deals")
 	await button("book")
-	await snap("collection")
+	await capture_frame("collection")
 	await key(KEY_ESCAPE)
 
 

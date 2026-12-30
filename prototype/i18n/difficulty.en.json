@@ -1,0 +1,7 @@
+{
+  "difficulty.label": "Difficulty",
+  "difficulty.easy": "Easy",
+  "difficulty.normal": "Normal",
+  "difficulty.easy_hint": "Bots raid towns from %s, capitals from %s.",
+  "difficulty.normal_hint": "Bots attack as soon as they are ready."
+}

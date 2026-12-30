@@ -105,6 +105,9 @@ func _loss():
 	var navy: Fleet = g.fleet
 	_dock(g, 0, W.SHIPYARD, 42, 35)
 	_dock(g, 1, W.SHIPYARD, 42, 40)
+	g.s.t = 50
+	if not _declare(g):
+		return
 	_step(g, navy)
 	if not check(navy.launch_extra(g, 0), "battle launch"):
 		return
@@ -114,12 +117,13 @@ func _loss():
 	g.s.f[1].cards[10] = 6
 	g.s.f[1].choices = 6
 	for ship in g.s.fleet:
-		ship.until = 3
+		ship.until = g.s.t + 2
 	_step(g, navy)
 	check(extra.hp == 0 and enemy.hp == 4 and extra.has("shot"), "extra ship fights and can sink")
 	check(navy.extra_count(g, 0) == 0, "wreck frees a berth immediately")
 	check(navy.valid(g.s.fleet, g, g.s.works), "sinking frame remains valid")
-	g.s.truce[g.edge(0, 1)] = g.s.t + 200
+	if not _peace(g):
+		return
 	for i in Fleet.REBUILD + 8:
 		_step(g, navy)
 	check(g.s.fleet.size() == 2 and navy._legs.size() == 2, "no free replacement")
@@ -158,6 +162,10 @@ func _formation():
 		_dock(g, 0, W.SHIPYARD, 237, 39)
 		_dock(g, 0 if mode == Fleet.ESCORT else 1, W.HARBOR, 42, 40)
 		g.s.f[0].naval = mode
+		if mode == Fleet.RAID:
+			g.s.t = 50
+			if not _declare(g):
+				return
 		_step(g, navy)
 		if not check(navy.launch_extra(g, 0), "dispatch two vessels around the peninsula"):
 			return

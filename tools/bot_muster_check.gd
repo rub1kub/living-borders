@@ -137,6 +137,10 @@ func support():
 	_dock(g, 1, W.SHIPYARD, 237, 43)
 	g.s.t += 2
 	g.fleet.tick(g)
+	check(g.s.fleet[0].hp == g.s.fleet[0].hull, "neutral ships do not trigger a battle")
+	check(g.act(0, g.TREATY, 1, g.treaties.WAR), "war declared before naval contact")
+	g.s.t += 2
+	g.fleet.tick(g)
 	check(g.s.fleet[0].hp < g.s.fleet[0].hull, "opposing ships in contact")
 	g.planner._muster(g, 0, AI.PILOT)
 	check(p.production[M.SHIP].quantity == 1 and p.w == 10 and p.gold == 2, "pay for a second hull")

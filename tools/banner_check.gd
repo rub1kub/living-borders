@@ -131,6 +131,8 @@ func close_view():
 	var source: int = g.adj[i][0]
 	g.s.who[source] = 1
 	app.me = 1
+	g.s.t = maxi(50, g.s.t)
+	check(g.act(1, g.TREATY, 0, g.treaties.WAR), "Declare before the capital changes hands")
 	g.finish({"f": 1, "a": source, "b": i, "kind": g.ATTACK, "power": 100, "units": 8, "end": g.s.t})
 	await frame()
 	check(g.s.who[i] == 1 and not g.alive(0) and app.sea.flag_at(fly) == -1, "Fallen castle removed")

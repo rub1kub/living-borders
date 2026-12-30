@@ -2,16 +2,6 @@ extends "defence_input.gd"
 ## Reproduce a finished defence while the next wave is still marching.
 ## --silent --shots [--small] [--english] saves no data in the player profile.
 
-func snap(label: String):
-	if "--shots" not in OS.get_cmdline_user_args() or DisplayServer.get_name() == "headless":
-		return
-	await frame()
-	await RenderingServer.frame_post_draw
-	var folder := OS.get_environment("TEMP").path_join("Godot_Isles")
-	DirAccess.make_dir_recursive_absolute(folder)
-	check(root.get_texture().get_image().save_png(folder.path_join(label + ".png")) == OK, "Saved " + label)
-
-
 func route_preview():
 	var g = app.game
 	var me: int = app.me
@@ -21,11 +11,11 @@ func route_preview():
 	var funds := [g.s.f[me].g, g.s.f[me].w]
 	await button("army")
 	await button("alert" + str(rival))
-	await snap("distant")
+	await capture_frame("distant")
 	if not check(app.selected == rival and visible_button("bridgehead"), "No false attack on a distant town"):
 		return
 	await button("bridgehead")
-	await snap("bridgehead")
+	await capture_frame("bridgehead")
 	check(app.builder.active and app.builder.point.is_finite() and not app.builder.offer.err,
 		"Show a supplied place on the way to the rival")
 	check(not g.s.jobs and funds == [g.s.f[me].g, g.s.f[me].w], "Preview only, no spending")
@@ -68,36 +58,36 @@ func run():
 	g.s.next = 240
 	check(g.act(3, Game.ATTACK, 1), "First approach")
 	await frame()
-	await snap("incoming")
+	await capture_frame("incoming")
 	await button("army")
-	await snap("mobilize")
+	await capture_frame("mobilize")
 	await button("close")
 	await button("rally1")
 	var march: Dictionary = g.job_at(1)
 	await advance(g, march.clash)
 	check(g.act(1, Game.ATTACK, 2), "Another city under attack")
-	await snap("clash")
+	await capture_frame("clash")
 	await advance(g, march.end)
 	check(g.s.who[1] == 0 and visible_button("alert2"),"Other town has priority over a result")
 	check(not visible_button("battle_report"), "Incoming orders suppress old reports")
-	await snap("overlap")
+	await capture_frame("overlap")
 	await button("rally2")
 	await advance(g, g.job_at(2).end)
-	await snap("outcome")
+	await capture_frame("outcome")
 	check(visible_button("battle_report") and not "·" in app.notice and not str(p.reports[0].defence) in app.notice,
 			"Only the battle result on the map")
 	await button("battle_report")
 	check(app.popup == "army","Result opens the list of past battles")
 	check(p.reports[0].initial_defence + 2 == p.reports[0].defence, "The report explains the change after mobilisation")
-	await snap("past")
+	await capture_frame("past")
 	await button("record_0")
-	await snap("archive")
+	await capture_frame("archive")
 	await button("army_fronts")
-	await snap("overview")
+	await capture_frame("overview")
 	await button("army_details")
-	await snap("detail")
+	await capture_frame("detail")
 	await button("army_produce")
-	await snap("facilities")
+	await capture_frame("facilities")
 	check(visible_button("muster_build_0"), "Barracks offered on an empty production line")
 	var barracks := {"kind":Game.Works.BARRACKS,"pos":g.positions[0]+Vector2(4,0),"home":0,"f":0,"start":0,"end":1,"launch":g.positions[0]}
 	var wallet := [p.gold, p.w, p.g]
@@ -113,11 +103,11 @@ func run():
 	offline.pos += Vector2(29, 9)
 	g.s.works.append(offline)
 	await frame()
-	await snap("isolated")
+	await capture_frame("isolated")
 	barracks.end = g.s.t + 7
 	g.s.works.append(barracks)
 	await frame()
-	await snap("underway")
+	await capture_frame("underway")
 	await key(KEY_B)
 	check(app.popup == "" and app.builder.picked == g.s.works.size() - 1 and not app.builder.active,
 			"Focus the supplied construction site before the disconnected one")
@@ -143,24 +133,24 @@ func run():
 	check(p.production[0].quantity == 1 and p.gold == gold - 1, "Manual order charged once")
 	await button("muster_auto_0")
 	check(p.production[0].repeat, "Automatic orders explicitly enabled")
-	await snap("training")
+	await capture_frame("training")
 	await button("muster_cancel_0")
 	check(not p.production[0].repeat and p.gold == gold, "Cancel stops repeat and refunds the order")
 	g.s.works.pop_back()
 	# Simulate clicking the previous frame's line as a supplied building is lost.
 	await button("muster_line_1")
 	check(app.army.line == 1 and visible_button("muster_build_1"), "The clicked artillery row stays put when a building disappears")
-	await snap("artillery")
+	await capture_frame("artillery")
 	await button("muster_line_2")
 	check(app.army.line == 2 and visible_button("muster_build_2"), "Shipyard placement follows the selected line")
-	await snap("ship")
+	await capture_frame("ship")
 	await button("close")
 	app.look_at_site(3)
 	await frame()
-	await snap("offence")
+	await capture_frame("offence")
 	await key(KEY_ESCAPE)
 	await button("stock")
-	await snap("wallet")
+	await capture_frame("wallet")
 	await button("close")
 	for i in 112:
 		g.tick([])
@@ -168,15 +158,15 @@ func run():
 	g.s.f[0].guard = false
 	g.start_job(1, g.ATTACK, g.capital(0), 0, {"a": g.capital(1), "time":14, "u":4, "power":100}, true)
 	await advance(g,g.s.t + 14)
-	await snap("defeat")
+	await capture_frame("defeat")
 	if check(app.page == "result" and visible_button("recap"),"History from the result"):
 		await button("recap")
 		check(app.menu.history.open and not app.recap.saved and app.recap.ended,"History opens without saving")
-		await snap("history")
+		await capture_frame("history")
 		await button("metric_1")
 		await click(app.menu.history.chart.get_center())
 		check(app.menu.history.metric == 1 and app.menu.history.sample < app.recap.samples.size()-1,"Historic gold amount on chart")
-		await snap("gold")
+		await capture_frame("gold")
 		if app.recap.events.size() > 4:
 			await button("recap_next")
 			check(app.menu.history.page == 1, "Older events available")

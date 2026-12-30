@@ -15,6 +15,7 @@ const NEIGHBOURS := [
 const OWN := Color("f2c772")
 const FRIEND := Color("70d6aa")
 const PEACE := Color("79bada")
+const NEUTRAL := Color("bbb7c3")
 const RIVAL := Color("e48b74")
 var mode := WORLD
 var resource := 0
@@ -38,8 +39,10 @@ func sync(sea):
 				colors[f] = OWN
 			elif g.allied(app.me, f) or g.treaties.alliance(g, app.me, f):
 				colors[f] = FRIEND
+			elif g.peace(app.me, f):
+				colors[f] = PEACE
 			else:
-				colors[f] = PEACE if g.peace(app.me, f) else RIVAL
+				colors[f] = RIVAL if g.at_war(app.me, f) else NEUTRAL
 	if _last_mode != current or _palette != colors or _last_world != g.get_instance_id():
 		_palette = colors
 		_last_mode = current
@@ -125,12 +128,13 @@ func menu(a):
 
 func legend(a):
 	if mode == PACTS:
-		var r := Rect2(a.size.x * .5 - 277, a.size.y - 141, 554, 44)
+		var r := Rect2(a.size.x * .5 - 298, a.size.y - 141, 596, 44)
+		var keys := ["view.key0", "view.key1", "view.key2", "diplomacy.neutral", "envoy.war"]
 		a.panel(r)
-		for i in 4:
-			var x := r.position.x + 16 + i * 135
-			a.draw_circle(Vector2(x, r.get_center().y), 5., [OWN, FRIEND, PEACE, RIVAL][i])
-			a.text_at(x + 13, r.position.y + 28, L.t("view.key" + str(i)), 16, a.BONE, a.bold, 0, 106)
+		for i in keys.size():
+			var x := r.position.x + 16 + i * 116
+			a.draw_circle(Vector2(x, r.get_center().y), 5., [OWN, FRIEND, PEACE, NEUTRAL, RIVAL][i])
+			a.text_at(x + 13, r.position.y + 28, L.t(keys[i]), 16, a.BONE, a.bold, 0, 96)
 	elif mode != WORLD:
 		var line := L.t("view." + LABELS[mode] + "_key")
 		if mode == FRONTS:
@@ -267,8 +271,7 @@ func _targets(g, me: int) -> Dictionary:
 	if me < 0 or not g.alive(me) or g.s.winner >= 0:
 		return legal
 	for i in g.reach(me):
-		var f: int = g.s.who[i]
-		if f == me or (f < 0 and i != g.BEACON) or (f >= 0 and g.peace(me, f)) or g.job_at(i):
+		if not g.can_march(me, i) or g.job_at(i):
 			continue
 		var march: Dictionary = g.rate(me, i, g.ATTACK)
 		if march.err and g.s.f[me].u >= 3:

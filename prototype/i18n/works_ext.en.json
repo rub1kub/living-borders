@@ -10,15 +10,14 @@
   "works.keep_wait": "Tier III in %d s",
   "works.market": "Market",
   "works.mine": "Mine",
-  "works.more": "More",
   "works.tip_academy": "+1 science per 15 s. Reaches the next era sooner.",
   "works.tip_barracks": "+2 army capacity, +1 squad every 30 s.",
   "works.tip_battery": "+2 town defence and +2 siege power from this town.",
   "works.tip_granary": "+4 food per 15 s. Stores 12 more food.",
-  "works.tip_harbor": "Merchant crews bring gold. Build on the coast.",
+  "works.tip_harbor": "Traders deliver gold after each round trip.",
   "works.tip_highland": "Highlands yield +5 gold every 15 s.",
   "works.tip_market": "+2 gold per 15 s. Stores 12 more gold.",
-  "works.tip_mine": "+3 gold per 15 s, +5 in highlands.",
-  "works.tip_shipyard": "Warship, free crossings and +1 food per 15 s.",
-  "works.tip_store": "+3 timber per 15 s. Stores 12 more timber and 6 more food."
+  "works.tip_mine": "+3 gold per 15s, or +5 near a highland town.",
+  "works.tip_shipyard": "Warship, free crossings and +1 food per 15s.",
+  "works.tip_store": "+3 wood per 15s. Stores 12 more wood and 6 more food."
 }

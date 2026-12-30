@@ -98,7 +98,7 @@ static func _schedule(v: Dictionary) -> Array:
 static func _specialization(game, i: int, f: int) -> int:
 	for neighbor in game.adj[i]:
 		var owner: int = game.s.who[neighbor]
-		if owner >= 0 and owner != f and not game.peace(f, owner):
+		if owner >= 0 and owner != f and game.at_war(f, owner):
 			return 3
 	return 1 if game.is_crop(i) else 2
 

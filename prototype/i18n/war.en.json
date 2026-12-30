@@ -1,0 +1,18 @@
+{
+  "event.war": "{0} declares war on {1}",
+  "war.ally": "An allied town",
+  "war.attack": "%s  ·  %s",
+  "war.compare": "Power %d   Defence %d   %ds",
+  "war.declared": "%s declares war on you",
+  "war.how": "Capture a town",
+  "war.legacy": "The host chooses the starting town",
+  "war.locate": "View town",
+  "war.neutral": "Declare war on %s first",
+  "war.neutral_land": "Their land. Declare war and take the town.",
+  "war.no_link": "No route from this town",
+  "war.several": "At war with you — %s",
+  "war.steps": "After 00:50, select a rival town and declare war. Drag from your town to the target. Win the battle to take the town and nearby land.",
+  "war.supply": "This town is cut off from your capital",
+  "war.survey": "Only unclaimed land will join you",
+  "war.truce": "A truce is in force"
+}

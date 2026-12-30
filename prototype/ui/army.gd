@@ -3,7 +3,9 @@ extends "dialog_layout.gd"
 const L = preload("res://i18n/catalog.gd")
 const Muster = preload("res://muster.gd")
 const ROWS := 3
-const WIDTH := 640
+const WIDTH := 520.
+const PAD := 18.
+const INNER := WIDTH - 2 * PAD
 const TABS := ["army.title", "army.muster", "army.archive"]
 const ACTIONS := ["army_fronts", "army_produce", "army_history"]
 const LINES := ["muster.squad", "muster.artillery", "muster.ship"]
@@ -115,26 +117,65 @@ func _rival(g, me: int) -> int:
 	return -1
 
 
-func _header(b: Rect2):
-	var y := b.position.y + 12.
-	var x := b.position.x + 20.
+# The three tabs double as the heading. Their positions never depend on the
+# selected line, the number of reports or the availability of a building.
+func _header(height: float) -> Vector2:
+	var b := side(app, "", WIDTH, height)
+	var start := b.position + Vector2(PAD, 10)
+	var w := (WIDTH - PAD - 81.) / TABS.size()
 	for i in TABS.size():
-		var area := Rect2(x + i * 178, y, 174, 47)
-		var hot := target(area, ACTIONS[i])
-		var tint: Color = app.GOLD if i == tab else app.BONE if hot else app.LOW
-		center(area.get_center().x, y + 31, L.t(TABS[i]), 22, tint, app.bold, 162)
-		if i == tab or hot:
-			draw_line(area.position + Vector2(25, 46), area.end - Vector2(25, 1), tint, 2.)
+		var r := Rect2(start.x + i * (w + 6), start.y, w, 44)
+		var tint := _choice(r, ACTIONS[i], i == tab)
+		center(r.get_center().x, start.y + 29, L.t(TABS[i]), 20, tint, app.bold, w - 12)
+	return b.position + Vector2(PAD, 66)
 
 
-func _pages(x: float, y: float, count: int):
-	var pages := maxi(1, ceili(float(count) / ROWS))
-	page = clampi(page, 0, pages - 1)
+func _choice(r: Rect2, key: String, active: bool) -> Color:
+	var hot := target(r, key)
+	app.draw_rect(box(r), Color("394a42") if active else Color("28454a") if hot else Color("1b353e"))
+	return app.GOLD if active else app.BONE
+
+
+# Reserve two lines before letting the shared text renderer fit a long label.
+func _caption(area: Rect2, value: String, size: int, tint: Color, face: Font):
+	var physical: float = app.get_viewport_transform().y.y
+	var pixels := maxi(10, app.font_pixels(size * scale, physical))
+	var limit := floori(area.size.x * scale * physical)
+	var middle := area.get_center().y + size * .34
+	if face.get_string_size(value, 0, -1, pixels).x > limit:
+		var cut := value.find(" · ")
+		if cut < 0:
+			# Keep amounts with their unit and prefer a complete clause.
+			var end := maxi(value.rfind(". "), value.rfind(", ")) + 1
+			if end > value.length() * .32 and end < value.length() * .68:
+				cut = end
+		if cut < 0:
+			var mid := value.length() >> 1
+			var left := value.rfind(" ", mid)
+			var right := value.find(" ", mid)
+			cut = left if right < 0 or (left > 0 and mid - left <= right - mid) else right
+		if cut > 0:
+			var gap := area.size.y * .20
+			var second := value.substr(cut + 1).trim_prefix("·").strip_edges()
+			text_at(area.position.x, middle - gap, value.left(cut).strip_edges(), size, tint, face, 0, area.size.x)
+			text_at(area.position.x, middle + gap, second, size, tint, face, 0, area.size.x)
+			return
+	text_at(area.position.x, middle, value, size, tint, face, 0, area.size.x)
+
+
+func _pages(x: float, y: float, pages: int):
 	if pages <= 1:
 		return
-	btn(Rect2(x, y, 42, 40), "army_prev", "‹", false, 25, page == 0)
-	center(x + 91, y + 27, "%d / %d" % [page + 1, pages], 17, app.BONE, app.bold, 90)
-	btn(Rect2(x + 140, y, 42, 40), "army_next", "›", false, 25, page == pages - 1)
+	center(x + 87, y + 29, "%d / %d" % [page + 1, pages], 17, app.BONE, app.bold, 78)
+	for prev in [true, false]:
+		var r := Rect2(x if prev else x + 130, y, 44, 44)
+		var disabled: bool = page == 0 if prev else page == pages - 1
+		var hot := target(r, "block" if disabled else "army_prev" if prev else "army_next")
+		app.draw_rect(box(r), Color("28454a") if hot and not disabled else Color("1b353e"))
+		var c := r.get_center() - Vector2(2, 2)
+		for i in range(-2, 3):
+			var offset := Vector2((absi(i) - 1) * (4 if prev else -4), i * 4)
+			app.draw_rect(box(Rect2(c + offset, Vector2(4, 4))), app.LINE if disabled else app.BONE)
 
 
 func _order_row(x: float, y: float, j: Dictionary):
@@ -147,13 +188,12 @@ func _order_row(x: float, y: float, j: Dictionary):
 	var clock := L.t("army.approach") % until if until > 0 else L.t("army.fighting") % (j.end - g.s.t)
 	var place: String = L.t("battle.capital") if incoming and j.b == g.capital(app.me) else g.title(j.b)
 	var title := L.t("army.incoming" if incoming else "army.sending") % place
-	var r := Rect2(x, y, WIDTH - 48, 52)
-	var hot := target(r, "alert" + str(j.b))
-	if hot:
-		panel(r, Color("233d40"), app.LOW, 4, false)
-	icon("guard" if incoming else "attack", x + 18, y + 26, 26)
-	text_at(x + 41, y + 33, title, 19, color, app.bold, 0, 345)
-	text_at(r.end.x - 8, y + 33, clock, 18, app.BONE, app.body, 2, 175)
+	var r := Rect2(x, y, INNER, 56)
+	if target(r, "alert" + str(j.b)):
+		app.draw_rect(box(r), Color("233d40"))
+	icon("guard" if incoming else "attack", x + 18, y + 28, 28)
+	_caption(Rect2(x + 42, y, INNER - 218, 56), title, 18, color, app.bold)
+	text_at(r.end.x - 6, y + 34, clock, 17, app.BONE, app.body, 2, 160)
 
 
 func _reserve(x: float, y: float):
@@ -170,88 +210,106 @@ func _reserve(x: float, y: float):
 	if bell:
 		fields.append([L.t("army.bell_in") % (30 - g.s.t % 30), L.t("army.free") % bell])
 	for pair in fields:
-		text_at(x, y, pair[0], 17, app.BONE, app.bold, 0, 184)
-		text_at(x + 196, y, pair[1], 17, app.LOW, app.body, 0, WIDTH - 246)
-		y += 30
+		_caption(Rect2(x + 6, y, 165, 54), pair[0], 17, app.BONE, app.bold)
+		_caption(Rect2(x + 182, y, INNER - 188, 54), pair[1], 17, app.LOW, app.body)
+		y += 54
 
 
-func _overview(jobs: Array):
+func _overview(jobs: Array, pages: int):
 	var g = app.game
 	var p = g.s.f[app.me]
 	var away := 0
 	for j in jobs:
 		if j.f == app.me:
 			away += j.units
-	var rows := maxi(1, mini(ROWS, jobs.size()))
-	var height := 216 + rows * 52
+	var rows := clampi(jobs.size() - page * ROWS, 1, ROWS)
+	var extra := (162 if g.recruits(app.me) else 108) if details else 0
+	var origin := _header(66 + 80 + extra + rows * 56 + 74)
+	var x := origin.x
+	var y := origin.y
+	var more := target(Rect2(x, y, INNER - 184, 76), "army_details")
+	var tint: Color = app.GOLD if more or details else app.BONE
+	icon("guard", x + 19, y + 22, 32)
+	text_at(x + 44, y + 29, L.t("army.spare") % [p.u, g.cap(app.me)], 21, tint, app.bold, 0, INNER - 260)
+	text_at(x + 44, y + 59, L.t("army.count_away") % away, 18, app.LOW, app.body, 0, INNER - 238)
+	for i in 3:
+		var offset := (2 - i) if details else i
+		app.draw_rect(box(Rect2(x + INNER - 217 + i * 4, y + 16 + offset * 4, 20 - i * 8, 4)), tint)
+	_pages(x + INNER - 174, y + 15, pages)
+	if pages == 1:
+		btn(Rect2(x + INNER - 174, y + 15, 174, 46), "home", L.t("army.home"), false, 17)
+	y += 80
 	if details:
-		height += 119 if g.recruits(app.me) else 89
-	var b := popup(app, "", WIDTH, height)
-	_header(b)
-	var x := b.position.x + 24.
-	var y := b.position.y + 97.
-	var more := target(Rect2(x, y - 29, 244, 43), "army_details")
-	icon("guard", x + 16, y - 7, 29)
-	text_at(x + 41, y, L.t("army.spare") % [p.u, g.cap(app.me)], 21, app.GOLD if more or details else app.BONE, app.bold, 0, 192)
-	text_at(x + 245, y, L.t("army.count_away") % away, 19, app.LOW, app.body, 0, 162)
-	_pages(b.end.x - 206, y - 27, jobs.size())
-	if jobs.size() <= ROWS:
-		var home := target(Rect2(b.end.x - 188, y - 28, 164, 44), "home")
-		text_at(b.end.x - 27, y, L.t("army.home"), 17, app.BONE if home else app.GOLD, app.body, 2, 153)
-	if details:
-		_reserve(x, y + 37)
-		y += 119 if g.recruits(app.me) else 89
-	y += 17
+		_reserve(x, y)
+		y += extra
 	if jobs.is_empty():
 		var label := L.t("army.peace") % (50 - g.s.t) if g.s.t < 50 else L.t("army.quiet")
-		text_at(x + 41, y + 32, label, 18, app.LOW, app.body, 0, 465)
+		text_at(x + 6, y + 34, label, 18, app.LOW, app.body, 0, INNER - 12)
 	for i in mini(rows, jobs.size() - page * ROWS):
-		_order_row(x, y + i * 52, jobs[page * ROWS + i])
-	var bottom := b.end.y - 70.
-	var toggle := Rect2(x, bottom, 265, 48)
-	var hot := target(toggle, "guard")
-	var tint: Color = app.MINT if p.guard else app.LOW
-	if hot:
-		panel(toggle, Color("294442"), app.LINE, 4, false)
-	panel(Rect2(x + 6, bottom + 14, 37, 20), tint if p.guard else app.INK, tint, 6, false)
-	draw_circle(Vector2(x + (33 if p.guard else 16), bottom + 24), 6., app.INK if p.guard else app.LOW)
-	text_at(x + 54, bottom + 31, L.t("army.guard_yes" if p.guard else "army.guard_no"), 18, tint, app.bold, 0, 206)
+		_order_row(x, y + i * 56, jobs[page * ROWS + i])
+	var bottom := y + rows * 56 + 8
+	var toggle := Rect2(x, bottom, INNER - 208, 50)
+	if target(toggle, "guard"):
+		app.draw_rect(box(toggle), Color("294442"))
+	var guard: Color = app.MINT if p.guard else app.LOW
+	app.draw_rect(box(Rect2(x + 6, bottom + 15, 38, 20)), guard if p.guard else app.LINE)
+	app.draw_rect(box(Rect2(x + (27 if p.guard else 9), bottom + 18, 14, 14)), app.INK if p.guard else app.BONE)
+	text_at(x + 54, bottom + 32, L.t("army.guard_yes" if p.guard else "army.guard_no"), 18, guard, app.bold, 0, toggle.size.x - 58)
 	var rival := _rival(g, app.me)
 	if rival >= 0:
-		btn(Rect2(b.end.x - 246, bottom, 222, 48), "alert" + str(rival), L.t("army.rival"), false, 18)
+		btn(Rect2(x + INNER - 198, bottom, 198, 50), "alert" + str(rival), L.t("army.rival"), false, 18)
 
 
-func _history(reports: Array):
-	var rows := maxi(1, mini(ROWS, reports.size()))
-	if expanded not in reports:
+func _report_details(x: float, y: float, record: Dictionary):
+	_caption(Rect2(x, y, INNER - 20, 54), app.combat.reason(app, record), 18, app.BONE, app.body)
+	var losses: String = app.combat.losses(app, record)
+	if losses.is_empty():
+		return
+	# The last clause is gold. Keep its full amount separate from the unit counts.
+	var cut := losses.rfind("·") if record.get("loot", 0) else -1
+	if cut > 0:
+		icon("gold", x + 12, y + 98, 24)
+		var color: Color = app.GOLD if record.attacker == app.me else app.RED
+		text_at(x + 32, y + 104, losses.substr(cut + 1).strip_edges(), 18, color, app.bold, 0, INNER - 52)
+		losses = losses.left(cut).strip_edges()
+	text_at(x, y + 74, losses, 17, app.LOW, app.body, 0, INNER - 20)
+
+
+func _history(reports: Array, pages: int):
+	var first := page * ROWS
+	var rows := clampi(reports.size() - first, 1, ROWS)
+	var more := pages > 1
+	var extra := 0
+	var selected := reports.find(expanded) if expanded else -1
+	if selected < first or selected >= first + rows:
 		expanded = {}
-	var more := reports.size() > ROWS
-	var height := 105 + 54 * rows + (60 if expanded else 0) + (45 if more else 0)
-	var b := popup(app, "", WIDTH, height)
-	_header(b)
-	var x := b.position.x + 24.
-	var y := b.position.y + 73.
-	_pages(b.get_center().x - 91, b.end.y - 56, reports.size())
+		selected = -1
+	if expanded:
+		extra = 58 if not expanded.has("units") else 120 if expanded.get("loot", 0) else 88
+	var origin := _header(66 + (52 if more else 0) + 68 * rows + extra + 14)
+	var x := origin.x
+	var y := origin.y
+	_pages(x + (INNER - 174) * .5, y, pages)
+	if more:
+		y += 52
 	if reports.is_empty():
-		center(b.get_center().x, y + 36, L.t("army.no_history"), 19, app.LOW, app.body, WIDTH - 56)
+		center(x + INNER * .5, y + 40, L.t("army.no_history"), 19, app.LOW, app.body, INNER - 12)
 	for i in mini(rows, reports.size() - page * ROWS):
 		var index := page * ROWS + i
 		var record: Dictionary = reports[index]
 		var tint: Color = app.LOW
 		if not record.has("cause"):
 			tint = app.MINT if (record.attacker == app.me) == record.won else app.RED
-		var area := Rect2(x, y, WIDTH - 166, 50)
-		var hot := target(area, "record_" + str(index))
-		if hot or record == expanded:
-			panel(area, Color("1a353d"), app.LINE, 4, false)
-		text_at(x + 10, y + 32, app.fmt(record.time), 17, app.LOW, app.body, 0, 67)
-		text_at(x + 85, y + 32, app.combat.result(app, record), 19, tint, app.bold, 0, 381)
-		btn(Rect2(b.end.x - 130, y + 3, 106, 44), "alert" + str(record.target), L.t("army.on_map"), false, 16)
-		if record == expanded:
-			text_at(x + 10, y + 73, app.combat.reason(app, record), 18, app.BONE, app.body, 0, WIDTH - 70)
-			text_at(x + 10, y + 99, app.combat.losses(app, record), 17, app.LOW, app.body, 0, WIDTH - 70)
-			y += 60
-		y += 54
+		var area := Rect2(x, y, INNER - 114, 64)
+		if target(area, "record_" + str(index)) or index == selected:
+			app.draw_rect(box(area), Color("1a353d"))
+		text_at(x + 6, y + 38, app.fmt(record.time), 17, app.LOW, app.body, 0, 64)
+		_caption(Rect2(x + 80, y + 4, area.size.x - 86, 56), app.combat.result(app, record), 18, tint, app.bold)
+		btn(Rect2(x + INNER - 106, y + 8, 106, 48), "alert" + str(record.target), L.t("army.on_map"), false, 16)
+		y += 68
+		if index == selected:
+			_report_details(x + 10, y, record)
+			y += extra
 
 
 # Prefer a site that will actually start producing, then a broken supply line.
@@ -293,70 +351,71 @@ func _production():
 	var limit := Muster.limit_of(g, f, line, facilities)
 	# A building may finish between mouse-down and release. Keep all three
 	# lines in place, regardless of whether a queue is available.
-	var b := popup(app, "", WIDTH, 354)
-	_header(b)
-	var x := b.position.x + 21.
-	var y := b.position.y + 83.
+	var origin := _header(492 if facilities else 420)
+	var x := origin.x
+	var y := origin.y
+	var w := (INNER - 12.) / LINES.size()
 	for i in LINES.size():
-		var r := Rect2(x, y + i * 75, 206, 66)
-		var hot := target(r, "muster_line_" + str(i))
-		if i == line or hot:
-			panel(r, Color("243e42"), app.GOLD if i == line else app.LINE, 4, false)
-		app.sea.structures.icon(app, Muster.PLANTS[i], point(r.position + Vector2(27, 32)), 39. * scale)
+		var r := Rect2(x + i * (w + 6), y, w, 112)
+		var tint := _choice(r, "muster_line_" + str(i), i == line)
 		var q: Dictionary = player.production[i]
-		var item := L.t(LINES[i])
 		var clock: bool = i != line and q.quantity > 0 and q.end > g.s.t
-		text_at(x + 53, r.position.y + (28 if clock else 40), item, 18, app.GOLD if line == i else app.BONE, app.bold, 0, 145)
+		var cx := r.get_center().x
+		var cy := y + 36
+		app.sea.structures.icon(app, Muster.PLANTS[i], point(Vector2(cx, cy)), 48. * scale)
+		center(cx, cy + 41, L.t(LINES[i]), 18, tint, app.bold, w - 10)
 		if clock:
-			text_at(x + 53, r.position.y + 52, app.fmt(q.end - g.s.t), 16, app.MINT, app.body, 0, 140)
-	x += 226.
-	var width := WIDTH - 270.
+			center(cx, y + 99, app.fmt(q.end - g.s.t), 16, app.MINT, app.body, w - 10)
+	y += 130
 	var id := str(line)
 	var title := L.t("muster.primary" if line == Muster.SHIP else "muster.count") % [ready, limit]
 	if not facilities:
 		title = L.t(Muster.Works.NAMES[plant])
-	text_at(x, y + 27, title, 21, app.BONE, app.bold, 0, width)
-	wrap_text(x, y + 57, L.t("muster.how" + id), width, 17, app.LOW, 23)
+	text_at(x + 4, y + 24, title, 21, app.BONE, app.bold, 0, INNER - 8)
+	_caption(Rect2(x + 4, y + 34, INNER - 8, 56), L.t("muster.how" + id), 18, app.LOW, app.body)
+	y += 120
 	if not facilities:
 		var existing := _inactive_plant(g, f, plant)
 		if existing < 0:
-			_price(x, y + 134, width, Muster.Works.GOLD[plant], Muster.Works.COST[plant],
+			_price(x + 4, y, INNER - 8, Muster.Works.GOLD[plant], Muster.Works.COST[plant],
 					false, Muster.Works.duration(g, f, plant))
 		else:
 			var work: Dictionary = g.s.works[existing]
 			var left: int = work.end - g.s.t
 			var linked := Muster.Works.supplied(g, work, f)
 			var status := L.t("muster.underway") % left if linked and left > 0 else L.t("muster.link")
-			text_at(x, y + 141, status, 17, app.MINT if linked else app.GOLD, app.body, 0, width)
+			text_at(x + 4, y + 7, status, 18, app.MINT if linked else app.GOLD, app.body, 0, INNER - 8)
 		var action := L.t("muster.place" if existing < 0 else "army.on_map")
-		btn(Rect2(x, y + 167, width, 51), "muster_build_" + id, action, true, 18)
+		btn(Rect2(x, y + 36, INNER, 52), "muster_build_" + id, action, true, 18)
 		return
 	var material: int = Muster.FOOD[line] if Muster.FOOD[line] else Muster.WOOD[line]
-	_price(x, y + 115, width, Muster.GOLD[line], material, Muster.FOOD[line] > 0, Muster.SECONDS[line])
+	_price(x + 4, y, INNER - 8, Muster.GOLD[line], material, Muster.FOOD[line] > 0, Muster.SECONDS[line])
 	var full: bool = queue.quantity >= mini(limit - ready, Muster.MAX_QUEUE)
 	var poor := not Muster.affordable(player, line)
 	var label := L.t("muster.full" if full else "muster.missing" if poor else "muster.add")
-	btn(Rect2(x, y + 146, 192, 50), "muster_add_" + id, label, not full and not poor, 18, full or poor)
+	btn(Rect2(x, y + 36, 248, 52), "muster_add_" + id, label, not full and not poor, 18, full or poor)
 	var auto_label := L.t("muster.loop_on" if queue.repeat else "muster.loop_off")
-	btn(Rect2(x + 203, y + 146, width - 203, 50), "muster_auto_" + id, auto_label, queue.repeat, 16)
-	y = b.end.y - 58.
+	btn(Rect2(x + 258, y + 36, INNER - 258, 52), "muster_auto_" + id, auto_label, queue.repeat, 18)
+	y += 100
 	if queue.quantity:
 		var time: int = queue.end - g.s.t
 		var status := L.t("muster.queue") % [queue.quantity, time] if time > 0 else L.t("muster.await") % queue.quantity
-		text_at(b.position.x + 26, y + 28, status, 18, app.MINT, app.body, 0, WIDTH - 220)
-		btn(Rect2(b.end.x - 180, y, 156, 42), "muster_cancel_" + id, L.t("muster.cancel"), false, 17)
-	elif queue.repeat:
-		center(b.get_center().x, y + 28, L.t("muster.pause"), 17, app.LOW, app.body, WIDTH - 48)
+		_caption(Rect2(x + 4, y, INNER - 174, 58), status, 18, app.MINT, app.body)
+		btn(Rect2(x + INNER - 154, y + 5, 154, 48), "muster_cancel_" + id, L.t("muster.cancel"), false, 17)
 	else:
-		center(b.get_center().x, y + 28, L.t("muster.repeat_tip"), 17, app.LOW, app.body, WIDTH - 48)
+		var hint := L.t("muster.pause" if queue.repeat else "muster.repeat_tip")
+		center(x + INNER * .5, y + 36, hint, 17, app.LOW, app.body, INNER - 8)
 
 
 func draw(owner):
 	app = owner
-	match tab:
-		FRONTS:
-			_overview(_fronts(app.game, app.me))
-		PRODUCTION:
-			_production()
-		HISTORY:
-			_history(app.game.s.f[app.me].reports)
+	if tab == PRODUCTION:
+		_production()
+		return
+	var entries: Array = _fronts(app.game, app.me) if tab == FRONTS else app.game.s.f[app.me].reports
+	var pages := maxi(1, ceili(float(entries.size()) / ROWS))
+	page = clampi(page, 0, pages - 1)
+	if tab == FRONTS:
+		_overview(entries, pages)
+	else:
+		_history(entries, pages)

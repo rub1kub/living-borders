@@ -102,3 +102,17 @@ func popup(owner, heading: String, width: float, height: float) -> Rect2:
 	center(_center.x, b.position.y + 49, heading, 32, app.BONE, app.head, width - 150)
 	btn(Rect2(b.end.x - 61, b.position.y + 14, 44, 40), "esc" if menu else "close", "×", false, 25)
 	return b
+
+
+# In-match panels share the left edge, leaving the map, clock and both
+# bottom corners usable. Only the actual rectangle intercepts input.
+func side(owner, heading: String, width := 520., height := 590.) -> Rect2:
+	var b := fit(owner, Vector2(width, height), .73)
+	scale = minf(scale, minf((app.size.y - 188.) / height, (app.size.x * .46 - 16.) / width))
+	b.position += (Vector2(20, 86) - box(b).position) / scale
+	target(b, "block")
+	panel(b, Color("10242cfc"), app.LINE, 6)
+	if heading:
+		text_at(b.position.x + 22, b.position.y + 40, heading, 26, app.BONE, app.head, 0, width - 93)
+	btn(Rect2(b.end.x - 57, b.position.y + 10, 44, 42), "close", "×", false, 23)
+	return b
