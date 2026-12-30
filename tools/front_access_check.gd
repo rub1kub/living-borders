@@ -57,8 +57,14 @@ func road():
 	check(not access.allows(g, 0, 0, 5) and access.blocked_by(g, 0, 0, 5) == 4,
 		"A road to the rear is blocked by the closer garrison")
 	check(access.allows(g, 0, 0, 4), "The closer town can be attacked")
+	check(access.first_town(g, 0, 5) == -1, "No target shortcut before war")
+	s.t = 80
+	check(g.act(0, g.TREATY, 1, g.treaties.WAR) and access.first_town(g, 0, 5) == 4,
+		"Identify the actual town blocking the road")
+	check(access.first_town(g, 0, 4) == -1, "Do not redirect a legal order")
 	g.frontier.place(s, seam, 2)
 	check(access.open_ground(g, 0, 0, plot) == -1, "Direct placement cannot bypass foreign territory")
+	check(access.first_town(g, 0, 5) == -1, "Never suggest the same closed road through a third country")
 	check(not access.allows(g, 0, 0, 4), "One-cell foreign border blocks a march immediately")
 	check(access.blocked_by(g, 0, 0, 4) == g.capital(2), "Show the country holding the road")
 	s.who[4] = -1

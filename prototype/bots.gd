@@ -16,6 +16,7 @@ const WORK_DELAY := [96, 73, 86, 79]
 const WOOD_RESERVE := 10
 const RAID_FROM := [82, 140, 128, 105]
 const SIEGE_FROM := [135, 175, 160, 150]
+const REGROUP := 12
 # Solo only. Give both sides time to settle before early raids and capital attacks.
 const GENTLE_OPENING := 180
 const GENTLE_SIEGE := 480
@@ -89,10 +90,15 @@ func _distances(g, destination: int) -> PackedInt32Array:
 	return hops
 
 
-func _nearest(net: Array, hops: PackedInt32Array) -> int:
+func _nearest(g, f: int, net: Array, destination: int) -> int:
+	var hops := _distances(g, destination)
 	var remaining := hops.size()
 	for i in net:
 		remaining = mini(remaining, hops[i])
+	# A line on the atlas is not a landing. Allow at least one more
+	# step when a garrison or another country's land blocks the road.
+	if not gentle and remaining == 1 and destination != g.BEACON and g.route(f, destination) < 0:
+		return 2
 	return remaining
 
 
@@ -109,7 +115,7 @@ func _objective(g, f, m: Memory, net: Array, leader: int) -> int:
 		if gentle and g.s.t < GENTLE_SIEGE and not m.aggressors.has(enemy) and g.count(enemy) == 1:
 			continue
 		var city: int = g.capital(enemy)
-		var distance := _nearest(net, _distances(g, city))
+		var distance := _nearest(g, f, net, city)
 		var score: int = -12 * distance - 2 * g.defence(city)
 		if enemy == m.objective:
 			score += 18
@@ -217,8 +223,10 @@ func _muster(g, f: int, style: int):
 	for i in g._network(f).nearby:
 		if s.who[i] < 0 or s.who[i] == f or g.peace(f, s.who[i]):
 			continue
-		front = true
 		var a: int = g.route(f, i)
+		if a < 0:
+			continue
+		front = true
 		if not siege and not p.artillery and i != g.BEACON and g.defence(i) >= 6:
 			siege = g.rate(f, i, g.ATTACK).u >= 5
 		if g.cross(a, i) and not g.iced(a, i) and Works.active(g, a, Works.SHIPYARD):
@@ -472,7 +480,8 @@ func _recall(g, f, m: Memory):
 				delay += 24
 			if not g.s.beacon and site == g.capital(owner):
 				m.siege_until = g.s.t + 150
-			m.failures[site] = {"enemy": owner, "origin": raid.origin, "retry": g.s.t + delay}
+			m.failures[site] = {"enemy": owner, "origin": raid.origin,
+				"regroup": raid.end + REGROUP, "retry": g.s.t + delay}
 	for site in m.failures.keys():
 		var loss = m.failures[site]
 		if g.s.who[site] != loss.enemy or g.s.t > loss.retry + 60:
@@ -515,7 +524,7 @@ func _plan(g, f, style, m: Memory):
 	var target := -1 if s.beacon else _objective(g, f, m, net, leader)
 	var destination: int = g.BEACON if s.beacon else g.capital(target)
 	var hops := _distances(g, destination) if destination >= 0 else PackedInt32Array()
-	var remaining := _nearest(net, hops) if destination >= 0 else 0
+	var remaining := _nearest(g, f, net, destination) if destination >= 0 else 0
 	var advantage = wide and target >= 0 and net.size() >= 20 and net.size() * 4 > g.count(target) * 5
 	var campaign: bool = wide and net.size() >= 12 and (
 		(target >= 0 and s.t >= CAMPAIGN_FROM) or _open_route(g, m)
@@ -741,6 +750,22 @@ func _plan(g, f, style, m: Memory):
 			var prediction = g.forecast(i, price.power, s.t + price.time)
 			if not prediction.wins:
 				continue
+			if not gentle and not critical and i != g.BEACON:
+				var outpost: bool = i != g.capital(owner)
+				# A second road does not make the same town a fresh target.
+				# Only a decisive siege can interrupt regrouping.
+				if setback and s.t < setback.regroup and (outpost or prediction.militia):
+					continue
+				if outpost and not campaign:
+					# Keep two squads for a call-up instead of spending the last
+					# defenders on a remote skirmish. Compare public arrival odds.
+					if s.f[f].u - price.u < 2 and i not in g.adj[capital]:
+						continue
+					value += 5 * clampi(4 - prediction.defence, -2, 2)
+					# A new war or a raid easily turned back by militia is
+					# less attractive than a breakthrough on an active front.
+					if not g.at_war(f, owner) or prediction.militia:
+						value -= 12
 			# Resolve arrivals before the victory check, including a last-second capture.
 			if not holding and holder >= 0 and s.held + price.time > g.HOLD:
 				continue

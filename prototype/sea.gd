@@ -644,11 +644,16 @@ func roof_flag(p: Vector2, f: int, height := 8, lift := 0):
 
 
 func smoke(p):
-	for j in 6:
-		var t = fposmod(clock * .46 + j / 6. + p.x * .124, 1.)
-		var pos = p + Vector2(t * 6 + sin(11 * t + clock * 2.) * 1.4, -12 * t)
-		var s = 1 + floor(t * 2.7)
-		draw_rect(Rect2(pos.round(), Vector2(s, s)), Color(.94, .93, .77, .53 * (1. - t)))
+	if detail < .9:
+		return
+	var gust := Wind.wind(clock, map_data.seed, p)
+	var phase: float = clock * .42 + p.x * .124 + p.y * .093
+	for j in 5:
+		var age := fposmod(phase + j * .2, 1.)
+		var drift := age * (gust * (4. + age * 10.) + sin(phase * 3. - age * 8.))
+		var pos: Vector2 = p + Vector2(drift, -age * 12.)
+		var size := 1 + floori(age * 3.)
+		draw_rect(Rect2(pos.round(), Vector2(size + 1, size)), Color(.94, .93, .80, .43 * (1. - age)))
 
 
 func building(i, f, p):
@@ -995,9 +1000,12 @@ func _draw():
 		if app.page == "" and app.get("march") != null:
 			var base: int = app.march.source if app.march.source >= 0 else app.march_origin
 			if base >= 0:
-				origin = base if base in model.adj[active] and s.who[base] == app.me else -1
+				origin = base if (base in model.adj[active] and model._network(app.me).linked[base]
+					and model.front_access.allows(model, app.me, base, active)) else -1
 		if origin >= 0 and s.who[active] != app.me:
 			track(paths[path_id(origin, active)], origin, Color("ffdf87"), true)
+	if active >= 0 and not overview and app.get("combat") != null:
+		app.combat.preview_help(self, active)
 	moving.clear()
 	for j in s.jobs:
 		if j.a != j.b and j.kind != Game.ATTACK:
@@ -1050,6 +1058,8 @@ func _draw():
 	model.nomads.draw(self)
 	if app.options.day:
 		day.paint(self)
+	if not overview and app.options.life and detail >= .8 and parish.dusk < .75:
+		_flight(t)
 	siege_scene.paint(self)
 	battle.routes(self)
 	for j in s.jobs:
@@ -1061,14 +1071,27 @@ func _draw():
 		app.builder.preview(self)
 	if overview:
 		_draw_overview(s)
-		return
-	for k in 13 * world_scale if app.options.life and detail >= .6 else 0:
-		var pt = Vector2(
-			fposmod(t * 11 + k * 172, world_size.x + 180) - 80,
-			105 + sin(k * 3.31 + t * .3) * 11 + fposmod(k * 97, world_size.y - 195)
-		)
-		if not visible_world.has_point(pt):
+
+
+# A few staggered flocks glide during lulls. A leader and its followers
+# share one course but rest their wings on different beats.
+func _flight(t: float):
+	for k in 7 * world_scale:
+		var side := -1 if k % 3 == 1 else 1
+		var phase := t * .26 + k * 3.31
+		var x := fposmod(side * t * (10 + k % 5) + k * 271, world_size.x + 180) - 90
+		var y := 84 + sin(phase) * 16 + fposmod(k * 197, world_size.y - 161)
+		var lead := Vector2(x, y)
+		if not visible_world.has_point(lead):
 			continue
-		var y = round(sin(k * 6 + t * 5) * 2)
-		for v in [-1, 1]:
-			line(pt, pt + Vector2(v * 3, y), Color("fffaebd8"))
+		var plumage := Color("ffeecdcb") if k % 3 != 1 else Color("453f36b8")
+		for j in (3 if k % 3 == 0 else 1):
+			var p := (lead + Vector2(-side * j * 10, j * 5 + sin(phase * 2. + j) * 2)).round()
+			var beat := phase * 19. + j * 2.6
+			var flap := roundf(sin(beat) * 2.) if sin(phase * 2. + j) > -.32 else -1.
+			for wing in [-1, 1]:
+				var tip := p + Vector2(wing * 3, flap)
+				line(p, tip, plumage)
+				if detail > 2.:
+					line(tip, tip + Vector2(wing, 1), Color("3b4148aa"))
+			draw_rect(Rect2(p, Vector2(2, 1)), plumage)

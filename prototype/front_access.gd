@@ -13,6 +13,51 @@ func blocked_by(g, f: int, a: int, i: int) -> int:
 	return _contact(g, f, a, i).x
 
 
+# A map shortcut can point to a real front but never issue an order.
+# Walk back through the defender's own towns only. An unrelated colony
+# across a third country is not a way into the requested district.
+func first_town(g, f: int, goal: int) -> int:
+	if goal < 0 or goal >= g.positions.size() or goal == g.BEACON or not g.alive(f):
+		return -1
+	var other: int = g.s.who[goal]
+	if other < 0 or not g.at_war(f, other) or g.route(f, goal) >= 0:
+		return -1
+	var reachable := {}
+	for i in g._network(f).nearby:
+		if i != g.BEACON and g.s.who[i] == other and not g.job_at(i) and g.route(f, i) >= 0:
+			reachable[i] = true
+	if not reachable:
+		return -1
+	# Prefer the actual blocking town if it is directly accessible.
+	for source in g.adj[goal]:
+		if g._network(f).linked[source]:
+			var town := blocked_by(g, f, source, goal)
+			if reachable.has(town):
+				return town
+	var seen := {goal: true}
+	var line := [goal]
+	while line:
+		var following := []
+		var best := -1
+		var distance := INF
+		for site in line:
+			for n in g.adj[site]:
+				if n == g.BEACON or seen.has(n) or g.s.who[n] != other:
+					continue
+				seen[n] = true
+				if not reachable.has(n):
+					following.append(n)
+					continue
+				var d: float = g.positions[goal].distance_squared_to(g.positions[n])
+				if d < distance:
+					best = n
+					distance = d
+		if best >= 0:
+			return best
+		line = following
+	return -1
+
+
 # A proposed free plot has no permanent town ID yet. Use the exact same
 # cells as the eventual march, without caching arbitrary pointer positions.
 # -1 blocked, 0 dry road, 1 crossing.

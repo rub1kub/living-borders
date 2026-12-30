@@ -26,7 +26,6 @@
   "combat.lost_capital": "Lost our capital at %s",
   "combat.lost_route": "Selected route is blocked",
   "combat.one": "%d squad",
-  "combat.overwhelmed": "Defence too weak",
   "combat.plundered": "Lost %d gold to looting",
   "combat.priority": "Reserves are defending another town",
   "combat.rally_hint": "Militia can hold the town.",

@@ -33,5 +33,15 @@
   "war.arrived": "Relief +%d",
   "war.occupied": "Garrison +%d for %ds",
   "war.away": "Guards away   −%d",
-  "war.counter_delay": "Garrison +%d for %ds. March takes %ds longer."
+  "war.counter_delay": "Garrison +%d for %ds. March takes %ds longer.",
+  "war.behind_lines": "Behind the front line",
+  "war.front_hint": "Take a town on the approach first.",
+  "war.front_go": "Show %s",
+  "war.blocked": "The road for reinforcements is blocked",
+  "war.alone": "Relief requires a second supplied town",
+  "war.occupied_guards": "Nearby guards are committed",
+  "war.too_late": "Nearby guards cannot arrive in time",
+  "war.lacking": "Still need +%d",
+  "war.gap": "Need %d more defence",
+  "war.report": "Attack %s · Defence %s"
 }

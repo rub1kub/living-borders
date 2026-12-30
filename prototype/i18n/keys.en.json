@@ -71,7 +71,7 @@
   "keys.action.move": "Move town",
   "keys.action.relocate_home": "Move capital",
   "keys.section.army": "Troops",
-  "keys.action.alert": "Locate troops",
+  "keys.action.alert": "Show battle, press again for next",
   "keys.action.army_fronts": "Fronts",
   "keys.action.army_produce": "Recruitment",
   "keys.action.army_history": "History",

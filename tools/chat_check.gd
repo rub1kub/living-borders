@@ -82,6 +82,14 @@ func touch(id: String):
 	check(false, "Missing touch target " + id)
 
 
+# Hotkeys filter repeated confirmations by monotonic wall time.
+# A simulated quarter-second can be just a few frames with --fixed-fps.
+func after_submit():
+	var deadline := Time.get_ticks_msec() + 250
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+
+
 func run():
 	root.size = Vector2i(960, 540)
 	app = Hud.new()
@@ -94,11 +102,11 @@ func run():
 	await key(KEY_ENTER)
 	app.builder.active = false
 	app.quote = {"err": ""}
-	await create_timer(.25).timeout
+	await after_submit()
 	await frame()
 	await key(KEY_ENTER)
 	app.quote = {"err": "disabled"}
-	await create_timer(.25).timeout
+	await after_submit()
 	await frame()
 	await key(KEY_ENTER)
 	app.quote = {}

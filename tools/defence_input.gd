@@ -142,6 +142,29 @@ func simultaneous():
 		app.hit(Vector2(57, 52)) == "home" and app.hit(shield()) == "army",
 		"Shield is separate from home"
 	)
+	await capture_frame("four_alerts")
+	var before_cycle: int = g.s.f[0].u
+	var cursor_site: int = app.combat.next
+	if check(cursor_site > 0 and visible_button("front_next" + str(cursor_site)), "Cycle is visible only for several battles"):
+		for b in app.buttons:
+			if b[1] == "alert" + str(cursor_site):
+				app.pointer = b[0].get_center()
+		await key(KEY_J)
+		check(app.selected == 0 and app.combat.current == 0, "J follows the urgent warning even over another marker")
+		var visited := [0]
+		for n in 3:
+			var wanted: int = app.combat.next
+			if n == 1:
+				await touch_warning("front_next" + str(wanted))
+			else:
+				await key(KEY_J)
+			check(app.selected == wanted and app.combat.current == wanted, "Cycle visits the matching town with one action")
+			visited.append(app.selected)
+		visited.sort()
+		check(visited == [0, 1, 2, 4] and g.s.f[0].u == before_cycle and app.combat.next == 0,
+			"Visiting a front neither issues orders nor skips towns")
+		await key(KEY_ESCAPE)
+		await create_timer(.55).timeout
 	var focus = app.sea.focus
 	await click(shield())
 	var first := rows()
@@ -277,6 +300,13 @@ func rally_towns():
 	check(app.selected == 1 and visible_button("dispatch1"), "Town names the donors and exposes the same order")
 	await capture_frame("city_support")
 	var plan := Game.Relief.offer(g, 0, 1)
+	var last_second: Dictionary = job.duplicate()
+	last_second.end = g.s.t + 1
+	if check(app.combat._unavailable(g, 0, last_second) == app.L.t("war.too_late"),
+			"An open road is not enough when no time remains"):
+		last_second.relief = []
+		check(app.combat._unavailable(g, 0, last_second) == app.L.t("war.blocked"),
+			"Losing the path in transit explains the missing guards")
 	if not check(plan and plan.strength == 2 and plan.troops[0].source == home, "Nearest relief can turn the battle"):
 		return
 	var edited: PackedInt64Array = plan.terms.duplicate()
@@ -313,7 +343,54 @@ func rally_towns():
 	await button("dispatch2")
 	await advance(g, job.end)
 	check(g.s.who[2] == 0 and g.s.f[0].reports[0].counter == 2, "A second wave can be stopped by nearby guards")
+	var record: Dictionary = g.s.f[0].reports[0]
+	var digits := "%d→%d" % [record.power - record.counter, record.power]
+	check(app.combat.reason(app, record).contains(digits), "Report shows both attacking waves in the final score")
 	app.selected = -1
+
+
+func guided_front():
+	var g = await fixture()
+	var stock := funds(g.s.f[0])
+	# Make an enemy town behind the ordinary landing. Neither our road
+	# nor an unrelated front against another country should be offered.
+	var goal := 5
+	g.adj = g.adj.duplicate(true)
+	for road in g.adj:
+		road.erase(goal)
+	g.adj[goal] = [3]
+	g.adj[3].append(goal)
+	g._networks.clear()
+	app.look_at_site(goal)
+	await frame()
+	if check(visible_button("bridgehead") and not visible_button("confirm"), "A blocked rear town offers its reachable front"):
+		await capture_frame("show_front")
+		await key(KEY_Z)
+		check(app.selected == 3 and g.route(0, app.selected) >= 0 and g.s.jobs.is_empty()
+			and stock == funds(g.s.f[0]), "Z only shows the reachable town without issuing a march")
+	await key(KEY_ESCAPE)
+
+
+func rescue_attack():
+	var g = await fixture()
+	var site := 3
+	if not check(g.act(0, Game.ATTACK, site), "The ordinary march can be contested"):
+		return
+	await frame()
+	check(not visible_button("relief3"), "No prompt for a winning march")
+	if not check(g.act(1, Game.MILITIA, site), "Opponent holds with militia"):
+		return
+	await frame()
+	if not check(visible_button("relief3") and app.combat.next < 0, "Attacker has a single warning after a reversal"):
+		return
+	await capture_frame("answer_attack")
+	var stock: int = g.s.f[0].u
+	await button("relief3")
+	var job: Dictionary = g.job_at(site)
+	check(job.has("counter") and g.s.f[0].u == stock - 2 and not visible_button("relief3"),
+		"Answer the reversal directly from the alert, only once")
+	await advance(g, job.end)
+	check(g.s.who[site] == 0 and g.s.f[0].reports[0].counter == 2, "The second wave actually affected the outcome")
 
 
 func district_defence(automatic: bool):
@@ -928,7 +1005,10 @@ func run():
 	if not isolate_profile():
 		quit(1)
 		return
-	root.size = Vector2i(1440, 840)
+	var small := "--small" in OS.get_cmdline_user_args()
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(960, 540) if small else Vector2i(1440, 840)
+	await frame()
 	app = load("res://main.tscn").instantiate()
 	root.add_child(app)
 	await frame()
@@ -942,9 +1022,17 @@ func run():
 		return finish()
 	if not await start_classic():
 		return finish()
+	if small:
+		app.set_option("ui", 65)
+		app.set_option("text", 115)
+	if "--english" in OS.get_cmdline_user_args():
+		app.set_option("language", "en")
+	await frame()
 	await live_rally()
 	await rally_towns()
 	await simultaneous()
+	await rescue_attack()
+	await guided_front()
 	await overlay_rally()
 	await district_defence(false)
 	await district_defence(true)

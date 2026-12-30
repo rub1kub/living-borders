@@ -48,11 +48,24 @@ func simulate(world, value: int, gentle: bool, idle: bool, beacon := false) -> D
 	var bots := range(1 if idle else 0, g.seats)
 	var row := {"first": -1, "siege": -1, "player": -1, "orders": 0, "lost": -1, "won": false, "beacon": false}
 	var next := {}
+	var repelled := {}
+	var rushed := 0
 	var legal := true
 	var s := g.s
 	var limit := 900 if g.seats == 2 else 600
 	while s.winner < 0 and s.t < limit:
 		g.tick(bots)
+		if not gentle and not beacon:
+			# Count actual defeats, excluding orders recalled before combat.
+			for f in bots:
+				for battle in g.outcomes(f):
+					if battle.get("attacker", -1) != f:
+						continue
+					var raid := Vector3i(f, battle.target, battle.defender)
+					if battle.won:
+						repelled.erase(raid)
+					else:
+						repelled[raid] = s.t
 		if not g.alive(0) and row.lost < 0:
 			row.lost = s.t
 		if s.t == 150 and gentle:
@@ -72,6 +85,11 @@ func simulate(world, value: int, gentle: bool, idle: bool, beacon := false) -> D
 			targets[owner] = true
 			if job.start != s.t:
 				continue
+			var raid := Vector3i(job.f, job.b, owner)
+			if job.b != g.capital(owner) and s.t - repelled.get(raid, -12) < 12:
+				var threat = g.job_at(g.capital(job.f))
+				if threat.get("kind", -1) != g.ATTACK or threat.a != job.b:
+					rushed += 1
 			legal = legal and s.t >= next.get(job.f, 0)
 			next[job.f] = job.end + 12
 			if row.first < 0:
@@ -82,6 +100,8 @@ func simulate(world, value: int, gentle: bool, idle: bool, beacon := false) -> D
 				row.player = s.t
 			if s.t <= 300:
 				row.orders += 1
+	if not gentle and not beacon:
+		check(rushed == 0, "a second raid within 12 seconds requires a direct threat to home")
 	if gentle:
 		check(legal, "no dogpiling or immediate repeat march")
 		if idle:

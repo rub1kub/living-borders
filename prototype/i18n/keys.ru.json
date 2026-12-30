@@ -71,7 +71,7 @@
   "keys.action.move": "Перенести город",
   "keys.action.relocate_home": "Перенести столицу",
   "keys.section.army": "Войска",
-  "keys.action.alert": "Показать отряд на карте",
+  "keys.action.alert": "Перейти к бою, повторно — к следующему",
   "keys.action.army_fronts": "Фронты",
   "keys.action.army_produce": "Выпуск",
   "keys.action.army_history": "История",

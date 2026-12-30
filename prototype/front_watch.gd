@@ -61,9 +61,45 @@ func _road(sea, troop: Dictionary, now: float) -> Dictionary:
 			var pos: Vector2 = sea.point_on(lane, a, u)
 			var back: Vector2 = sea.point_on(lane, a, maxf(.0, u - .065))
 			var next: Vector2 = sea.point_on(lane, a, minf(1., u + .065))
-			return {"pos": pos, "axis": back.direction_to(next), "ice": g.iced(a, b), "last": last}
+			return {"pos": pos, "axis": back.direction_to(next), "ice": g.iced(a, b), "last": last,
+				"leg": n, "u": u}
 		before = costs[n]
 	return {}
+
+
+# Draw the actual bends and changes of road, even if the target is off
+# screen. Only the remaining section gets a moving head. Counter columns
+# use the same approach to the gate as the main force, not its whole road.
+func _link(sea, battle, job: Dictionary, troop: Dictionary, stage: Dictionary,
+		sample: Dictionary, progress: float, strength: float, elapsed: float):
+	var guard := troop.has("path")
+	var path: PackedInt32Array = troop.path if guard else PackedInt32Array([job.a, job.b])
+	var past := PackedVector2Array()
+	var ahead := PackedVector2Array()
+	for leg in path.size() - 1:
+		var a := path[leg]
+		var lane: Dictionary = sea.paths.get(sea.path_id(a, path[leg + 1]), {})
+		if not lane or not sea.visible_world.intersects(lane.bounds):
+			continue
+		var end: float = 1. if guard else progress
+		var size: float = lane.steps * sea.factor * (1. if guard else stage.stop * end)
+		if size < 18.:
+			continue
+		var start := minf(.24, maxf(7., 10. * sea.factor) / size)
+		var stop := 1. - start if guard else 1.
+		var steps := clampi(ceili(size * (stop - start) / 5.), 2, 80)
+		for k in steps + 1:
+			var u := lerpf(start, stop, float(k) / steps) * end
+			var p: Vector2 = sea.point_on(lane, a, u) if guard else battle._column(sea, job, stage, lane, u)
+			if leg < sample.leg or (leg == sample.leg and u < sample.u):
+				past.append(p)
+			else:
+				ahead.append(p)
+		# Split the track at every town. Do not cut across its roofs.
+		var dye: Color = battle._ink(sea, troop.f if guard else job.f)
+		battle._track(sea, past, ahead, dye, clampf(.92 / sea.factor, .48, 9.), strength, elapsed)
+		ahead.clear()
+		past.clear()
 
 
 func reinforcements(sea, battle, job: Dictionary, frame, stage: Dictionary, progress: float, push: float):
@@ -105,8 +141,9 @@ func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dict
 	var ice: bool = frame.ice
 	var join := 1.
 	if age < 0.:
+		var sample: Dictionary
 		if guard:
-			var sample := _road(sea, troop, now)
+			sample = _road(sea, troop, now)
 			if not sample:
 				return
 			pos = sample.pos
@@ -116,10 +153,16 @@ func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dict
 		else:
 			var lane = sea.paths[sea.path_id(job.a, job.b)]
 			var u := progress * clampf((now - troop.start) / maxf(1., troop.arrival - troop.start), 0., 1.)
+			sample = {"leg": 0, "u": u}
 			pos = battle._column(sea, job, stage, lane, u)
 			var forward: Vector2 = battle._column(sea, job, stage, lane, minf(1., u + .05))
 			axis = pos.direction_to(forward)
 			join = smoothstep(-1.03, .0, age)
+		if ((guard or t >= 0.) and (battle._guides.has(job.b) or sea.app.me == team)):
+			var elapsed: float = now - troop.start
+			var opacity := .92 * smoothstep(0., .28, elapsed) * (1. - join)
+			if opacity > .03:
+				_link(sea, battle, job, troop, stage, sample, progress, opacity, elapsed)
 		pos = pos.lerp(dest, join)
 		# A guard arriving from behind passes the town's yard, not the roof.
 		if guard and axis.dot(face) > .0:
@@ -158,7 +201,7 @@ func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dict
 		var pose := floori(gait * 2.) % 2 if marching else 2 if attack.y > .4 else 3 if attack.z > .45 else 0
 		if n == count - 1 and age < .28 and lost < .1:
 			var fold := smoothstep(-.20, .28, age)
-			frame.flags.append([foot, team, facing, fold, guard, .58])
+			frame.flags.append([foot, team, facing, fold, guard, .51, true])
 			pose = 4
 		frame.units.append([foot, team, pose, false, (facing < 0.) != (lost > .5), guard, opacity])
 

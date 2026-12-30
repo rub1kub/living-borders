@@ -35,7 +35,12 @@ func check_panel(view: String):
 		var r: Rect2 = app.buttons[i][0]
 		var id: String = app.buttons[i][1]
 		# An incoming battle warning is drawn after the panel on the top HUD.
-		if r.end.y <= 86 and (id.begins_with("alert") or id.begins_with("rally")):
+		if r.end.y <= 86 and id == "block" and r.size.y == 59 and r.position.y == 17:
+			continue # Backdrop of the top warning absorbs stray map actions.
+		if r.end.y <= 86 and (id.begins_with("alert") or id.begins_with("rally")
+				or id.begins_with("relief") or id.begins_with("front_next")):
+			if app.hit(r.get_center()) != id or not Rect2(Vector2.ZERO, app.size).encloses(r):
+				errors.append(id)
 			continue
 		if not b.grow(.1).encloses(r) or app.hit(r.get_center()) != id:
 			errors.append(id)

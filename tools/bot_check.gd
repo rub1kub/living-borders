@@ -193,6 +193,44 @@ func retaliation():
 	check(counter.get("kind", -1) == Game.ATTACK and counter.f == 0, "return to the lost fields")
 
 
+func exposed_flank():
+	# Two equivalent approaches to the same capital. Swap the fort to
+	# distinguish an actual reaction to the guard from a fixed site bias.
+	for pair in [[7, 8], [8, 7]]:
+		var g := Game.new(79)
+		g.s.beacon = false
+		g.s.t = 200
+		g.s.who[2] = 0
+		g.s.who[3] = 0
+		g.s.who[7] = 1
+		g.s.who[8] = 1
+		for other in [2, 3]:
+			g.s.truce[g.edge(0, other)] = 500
+		var p = g.s.f[0]
+		p.u = 10
+		p.g = 24
+		p.w = 26
+		var open: int = pair[0]
+		var fort: int = pair[1]
+		g.s.build[fort] = 3
+		g.planner._setup(g)
+		var m = g.planner._memory[0]
+		g.planner._plan(g, 0, AI.PIONEER, m)
+		var job = g.job_at(open)
+		if not check(job.get("kind", -1) == Game.ATTACK and g.at_war(0, 1),
+				"prefer the weaker flank regardless of site index"):
+			return
+		check(g.act(1, Game.MILITIA, open), "repel a border raid")
+		g.s.t = job.end
+		g.finish(job)
+		g.planner._recall(g, 0, m)
+		check(g.s.who[open] == 1 and not g.rate(0, open, Game.ATTACK, 2).err,
+			"the repelled column can afford a stronger attack")
+		g.planner._plan(g, 0, AI.PIONEER, m)
+		check(not g.job_at(open) and g.job_at(fort).get("kind", -1) == Game.ATTACK and p.u >= 2,
+			"regroup at the repelled town and use the other road with a reserve")
+
+
 func roads():
 	var g = Game.new(63)
 	g.s.who[3] = 0
@@ -588,6 +626,7 @@ func _initialize():
 	repelled(true, true)
 	repelled(false, true)
 	retaliation()
+	exposed_flank()
 	roads()
 	common_threat()
 	aid()

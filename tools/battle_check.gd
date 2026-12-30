@@ -158,6 +158,11 @@ func generated():
 
 func frame(t: float, filename := "") -> Image:
 	tick = game.s.t + t
+	# Both are separate child canvases. Hiding only the parent's terrain
+	# still leaves gold and blue map pixels in isolated army comparisons.
+	sea.frontier.visible = backdrop
+	if sea.surf:
+		sea.surf.visible = backdrop
 	sea.queue_redraw()
 	await RenderingServer.frame_post_draw
 	var img := view.get_texture().get_image()
@@ -200,6 +205,19 @@ func _ink_pixels(img: Image, f: int) -> int:
 	return count
 
 
+# With no terrain, the highest patch of country dye is its standard,
+# independent of banner width, camera stretch or the unit's walk cycle.
+func _standard_top(img: Image, f: int) -> int:
+	var dye: Color = sea.INKS[f]
+	var center := img.get_size() / 2
+	for y in range(center.y - 185, center.y + 56):
+		for x in range(center.x - 170, center.x + 170):
+			var col := img.get_pixel(x, y)
+			if absf(col.r - dye.r) + absf(col.g - dye.g) + absf(col.b - dye.b) < .12:
+				return y
+	return -1
+
+
 func check_scales():
 	# Only the armies are drawn here. Water, trees, flags on houses and the
 	# camera cannot accidentally make a test for moving figures pass.
@@ -223,6 +241,10 @@ func check_scales():
 		var first := await frame(1.13)
 		check(first.get_data() == contact.get_data(), "militia sets off without jump" + check_name)
 		var rally := await frame(3.08)
+		var attack_y := _standard_top(contact, 0)
+		var guard_y := _standard_top(rally, 1)
+		check(attack_y > 0 and attack_y < _standard_top(contact, 1), "leading attacker flag" + check_name)
+		check(guard_y > 0 and guard_y < _standard_top(rally, 0), "reinforced guard flag" + check_name)
 		check(_ink_pixels(rally, 1) > _ink_pixels(contact, 1), "visible militia" + check_name)
 		var end := await frame(5.85)
 		check(_ink_pixels(end, 1) > _ink_pixels(end, 0) and painter._fields[j.b].lead < 0.,

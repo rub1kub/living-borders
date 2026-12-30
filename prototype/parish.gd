@@ -330,6 +330,7 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 	var mask := _streets(sea, p, plan.roads, occupied)
 	var homes := PackedVector2Array()
 	var paths := PackedVector2Array()
+	var low_eaves := PackedInt32Array()
 	for step: Vector2i in _blocks[plan.pattern]:
 		var center := step + Vector2i(0, posmod(step.x + i, 3) - 1)
 		for shift in SHIFTS:
@@ -358,6 +359,10 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 						lane = door
 						break
 			paths.append(lane)
+			# Test the raised roof against the same street clearances before
+			# marking this house occupied. Otherwise a walker can cross its ridge.
+			if index.y < 8 or mask.get_bitv(index - Vector2i(0, 8)):
+				low_eaves.append(homes.size())
 			homes.append(door)
 			_block(mask, Rect2i(index - LOT * 2, LOT * 4 + Vector2i.ONE))
 			break
@@ -366,42 +371,64 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 			break
 	plan.homes = homes
 	plan.paths = paths
+	plan.walk = -1
+	for lot in mini(homes.size(), LIMIT):
+		var d := homes[lot] - paths[lot]
+		if absf(d.y) > 5. or absf(d.x) < 15. or paths[lot] not in homes:
+			continue
+		var mid := homes[lot].lerp(paths[lot], .5).round() - Vector2(0, 2)
+		if _owned(sea, i, mid, Vector2i(ceili(absf(d.x) * .5) + 7, 6)):
+			plan.walk = lot
+			break
 	# Leave the skyline around the capital free for its standard and name.
 	if i in sea.map_data.capitals:
 		occupied.append(Rect2(p - Vector2(38, 71), Vector2(76, 35)))
-	plan.pennants = _pennants(sea, i, homes, occupied, side, p)
+	_skyline(sea, i, plan, occupied, side, p, borders, low_eaves)
 
 
-# Retain only lot indices, never the old owner's colours.
-func _pennants(sea, i, homes: PackedVector2Array, occupied: Array, side: float, origin: Vector2) -> PackedInt32Array:
-	var chosen := PackedInt32Array()
+# Reserve banners first. A merchant's upper floor needs a separate strip
+# of clear sky, including neighbours, so growing the roof cannot hide a flag.
+func _skyline(sea, i, plan, occupied: Array, side: float, origin: Vector2, borders: Array, low_eaves: PackedInt32Array):
+	var homes: PackedVector2Array = plan.homes
 	var frame := Rect2(origin - Vector2(SIDE, SIDE), Vector2(AREA.size))
-	for lot in mini(LIMIT, homes.size()):
-		if lot % 5 == 0 or chosen.size() > lot / 11:
-			continue
-		var door := homes[lot]
-		var air := Rect2(door + Vector2(-11 if side < 0 else -1, -23), Vector2(12, 12))
-		if not frame.encloses(air) or not _owned(sea, i, air.get_center(), Vector2i(6, 6)):
-			continue
-		var free := true
-		for box in occupied:
-			if air.intersects(box):
-				free = false
-				break
-		if not free:
-			continue
-		for other in mini(LIMIT, homes.size()):
-			if other == lot:
+	plan.pennants = PackedInt32Array()
+	plan.lofts = PackedInt32Array()
+	for flag in [true, false]:
+		var chosen := PackedInt32Array()
+		var half := Vector2i(6, 6) if flag else Vector2i(8, 4)
+		for lot in mini(LIMIT, homes.size()):
+			if flag and (lot % 5 == 0 or chosen.size() > lot / 11):
 				continue
-			var q := homes[other]
-			if air.intersects(Rect2(q - Vector2(LOT.x, 2 * LOT.y + 1), Vector2(LOT * 2))) or (
-				other in chosen and q.distance_squared_to(door) < 32 * 32
-			):
-				free = false
-				break
-		if free:
-			chosen.append(lot)
-	return chosen
+			if not flag and (lot in low_eaves or lot in plan.pennants or chosen.size() > lot / 4):
+				continue
+			var door := homes[lot]
+			var mid := door + (Vector2(5 * side, -17) if flag else Vector2(0, -20))
+			var air := Rect2(mid - Vector2(half), Vector2(half * 2))
+			if not frame.encloses(air) or not _room(mid, Vector2(half), borders) or not _owned(sea, i, mid, half):
+				continue
+			var free := true
+			for box in occupied:
+				if air.intersects(box):
+					free = false
+					break
+			if not free:
+				continue
+			for other in homes.size():
+				if other == lot:
+					continue
+				var q := homes[other]
+				if air.intersects(Rect2(q - Vector2(LOT.x, 2 * LOT.y + 1), Vector2(17, 19))) or (
+					other in chosen and q.distance_squared_to(door) < (1024 if flag else 625)
+				):
+					free = false
+					break
+			if free:
+				chosen.append(lot)
+				occupied.append(air)
+		if flag:
+			plan.pennants = chosen
+		else:
+			plan.lofts = chosen
 
 
 func _borders(sea, i, p: Vector2) -> Array:
@@ -741,19 +768,22 @@ func raise_frame(sea, tex: Texture2D, rect: Rect2, progress: float):
 
 
 func _garden(sea, plan, back: bool, origin: Vector2):
-	if not (plan.sets & 3) or sea.detail < .72:
+	if not plan.target or sea.detail < .85:
 		return
 	# Grow in actual vacant lots. When a family moves in, the garden gives
 	# way to its house without occupying a lane or the neighbour's land.
-	for lot in range(4, plan.homes.size(), 3):
-		if lot < plan.target:
-			continue
+	var next: int = plan.target + plan.target % 2
+	for lot in range(next, mini(next + 8, plan.homes.size()), 2):
 		var p: Vector2 = plan.homes[lot] - Vector2(0, 3)
 		if (p.y < origin.y) != back:
 			continue
-		var tex: Texture2D = sea.card_style.tree(sea, plan.sets, lot % 4 < 2)
-		sea.line(p - Vector2(3, 0), p + Vector2(4, 0), Color("2a382f69"), 2)
-		sea.draw_texture(tex, (p - Vector2(tex.get_width() * .5, tex.get_height())).round())
+		var fruit: bool = (lot + plan.pattern) % 4 < 2
+		if plan.sets & 3 and not fruit:
+			# A full-width pine would exceed the reserved 17-pixel plot.
+			var tex: Texture2D = sea.card_style.tree(sea, plan.sets, bool(plan.sets & 2))
+			sea.draw_texture(tex, (p - Vector2(tex.get_width() * .5, tex.get_height())).round())
+		else:
+			trades.garden(sea, p, fruit, tick, bool(plan.sets & 1) or plan.crop == trades.WINTER)
 
 
 # The order of lots is stable. Only new homes go through framing, and work
@@ -774,12 +804,53 @@ func _grow(plan, stage: int, v, elapsed: float):
 	plan.target = count
 
 
-func _houses(sea, i, plan, stage, back, elapsed):
-	var f: int = sea.model.s.who[i]
+# Reuse the street's silhouette while the camera moves. The household
+# clock can still reveal scaffolding, shutters and lights independently.
+func _facades(sea, i, plan, stage: int, f: int, choices: int):
+	var key := Vector4i(stage, plan.crop, sea.color_order[f], choices)
+	if key != plan.get("facade_key"):
+		plan.facade_key = key
+		plan.facades = []
+	if plan.facades.size() >= plan.target:
+		return
 	var owner: Texture2D = sea.sprites["house" + str(sea.color_order[f])]
+	for lot in range(plan.facades.size(), plan.target):
+		var q: Vector2 = plan.homes[lot] - Vector2.DOWN
+		var loft: bool = stage >= 2 and lot in plan.lofts and (stage == 3 or lot < 7)
+		var chimney := Vector2.ZERO
+		var kind := 4
+		var local: bool = loft or (lot / 2 + plan.pattern) % 4 == 0 or lot % 4 == 1
+		if local:
+			kind = 5
+		elif stage >= 2 and lot % 4 == 0:
+			chimney = Vector2(3, -15)
+		else:
+			kind = (lot * 3 + i + lot / 4 + plan.pattern) % 4
+			if kind in [0, 2]:
+				chimney = Vector2(3 if kind == 0 else -2, -14)
+		var tex: Texture2D
+		if local:
+			tex = borough.cottage(plan, lot, loft)
+		else:
+			tex = owner if kind == 4 else art["hut" + str(kind)]
+			if plan.sets:
+				tex = sea.card_style.cottage(sea, plan.sets, kind, tex)
+			if not _houses_by_texture.has(tex):
+				_houses_by_texture[tex] = Units.house(tex, kind == 4)
+			tex = _houses_by_texture[tex]
+		var rect := Units.bounds(q, tex.get_size())
+		var window := q + Vector2([2, -4, -3, -1, -4, -3][kind], [-5, -6, -6, -8, -5, -4][kind])
+		plan.facades.append({"texture": tex, "rect": rect, "window": window, "loft": loft,
+			"chimney": chimney, "base": borough.doorstep(lot + i, stage >= 2),
+			"mast": (12 if kind == 4 else 10) if lot in plan.pennants else 0})
+
+
+func _houses(sea, i, plan, back, elapsed):
+	var f: int = sea.model.s.who[i]
 	var quiet: bool = sea.model.s.villages[i].alert < 0
 	_garden(sea, plan, back, sea.sites[i])
 	if back:
+		plan.windows = PackedVector3Array()
 		for lot in plan.target:
 			if lot >= plan.built and elapsed - plan.since < (lot - plan.built) * 1.45:
 				break
@@ -794,45 +865,25 @@ func _houses(sea, i, plan, stage, back, elapsed):
 		var building: bool = lot >= plan.built and age < 5.
 		if building and age < 0.:
 			continue
-		sea.draw_texture(borough.doorstep(lot + i), q - Vector2(8, 6))
-		var chimney := Vector2.ZERO
-		var kind := 4
-		var local: bool = (lot / 2 + plan.pattern) % 4 == 0 or lot % 4 == 1
-		if local:
-			kind = 5
-		elif stage >= 2 and (lot % 4 == 0 or (stage == 3 and lot % 4 == 1)):
-			chimney = Vector2(3, -15)
-		else:
-			kind = (lot * 3 + i + lot / 4 + plan.pattern) % 4
-			if kind in [0, 2]:
-				chimney = Vector2(3 if kind == 0 else -2, -14)
-		var tex: Texture2D
-		if local:
-			tex = borough.cottage(plan, lot)
-		else:
-			tex = owner if kind == 4 else art["hut" + str(kind)]
-			if plan.sets:
-				tex = sea.card_style.cottage(sea, plan.sets, kind, tex)
-			if not _houses_by_texture.has(tex):
-				_houses_by_texture[tex] = Units.house(tex, kind == 4)
-			tex = _houses_by_texture[tex]
-		var rect := Units.bounds(q, tex.get_size())
+		var house: Dictionary = plan.facades[lot]
+		sea.draw_texture(house.base, q - Vector2(8, 8))
 		if building:
-			raise_frame(sea, tex, rect, age / 5.)
+			raise_frame(sea, house.texture, house.rect, age / 5.)
 			continue
-		if sea.detail >= 1.2 and lot in plan.pennants:
-			sea.roof_flag(q - Vector2(0, 12 if kind == 4 else 10), f)
-		sea.draw_texture(tex, rect.position)
+		if sea.detail >= 1.2 and house.mast:
+			sea.roof_flag(q - Vector2(0, house.mast), f)
+		sea.draw_texture(house.texture, house.rect.position)
 		if quiet and sea.app.options.life and sea.detail >= 1.65:
 			trades.porch(sea, q, lot + i, plan.crop, tick, dusk)
-		if dusk > 0. and plan.lit > 0. and lot % 4 != 2:
+		if dusk > 0. and plan.lit > 0. and (lot % 4 != 2 or house.loft):
 			var glow := smoothstep(.04, .72, dusk - fposmod(lot * .33 + i * .17, .34)) * float(plan.lit)
 			if glow > 0.:
-				var window := q + Vector2([2, 3, -3, 3, -4, -3][kind], -5)
-				sea.day._glow(sea, window, 7, glow * .46)
-				sea.draw_rect(Rect2(window, Vector2(1, 2)), Color(1., .85, .47, glow))
-		if quiet and sea.detail >= 1.6 and chimney != Vector2.ZERO and lot % 5 == 0:
-			sea.smoke(q + chimney)
+				var window: Vector2 = house.window
+				plan.windows.append(Vector3(window.x, window.y, glow))
+				if house.loft:
+					plan.windows.append(Vector3(q.x + 2, q.y - 12, glow * .8))
+		if quiet and sea.detail >= 1.6 and house.chimney != Vector2.ZERO and lot % 5 == 0:
+			sea.smoke(q + house.chimney)
 
 
 func yard(sea, i, back):
@@ -863,8 +914,13 @@ func yard(sea, i, back):
 		plan.lit = 1. - smoothstep(.2, 1.8, tick - v.alert) if v.alert >= 0 else (
 			smoothstep(.2, 2.8, tick - v.safe) if v.safe >= 0 else 1.)
 		_grow(plan, stage, v, elapsed)
+		_facades(sea, i, plan, stage, f, look.choices)
 		_yard_ground(sea, i, plan, stage, v)
-	_houses(sea, i, plan, stage, back, elapsed)
+	_houses(sea, i, plan, back, elapsed)
+	if not back and sea.app.options.life and sea.detail >= 1.75 and v.alert < 0 and dusk < .43:
+		var walk: int = plan.walk
+		if walk >= 0 and walk < plan.target and (walk < plan.built or elapsed - plan.since >= 5. + (walk - plan.built) * 1.45):
+			trades.brood(sea, plan.homes[walk], plan.paths[walk], tick)
 	for j in plan.order:
 		var q: Vector2 = plan.marks[j]
 		if (q.y < sea.sites[i].y) != back:
@@ -899,7 +955,9 @@ func _mark(sea, i: int, j: int, q: Vector2):
 		if not trades.worksite(sea, spots[i], j, q, v, tick):
 			img(sea, WORK[j], q)
 		if j == 3 and dusk > 0.:
-			sea.day._glow(sea, q - Vector2(0, 5), 12, .53 * dusk * spots[i].lit)
+			var glow: float = dusk * spots[i].lit
+			if glow > .08:
+				trades.lantern(sea, q, glow)
 	if sea.detail >= 1.5 and j < 2:
 		_stock(sea, v, q + Vector2(0, 2), j)
 

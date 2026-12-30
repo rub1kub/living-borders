@@ -114,7 +114,7 @@ func _rival(g, me: int) -> int:
 			if owner < 0 or g.peace(owner, me) or i == g.BEACON:
 				continue
 			var d := home.distance_squared_to(g.positions[i])
-			var ready: bool = not busy.has(i)
+			var ready: bool = not busy.has(i) and g.route(me, i) >= 0
 			if (ready and not open) or (ready == open and d < nearest):
 				best = i
 				nearest = d

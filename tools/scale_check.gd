@@ -117,6 +117,12 @@ func _run():
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(vp)
 	vp.add_child(sea)
+	if "--continent" in OS.get_cmdline_user_args():
+		vp.add_child(light)
+		await _continent()
+		print("scale_check 540 sites checks=", checks, " failures=", failures)
+		quit(1 if failures else 0)
+		return
 	var home: int = _world(Game.World.new())
 	vp.add_child(light)
 	_dimensions()
@@ -159,19 +165,65 @@ func _run():
 	v.n = 13
 	await _shot("village", center, 8.)
 	check(sea.parish.spots[home].target <= 6, "Early village")
+	for house in sea.parish.spots[home].facades:
+		check(not house.loft, "Early village keeps its single-storey silhouette")
 	v.saved = 28
 	v.n = 21
 	tick = 47.
 	await _shot("growing", center, 8.)
 	check(sea.parish.spots[home].homes == saved_homes, "Growth keeps the same door positions")
+	tick = 78.
+	await _shot("evening", center, 8.)
 	if "--trades" in OS.get_cmdline_user_args():
 		await _districts(home)
 	tick = 98.
 	await _shot("night", center, 3.5 * 3.)
+	var plan: Dictionary = sea.parish.spots[home]
+	check(not plan.lofts.is_empty(), "Clearance for a taller skyline")
+	check(not plan.windows.is_empty(), "Lights in occupied homes")
+	for light_site in plan.windows:
+		var point := Vector2(light_site.x, light_site.y)
+		var lit := false
+		for lot in plan.target:
+			if plan.facades[lot].rect.has_point(point):
+				lit = true
+				break
+		check(lit, "Each light belongs to a visible building")
+	options.day = false
+	await _shot("no_cycle", center, 3.5 * 3.)
+	check(plan.windows.is_empty(), "Daylight clears the household lights")
+	options.day = true
 	if DisplayServer.get_name() != "headless":
 		await _pixels()
 	print("scale_check checks=", checks, " failures=", failures)
 	quit(1 if failures else 0)
+
+
+# Check the cost of a mature, fully settled realm at the densest local zoom.
+func _continent():
+	var map := Game.World.new()
+	var tiles = Game.World.make_tiles("random", 12071, 55)
+	check(map.configure("random", 12071, "", tiles, [], 9, 16), "Generated continent")
+	var home := _world(map)
+	var s = game.s
+	var center: Vector2 = game.positions[home]
+	for i in game.positions.size():
+		if i == Game.BEACON:
+			continue
+		var f: int = s.who[i] if s.who[i] >= 0 else i % game.seats
+		s.who[i] = f
+		s.villages[i].n = 19
+		s.villages[i].saved = 22
+		for idx in game.frontier.grid.disc(game.positions[i], 86.):
+			if s.land[idx] == 0:
+				game.frontier.place(s, idx, f)
+	s.land_rev += 1
+	check(s.who.count(-1) == 1, "540 occupied towns")
+	await _shot("overview", center, 1.)
+	await _shot("normal", center, 6.)
+	await _shot("town", center, 34.)
+	tick = 98.
+	await _shot("night", center, 34.)
 
 
 func _districts(home: int):
@@ -428,6 +480,16 @@ func _layout(home: int):
 		for j in lots.size():
 			if j != lot:
 				check(not air.intersects(lots[j]), "Roof flag clearance")
+	for lot in plan.lofts:
+		var p: Vector2 = plan.homes[lot] - Vector2(0, 20)
+		var extra := Rect2(p - Vector2(8, 4), Vector2(16, 8))
+		check(lot not in plan.pennants and parish._owned(sea, home, p, Vector2i(8, 4)), "Owned upper storey")
+		for way in plan.roads:
+			for n in range(1, way.size()):
+				check(not extra.has_point(Geometry2D.get_closest_point_to_segment(p, way[n - 1], way[n])), "Street clears upper floor")
+		for j in lots.size():
+			if j != lot:
+				check(not extra.intersects(lots[j]), "Neighbouring roofs do not overlap")
 	print("Lots ", mini(lots.size(), parish.LIMIT), " flags ", plan.pennants)
 
 

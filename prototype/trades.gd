@@ -41,6 +41,23 @@ const HOUND := [
 	[".....l.", ".l..l#t", "trrrr..", ".t..t.."],
 	[".......", "....l..", ".rrrl#t", "trrrrt."]
 ]
+const BOWER := [
+	"....mmm.kk...", "...myymmmmk..", ".mkymmkyymk..", ".myymkmmkmkk.",
+	"kmmkkmmmmkmk.", ".kmkkkmkmkkk.", ".kkjktkkjjk..", "...jjrtjj....",
+	"....ttrt.....", ".....rt......", "....ltrt.....", "...rt..tt...."
+]
+const BEDS := [
+	".l......l....l.", "lrlrrllrlrrllrl", ".t...m..t.....t",
+	"...myk.ym..mk..", ".mkkl.kyk.mykk.", "..rjrrtjtrjrr..",
+	"..lrrlrrlrrl...", ".ky..m.km.ymk..", ".kmkmykkymkkj..",
+	".rttrttrttrtr..", "..tttttttttt..."
+]
+const HEN := [
+	["....p.", "l..s#g", ".isss.", "..ic..", "..t.t."],
+	["......", "s..p..", ".issi.", "..ic#g", "..tt.."]
+]
+const YOUNG := [".g.", "glg", ".rt"]
+const LAMP := [".#.", "tlt", "#g#", "#w#", "#g#", ".t."]
 const QUAY := [
 	"tttttt", "issisc", "ccicci", "iitiii", "tttttt", ".lrtt.",
 	".tr.t.", ".tt...", ".tt...", "ciccc."
@@ -61,7 +78,7 @@ const COUNTERS := [
 var _art := {}
 
 
-func _stamp(sea, key: String, rows: Array, foot: Vector2):
+func _stamp(sea, key: String, rows: Array, foot: Vector2, reverse := false):
 	var tex: Texture2D = _art.get(key)
 	if not tex:
 		var width := 0
@@ -75,12 +92,68 @@ func _stamp(sea, key: String, rows: Array, foot: Vector2):
 					img.set_pixel(x, y, Style.PALETTE[code])
 		tex = ImageTexture.create_from_image(img)
 		_art[key] = tex
-	sea.draw_texture(tex, foot.round() - Vector2(tex.get_width() / 2, tex.get_height()))
+	var corner := foot.round() - Vector2(tex.get_width() / 2, tex.get_height())
+	if reverse:
+		sea.draw_texture_rect(tex, Rect2(corner, Vector2(-tex.get_width(), tex.get_height())), false)
+	else:
+		sea.draw_texture(tex, corner)
 
 
 func quay(sea, p: Vector2, piers: PackedInt32Array):
 	for x in piers:
 		_stamp(sea, "quay", QUAY, p + Vector2(x, 4))
+
+
+# Only the crown sways. The trunk stays planted and all frames fit in one lot.
+func garden(sea, p: Vector2, orchard: bool, clock: float, frosty: bool):
+	var season := 3 if frosty else Season.season(clock)
+	var row := BOWER if orchard else BEDS
+	var dye: String = ["f", "y", "p", "s"][season]
+	var key := ("orchard" if orchard else "rows") + dye
+	var shift := 0
+	if orchard and sea.app.options.life and sea.detail > 1.65:
+		var wind: float = sea.Wind.wind(clock, sea.map_data.seed, p)
+		shift = roundi(wind * (.77 + .22 * sin(clock * 2.5 + p.y)))
+	key += str(shift)
+	var rows := []
+	if not _art.has(key):
+		for n in row.size():
+			var strip: String = row[n].replace("y", dye)
+			if season == 3:
+				strip = strip.replace("m", "c")
+			if orchard:
+				var offset := shift if n < 7 else 0
+				strip = ".".repeat(1 + offset) + strip + ".".repeat(1 - offset)
+			rows.append(strip)
+	sea.line(p - Vector2(5, 0), p + Vector2(6, 0), Color("32252370"), 2)
+	_stamp(sea, key, rows, p)
+
+
+# One brood uses a real level footpath. The chicks turn later than the hen.
+func brood(sea, a: Vector2, b: Vector2, clock: float):
+	var t := fposmod(clock + a.x * .23 + a.y * .06, 26.)
+	if t < 1. or t > 17.:
+		return
+	for n in 3:
+		var time := t - n * .66
+		var u := smoothstep(1., 5., time) - smoothstep(11., 15., time)
+		if u < .06:
+			continue
+		var q := a.lerp(b, u).round()
+		var turn := (time > 8.) != (b.x < a.x)
+		if n:
+			var side := 1 if turn else -1
+			q += Vector2(side * (1 + n * 2), n - 1 - int(sin(time * 11.) > .64))
+			_stamp(sea, "chick", YOUNG, q, turn)
+		else:
+			var down := int(u == 1. and sin(time * 4.) > .12)
+			_stamp(sea, "hen" + str(down), HEN[down], q, turn)
+
+
+func lantern(sea, q: Vector2, glow: float):
+	var point := q + Vector2(-6, -3)
+	_stamp(sea, "lantern", LAMP, point)
+	sea.day._glow(sea, point + Vector2.UP * 2, 15, .68 * glow)
 
 
 # A marsh is not necessarily on a coast. Sample rays from the actual farm,

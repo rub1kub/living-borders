@@ -6,19 +6,19 @@ const HEARTH = Color("ffb153")
 const NIGHT = Color("091e47")
 const SEA_MIST = Color("b9ddd9")
 const KEEP_WINDOWS = [
-	Vector2(-28, -11),
+	Vector2(-26, -10),
 	Vector2(19, -10),
 	Vector2(-19, -15),
-	Vector2(-15, -15),
+	Vector2(-16, -15),
 	Vector2(16, -14),
-	Vector2(-6, -9),
-	Vector2(4, -9),
+	Vector2(-10, -11),
+	Vector2(9, -11),
 	Vector2(-8, -24),
 	Vector2(-2, -24),
 	Vector2(-9, -17),
 	Vector2(6, -17)
 ]
-const TOWN_WINDOWS = [Vector2(-17, -3), Vector2(-8, -10), Vector2(0, -10), Vector2(7, -6)]
+const TOWN_WINDOWS = [Vector2(-16, -2), Vector2(-8, -10), Vector2(0, -10), Vector2(7, -6)]
 const CHANNELS = [
 	Vector2(129, 237),
 	Vector2(296, 244),
@@ -100,18 +100,34 @@ func _glow(sea, p, radius, strength):
 
 func _windows(sea, i, p, home, t, darkness):
 	var points = KEEP_WINDOWS if home else TOWN_WINDOWS
+	var plan = sea.parish.spots[i]
+	if not plan:
+		return
+	p = p.round()
+	var flag: Rect2 = sea.parish.standard(sea, i, home).box
 	var strength = smoothstep(.12, .61, darkness)
 	_glow(sea, p + Vector2(-1, -3), 27 if home else 18, .40 * strength)
 	for j in points.size():
+		if (j == 0 and not plan.hall_site) or (home and j == 1 and not (plan.wings & 1)):
+			continue
 		# Each household lights up at a different time. No flashing windows.
 		var light = smoothstep(.12, .78, darkness - fposmod(i * .174 + j * .426, .32))
 		if light <= 0.:
 			continue
 		var pt = p + points[j]
+		if flag.has_point(pt):
+			continue
 		var a = light * (.92 + .04 * sin(t * 1.72 + j) + .04 * sin(t * 2.71 + i))
 		_glow(sea, pt, 8, .51 * a)
 		sea.draw_rect(Rect2(pt, Vector2(1, 2)), Color(1., .63, .15, a))
 		sea.draw_rect(Rect2(pt, Vector2.ONE), Color(1., .94, .57, a))
+	# The same lots that made it through construction provide their own
+	# windows. Paint over the night wash, beneath soldiers and alarms.
+	for lamp: Vector3 in plan.windows:
+		var pt := Vector2(lamp.x, lamp.y)
+		_glow(sea, pt, 10, .64 * lamp.z)
+		sea.draw_rect(Rect2(pt, Vector2(1, 2)), Color(1., .63, .2, lamp.z))
+		sea.draw_rect(Rect2(pt, Vector2.ONE), Color(1., .93, .63, lamp.z))
 
 
 # Sunrise spans the cycle seam. All local clocks, including wildlife, use this curve.

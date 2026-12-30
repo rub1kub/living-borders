@@ -580,7 +580,7 @@ func observe():
 	if incoming and (incoming.start != last_alert or incoming.b != last_attack):
 		last_alert = incoming.start
 		last_attack = incoming.b
-		play_fx("bell")
+		play_fx("march" if incoming.f == me else "bell")
 		if incoming.b == game.capital(me):
 			hidden_hud = false
 	elif not incoming:
@@ -1429,8 +1429,8 @@ func tap(key, p):
 		else:
 			play_fx("march")
 		return
-	if running and (key.begins_with("alert") or key.begins_with("rally")):
-		var site := int(key.substr(5))
+	if running and (key.begins_with("alert") or key.begins_with("rally") or key.begins_with("front_next")):
+		var site := int(key.trim_prefix("front_next")) if key.begins_with("front_next") else int(key.substr(5))
 		if site < 0 or site >= game.positions.size():
 			return
 		if key.begins_with("rally"):
@@ -1442,6 +1442,7 @@ func tap(key, p):
 			builder.close()
 			zoom_to(game.positions[site])
 			look_at_site(site)
+			combat.focus(self, site)
 		return
 	if page == "title" and key == "watch_map":
 		demo.enter(self, p, true)

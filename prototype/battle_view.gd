@@ -105,10 +105,20 @@ func preview(sea) -> PackedInt32Array:
 		if job.kind != g.ATTACK or job.b != i:
 			return selection
 		f = job.f
-	elif dragging and (a.march.source not in g.adj[i] or not g._network(f).linked[a.march.source]):
+	elif f == owner or g.peace(f, owner):
 		return selection
-	elif f == owner or g.peace(f, owner) or g.route(f, i) < 0:
-		return selection
+	else:
+		var source: int = a.march.source if dragging else -1
+		if not dragging and a.get("march_origin") != null:
+			source = a.march_origin
+		# An explicit origin must match the host's offer. An open flank
+		# from a different town cannot validate a blocked road.
+		if dragging or source >= 0:
+			if (source not in g.adj[i] or not g._network(f).linked[source]
+					or not g.front_access.allows(g, f, source, i)):
+				return selection
+		elif g.route(f, i) < 0:
+			return selection
 	var key := [g.get_instance_id(), i, owner, f, g.s.land_rev, g.plot_revision]
 	if key != _district_key:
 		_district_key = key
@@ -135,6 +145,18 @@ class Frame:
 	var across := Vector2.DOWN
 	var pixel := 1.
 	var cart := {}
+	var advantage := 0.
+
+	# Lower the standard under pressure without furling it. It can still
+	# rise again if the watch or a second column actually makes it in time.
+	func standard(at: Vector2, team: int, facing: float, guard: bool, rise: float,
+			win: float, loss: float) -> void:
+		var edge := .43 * (advantage if guard else -advantage)
+		# On a diagonal road one bearer may stand a full row higher.
+		# Compare the flags from the same ground line during the clash.
+		var slope := clampf((at.y - contact.y) / unit, -10., 10.)
+		rise += slope / (24. if guard else 21.) * absf(advantage)
+		flags.append([at, team, facing, loss - win * .42 + edge, guard, rise, false])
 
 	# Sort each gunwale just in front of its passengers, behind nearer crews.
 	func add_boat(deck: Vector2) -> void:
@@ -432,36 +454,58 @@ func _route(sea, j, r, pair: bool) -> Dictionary:
 				future.append(p)
 		if route and route[-1] != point:
 			route.append(point)
-		if future:
-			if travel >= first:
-				future.insert(0, point)
-			if future.size() % 2:
-				future.remove_at(future.size() - 1)
+		if future and travel >= first:
+			future.insert(0, point)
 		var w := clampf(px, .55, 10.)
-		if route.size() > 1:
-			sea.draw_polyline(route, Color(INK, strength * .59), w * 3.4, true)
-			sea.draw_polyline(route, Color(dye, strength * .91), w * 1.65, true)
-		if not future.is_empty():
-			sea.draw_multiline(future, Color(INK, .62 * strength), w * 3.1, true)
-			sea.draw_multiline(future, Color(dye.lerp(LIGHT, .42), .85 * strength), w * 1.5, true)
+		_track(sea, route, future, dye, w, strength, now - j.start)
 	return {"src": j.a, "start": j.start, "home": target, "guard": owner, "point": point,
 		"bearing": bearing, "small": stage.unit > 1., "incoming": owner == sea.app.me}
+
+
+# A single moving point of colour, following the curve ahead of the
+# column. Its tapered head reads in a still frame, including at a bend.
+func _track(sea, past: PackedVector2Array, ahead: PackedVector2Array,
+		dye: Color, w: float, strength: float, elapsed: float):
+	if past.size() > 1:
+		sea.draw_polyline(past, Color(INK, strength * .59), w * 3.4, true)
+		sea.draw_polyline(past, Color(dye, strength * .91), w * 1.65, true)
+	if ahead.size() < 2:
+		return
+	if ahead.size() % 2:
+		ahead.remove_at(ahead.size() - 1)
+	sea.draw_multiline(ahead, Color(INK, .62 * strength), w * 3.1, true)
+	sea.draw_multiline(ahead, Color(dye.lerp(LIGHT, .42), .85 * strength), w * 1.5, true)
+	if ahead.size() < 6:
+		return
+	var phase := fposmod(elapsed / 1.85, 1.)
+	var u := lerpf(2., ahead.size() - 1., phase)
+	var n := mini(floori(u), ahead.size() - 2)
+	var p := ahead[n].lerp(ahead[n + 1], u - n)
+	var axis := ahead[n - 1].direction_to(ahead[n + 1])
+	if axis == Vector2.ZERO:
+		return
+	var width := w / clampf(sea.get_viewport_transform().x.x, .65, 1.)
+	var tip := p + axis * (5.6 * width)
+	var tail := p - axis * (4.5 * width)
+	var side := axis.orthogonal() * (4. * width)
+	var a := strength * smoothstep(0., .13, phase) * (1. - smoothstep(.84, 1., phase))
+	var head := PackedVector2Array([tail + side, tip, tail - side, p - axis * width])
+	sea.draw_colored_polygon(head, Color(dye.lerp(LIGHT, .38), a))
+	head.append(head[0])
+	sea.draw_polyline(head, Color(INK, a * .9), width, true)
 
 
 func _deploy(duration: float) -> float:
 	return -clampf(duration * .6, .75, 4.35)
 
 
-# The defenders never leave the city in the simulation. Reuse the last
-# rendered guard poses for the short walk home, only after a real report of
-# a repulse. Never turn a cancelled order or a prediction into a victory.
+# Reuse the last poses of the winning side, but only after a public result.
+# This also works for spectators, who cannot read either private report.
 func _return_watch(sea) -> void:
 	var game = sea.model
-	var mine: int = sea.app.me
-	if mine < 0 or mine >= game.seats:
-		return
 	var now: float = sea.app.now()
-	for report in game.s.f[mine].get("reports", []):
+	for i in range(game.s.aftermath.size() - 1, -1, -1):
+		var report: Dictionary = game.s.aftermath[i]
 		var age: float = now - report.time
 		if age > 2.1:
 			break
@@ -473,12 +517,14 @@ func _return_watch(sea) -> void:
 func _returning(sea, report: Dictionary, now: float) -> Frame:
 	var age: float = now - report.time
 	var game = sea.model
-	if age < 0. or report.get("won", true) or report.defender < 0:
+	if age < 0. or age >= 2.1 or report.defender < 0:
 		return null
+	var taken: bool = report.won
+	var winner: int = report.attacker if taken else report.defender
 	var town: int = report.target
 	var field: Dictionary = _fields.get(town, {})
 	if (field.get("end", -1) != report.time or field.match != game.get_instance_id()
-			or field.a != report.source or game.s.who[town] != report.defender
+			or field.a != report.source or game.s.who[town] != winner or field.winner != winner
 			or game.job_at(town) or not field.has("watch") or not sea.visible_world.has_point(field.gate)):
 		return null
 	var frame := Frame.new()
@@ -491,22 +537,26 @@ func _returning(sea, report: Dictionary, now: float) -> Frame:
 	var deck := Vector2.INF
 	for n in field.watch.size():
 		var unit = field.watch[n]
-		var u := smoothstep(n * .06, 1.58 + n * .075, age)
+		var lag := mini(7, n)
+		var u := smoothstep(lag * .06, 1.58 + lag * .07, age)
 		if u > .98:
 			continue
 		var start: Vector2 = stage.center + (unit[0] - field.last_center) * (frame.unit / field.last_unit)
 		var dest: Vector2 = stage.gate
+		if taken:
+			dest = dest.lerp(sea.sites[town] + Vector2.DOWN * (6. * frame.unit), .78)
 		var pos := start.lerp(dest, u)
-		pos.y += sin(PI * u) * (n - 1.5) * 1.6 * frame.unit
+		pos.y += sin(PI * u) * (lag - 1.5) * 1.6 * frame.unit
 		var wet: bool = not field.ice and frame.unit == 1. and sea._water(Vector2i(pos.round()))
 		if wet:
 			deck = pos
 		var left := dest.x < start.x
 		var opacity := 1. - smoothstep(.6, 1., u)
 		var pose := 4 if unit[2] == 4 else int(now * 6. + n) % 2
-		frame.units.append([pos, unit[1], pose, unit[3], left, true, opacity])
+		frame.units.append([pos, unit[1], pose, unit[3], left, not taken, opacity])
 		if pose == 4 and u < .89:
-			frame.flags.append([pos, unit[1], -1. if left else 1., u, true, 1. - u])
+			var fold := smoothstep(.33 if taken else .0, .9, u)
+			frame.flags.append([pos, unit[1], -1. if left else 1., -.42 + 1.42 * fold, not taken, 1. - fold, false])
 	if deck.is_finite():
 		frame.add_boat(deck)
 	return frame if frame.units else null
@@ -675,14 +725,14 @@ func _column(sea, j, field: Dictionary, route, progress: float) -> Vector2:
 
 func _pressure(field: Dictionary, outlook: Dictionary, t: float) -> float:
 	var lead := 1. if outlook.wins else -1.
-	var magnitude := 2.5 + .75 * minf(absf(outlook.gap), 3.)
+	var magnitude := 3.8 + .95 * minf(absf(outlook.gap), 3.)
 	if lead != field.lead or field.pressure != magnitude:
 		field.old_pressure = field.pressure if field.lead != 0. else magnitude
 		field.pressure = magnitude
 		field.previous = field.lead if field.lead != 0. else lead
 		field.lead = lead
 		field.change = t
-	var duration := clampf(5.96 - field.change, .055, .80)
+	var duration := clampf(5.96 - field.change, .055, .48)
 	var turn := smoothstep(.0, duration, t - field.change)
 	return lerpf(field.previous, lead, turn)
 
@@ -772,7 +822,8 @@ func paint(sea, j) -> void:
 	frame.ice = sea.model.iced(j.a, j.b)
 	if frame.ice and t > -1. and frame.unit == 1.:
 		_floe(sea, field)
-	var pressure := smoothstep(1.1, 4.15, t) * (1. - smoothstep(4.65, 5.9, t))
+	var pressure := smoothstep(.35, 2.18, t) * (1. - smoothstep(4.65, 5.9, t))
+	frame.advantage = push * smoothstep(.16, 1.15, t) * (1. - smoothstep(4.45, 5.66, t))
 	var strength := lerpf(field.old_pressure, field.pressure, smoothstep(0., .72, t - field.change))
 	var surge: float = _watch.surge(j, now) if not marching else 0.
 	frame.contact = stage.center + field.axis * ((pressure * push * strength + surge) * frame.unit)
@@ -816,8 +867,9 @@ func paint(sea, j) -> void:
 	if j.get("siege", 0) > 0:
 		_train(sea, j, frame, stage, route, progress, push)
 	_draw_frame(sea, frame)
-	if t >= 4.5 and push < 0. and owner >= 0 and sea.app.me in [j.f, owner]:
-		field.watch = frame.units.filter(func(unit): return unit.size() > 1 and unit[5])
+	if t >= 4.5 and owner >= 0 and j.b != sea.model.BEACON:
+		field.winner = j.f if field.lead > 0. else owner
+		field.watch = frame.units.filter(func(unit): return unit.size() > 1 and unit[1] == field.winner)
 		field.end = j.end
 		field.ice = frame.ice
 		field.last_center = stage.center
@@ -842,7 +894,7 @@ func _draw_frame(sea, frame: Frame) -> void:
 		if age >= 0. and age < .69 and (not frame.tiny and not frame.afloat or row == 0):
 			_dust(sea, contact + Vector2(0, row * 10), age, row, wet)
 	for flag in frame.flags:
-		_banner(sea, flag[0] / frame.unit, flag[1], flag[2], frame.clock, flag[3], flag[4], flag[5])
+		_banner(sea, flag[0] / frame.unit, flag[1], flag[2], frame.clock, flag[3], flag[4], flag[5], flag[6])
 	frame.units.sort_custom(func(a, b): return a[0].y < b[0].y)
 	for unit in frame.units:
 		var pt: Vector2 = (unit[0] / (frame.unit * frame.pixel)).round() * frame.pixel
@@ -1002,7 +1054,7 @@ func _rank(sea, frame: Frame, anchor: Vector2, axis: Vector2, start: Vector2,
 			pos.y -= maxf(0., sin(gait * TAU)) * 1.16 * scale
 		frame.units.append([pos, team, pose, reserve, left != (loss > .53), guard, opacity])
 		if bearer:
-			frame.flags.append([pos, team, axis.x, loss - win * .42, guard, walk])
+			frame.standard(pos, team, axis.x, guard, walk, win, loss)
 
 
 func _crew(sea, frame: Frame, anchor: Vector2, axis: Vector2, start: Vector2,
@@ -1030,7 +1082,7 @@ func _crew(sea, frame: Frame, anchor: Vector2, axis: Vector2, start: Vector2,
 			pose = int(frame.clock * 7.) % 2
 		frame.units.append([seat, team, 4 if n == 2 else pose, false, (axis.x < 0.) != (loss > .5), guard, 1.])
 	var mast := deck - Vector2(6. * axis.x * scale, 0)
-	frame.flags.append([mast, team, axis.x, loss - win * .42, guard, 1.])
+	frame.standard(mast, team, axis.x, guard, 1., win, loss)
 	if rally > 0.:
 		var extra := frame.gate.lerp(deck + (Vector2(0, 12.) - axis * 7.) * scale, rally).round()
 		if sea._water(Vector2i(extra)):
@@ -1070,12 +1122,12 @@ func _hull(sea, deck: Vector2, t: float) -> void:
 
 
 func _banner(sea, foot: Vector2, team: int, facing: float, clock: float,
-		drop: float, guard: bool, rise: float) -> void:
+		drop: float, guard: bool, rise: float, support := false) -> void:
 	var loss := maxf(0., drop)
 	var furl := smoothstep(.5, .99, loss)
 	if furl > .97:
 		return
-	var side := facing if guard else -facing
+	var side := -facing
 	var lift := lerpf(15., 39. if guard else 36., rise) - 12. * drop
 	var top := (foot + Vector2(side * (loss * 7. + (0. if guard else 2.)), -lift * (1. - furl))).round()
 	var dye := _ink(sea, team)
@@ -1087,7 +1139,7 @@ func _banner(sea, foot: Vector2, team: int, facing: float, clock: float,
 	if team >= 0 and team < sea.banners.size() and sea.banners[team]:
 		var step := floori(fposmod(clock * 4.1 + team, TAU) * sea.Heraldry.FRAMES / TAU)
 		var frame := Vector2(sea.Heraldry.FRAME)
-		var dims := frame * (1. - furl) * (.9 if guard else 1.)
+		var dims := frame * (1. - furl) * (.68 if support else .9 if guard else 1.)
 		var origin := top + Vector2(-dims.x if side < 0. else 0., -2.)
 		sea.draw_texture_rect_region(sea._cloth[team], Rect2(origin, dims),
 			Rect2(Vector2(step * frame.x, 0), frame))
@@ -1095,8 +1147,8 @@ func _banner(sea, foot: Vector2, team: int, facing: float, clock: float,
 		return
 	# A square standard above the city watch and a forked travelling
 	# pennant. A few broad folds keep the colour clear at overview scale.
-	var length := roundf(14. * (1. - furl))
-	var height := 12. if guard else 10.
+	var length := roundf((10. if support else 14.) * (1. - furl))
+	var height := 8. if support else 12. if guard else 10.
 	var wave := sin(clock * 4.1 + team)
 	var x := top.x - length if side < 0. else top.x
 	var rect := Rect2(x, top.y, length, height)
@@ -1109,9 +1161,9 @@ func _banner(sea, foot: Vector2, team: int, facing: float, clock: float,
 		sea.draw_rect(Rect2(x + 1., top.y + height - 2., length - 2., 1.), Color("d3b771"))
 		sea.draw_rect(Rect2(x - 1., top.y - 1., length + 2., 1.), Color("bd9257"))
 	else:
-		for k in 5:
+		for k in (4 if support else 5):
 			var tip := top + Vector2(side * (length + k - (1. if side > 0. else 0.)), roundf(wave * k * .39))
-			var h := 5 - k
+			var h := (4 if support else 5) - k
 			sea.draw_rect(Rect2(tip, Vector2(1, h)), INK)
 			sea.draw_rect(Rect2(tip + Vector2.DOWN * (height - h), Vector2(1, h)), INK)
 			if h > 2:

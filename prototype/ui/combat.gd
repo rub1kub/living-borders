@@ -7,6 +7,13 @@ var shown := PackedInt64Array()
 var pressed := PackedInt64Array()
 var support_terms := {}
 var held_support := PackedInt64Array()
+# The bell tracks the most exposed town. Manually visiting another battle
+# changes only the visible warning, never the bell or the defence order.
+var _queue := []
+var _inspected := Vector3i(-1, -1, -1)
+var _selected_start := -1
+var current := -1
+var next := -1
 
 
 func _help(a, j: Dictionary, key: String) -> Dictionary:
@@ -14,6 +21,28 @@ func _help(a, j: Dictionary, key: String) -> Dictionary:
 	if plan:
 		support_terms[key] = plan.terms
 	return plan
+
+
+# On the selected town only, preview the same roads its button commits.
+# Draw below the buildings and merge shared stretches of the route.
+func preview_help(sea, site: int):
+	var a = sea.app
+	var g = sea.model
+	if (a.selected != site or g.s.who[site] != a.me or a.page or a.popup or a.spectating
+			or a.hidden_hud or a.builder.active or a.march.source >= 0):
+		return
+	var job: Dictionary = g.job_at(site)
+	if job.get("kind", -1) != Game.ATTACK or job.has("relief") or g.guard_plan([], a.me).has(site):
+		return
+	var plan := Game.Relief.offer(g, a.me, site)
+	var seen := {}
+	for troop in plan.get("troops", []):
+		for n in range(1, troop.path.size()):
+			var from: int = troop.path[n - 1]
+			var edge: int = sea.path_id(from, troop.path[n])
+			if not seen.has(edge) and sea.paths.has(edge):
+				seen[edge] = true
+				sea.track(sea.paths[edge], from, a.MINT, true)
 
 
 func _journey(j: Dictionary, now: int) -> String:
@@ -25,6 +54,30 @@ func _journey(j: Dictionary, now: int) -> String:
 	return ""
 
 
+func _unavailable(g, f: int, j: Dictionary) -> String:
+	if j.has("relief"):
+		return L.t("war.blocked") if j.relief.is_empty() else ""
+	if j.b == Game.BEACON:
+		return ""
+	var network: Dictionary = g._network(f)
+	if not network.linked[j.b]:
+		return L.t("war.supply")
+	if network.towns.size() == 1:
+		return L.t("war.alone")
+	# Even the fastest route must leave via an open first road.
+	var busy := false
+	for i in g.adj[j.b]:
+		if not network.linked[i] or g.front_access.open_ground(g, f, i, g.positions[j.b]) < 0:
+			continue
+		if g.job_at(i).get("kind", -1) in [Game.ATTACK, Game.MOVE]:
+			busy = true
+			continue
+		if not Game.Relief.lent(g, i, g.s.t) and g.defence(i) > 1:
+			return L.t("war.too_late")
+		busy = true
+	return L.t("war.occupied_guards" if busy else "war.blocked")
+
+
 func _donors(g, plan: Dictionary) -> String:
 	var towns := PackedStringArray()
 	for troop in plan.troops:
@@ -33,51 +86,99 @@ func _donors(g, plan: Dictionary) -> String:
 
 
 func danger(app) -> Dictionary:
-	var first := {}
-	var best := 1000000
 	var g = app.game
-	for j in g.s.jobs:
-		if j.kind != Game.ATTACK or g.s.who[j.b] != app.me:
+	var ranks: Array[Vector3i] = []
+	for index in g.s.jobs.size():
+		var j: Dictionary = g.s.jobs[index]
+		if j.kind != Game.ATTACK:
 			continue
-		var urgent: bool = g.forecast(j.b, j.power, j.end).wins
-		var priority: int = (0 if urgent else 2000) + (0 if j.b == g.capital(app.me) else 1000)
-		priority += j.end - g.s.t
-		if priority < best:
-			first = j
-			best = priority
-	return first
+		var rank := 2
+		if g.s.who[j.b] == app.me:
+			var urgent: bool = g.forecast(j.b, j.power, j.end).wins
+			rank = (0 if urgent else 3) + int(j.b != g.capital(app.me))
+		elif j.f != app.me or not Game.Relief.offer(g, app.me, j.b):
+			continue # Only interrupt the attacker for a reversal they can answer.
+		ranks.append(Vector3i(rank, j.end, index))
+	ranks.sort()
+	_queue.clear()
+	for item in ranks:
+		_queue.append(g.s.jobs[item.z])
+	if not _queue:
+		current = -1
+		next = -1
+		_selected_start = -1
+		return {}
+	return _queue[0]
 
 
-func warning(app, j: Dictionary):
+func focus(app, site: int):
+	_selected_start = -1
+	if not _queue:
+		return
+	var j: Dictionary = app.game.job_at(site)
+	if j.get("kind", -1) == Game.ATTACK:
+		_inspected = Vector3i(_queue[0].b, _queue[0].start, site)
+		_selected_start = j.start
+
+
+func _page(app, first: Dictionary) -> int:
+	if _selected_start >= 0 and _inspected == Vector3i(first.b, first.start, app.selected):
+		for n in _queue.size():
+			if _queue[n].b == app.selected and _queue[n].start == _selected_start:
+				return n
+	_selected_start = -1
+	return 0
+
+
+func warning(app, first: Dictionary):
+	var page := _page(app, first)
+	var j: Dictionary = _queue[page] if page else first
+	current = j.b
+	next = _queue[(page + 1) % _queue.size()].b if _queue.size() > 1 else -1
 	var g = app.game
 	var state: Dictionary = g.forecast(j.b, j.power, j.end)
 	var player: Dictionary = g.s.f[app.me]
-	var manual: bool = state.militia and player.u >= 2 and not player.guard
-	var automatic: bool = state.militia and player.guard and g.guard_plan([], app.me).has(j.b)
-	var tone: Color = app.GOLD if automatic else app.RED if state.wins else app.MINT
+	var own: bool = j.f == app.me
+	var manual: bool = not own and state.militia and player.u >= 2 and not player.guard
+	var automatic: bool = not own and state.militia and player.guard and g.guard_plan([], app.me).has(j.b)
+	var tone: Color = app.GOLD if automatic or own else app.RED if state.wins else app.MINT
 	var x: float = app.size.x * .5
 	var physical := maxf(.35, app.get_viewport_transform().x.x)
-	var width := maxf(490., minf(302. / physical, 2. * (x - app.ledger.bounds.end.x - 16.)))
-	var factor := width / 490.
+	var right: float = app.size.x - (166. if app.net.mode else 282.) - 113.
+	var room := minf(x - app.ledger.bounds.end.x - 12., right - x)
+	var width := maxf(490., minf(maxf(302. / physical, 566. if next >= 0 else 490.), 2. * room))
+	var factor := width / (566. if next >= 0 else 490.)
 	var b := Rect2(x - width * .5, 17, width, 59)
 	var target := "alert" + str(j.b)
+	app.target(b, "block")
 	app.panel(b, Color("392727fa") if state.wins and not automatic else app.INK, tone, 6)
-	var over: bool = app.target(b, target)
+	var start := b.position.x
+	if next >= 0:
+		var cycle := Rect2(start + 6 * factor, 23, 71 * factor, 47)
+		var hot: bool = app.target(cycle, "front_next" + str(next))
+		app.panel(cycle, Color("365054") if hot else Color("20353b"), app.GOLD if hot else app.LINE, 4, false)
+		app.center(cycle.get_center().x - 6 * factor, 52, "%d/%d" % [page + 1, _queue.size()],
+			17 * factor, app.BONE, app.bold, 46 * factor)
+		for k in range(-2, 3):
+			app.draw_rect(Rect2(cycle.end.x - (11 + 3 * absi(k)) * factor, 45 + 3 * k, 3, 3), app.BONE)
+		start += 78 * factor
+	var over: bool = app.target(Rect2(start, 17, 286 * factor, 59), target)
 	var place: String = L.t("battle.capital") if j.b == g.capital(app.me) else g.title(j.b)
 	var clash: bool = g.s.t >= j.clash
 	var label := L.t("battle.danger" if clash else "battle.approach") % [place, (j.end if clash else j.clash) - g.s.t]
-	app.text_at(x - 230 * factor, 53, label, 20 * factor, app.BONE if over else tone, app.bold, 0, 264 * factor)
+	app.text_at(start + 13 * factor, 53, label, 20 * factor, app.BONE if over else tone, app.bold, 0, 266 * factor)
 	var key := "relief" + str(j.b)
-	var plan := _help(app, j, key) if state.wins and not automatic and not manual else {}
+	var plan := _help(app, j, key) if own or (state.wins and not automatic and not manual) else {}
+	var button := Rect2(b.end.x - 198 * factor, 23, 192 * factor, 47)
 	if plan:
-		app.btn(Rect2(x + 42 * factor, 23, 192 * factor, 47), key,
-			L.t("war.gather") % plan.strength, true, 17 * factor)
+		app.btn(button, key, L.t("war.counter" if own else "war.gather") % plan.strength, true, 17 * factor)
 	elif manual:
-		app.btn(Rect2(x + 42 * factor, 23, 192 * factor, 47), "rally" + str(j.b), L.t("battle.rally"), true, 17 * factor)
+		app.btn(button, "rally" + str(j.b), L.t("battle.rally"), true, 17 * factor)
 	else:
 		var status := "battle.auto" if automatic else "combat.at_risk" if state.wins else "battle.holding"
 		var journey := _journey(j, g.s.t)
-		app.text_at(x + 228 * factor, 53, journey if journey else L.t(status), 18 * factor, tone, app.bold, 2, 186 * factor)
+		app.target(button, target)
+		app.text_at(button.end.x - 9 * factor, 53, journey if journey else L.t(status), 18 * factor, tone, app.bold, 2, 186 * factor)
 
 
 func receipt(a, line: String, record: Dictionary):
@@ -106,20 +207,27 @@ func marker(app, j: Dictionary, center: Vector2):
 		tint = app.GOLD
 	if app.me != j.f and not defending:
 		tint = app.LOW
-	var rect := Rect2((center - Vector2(83, 15)).round(), Vector2(166, 30))
+	# Small HUD scales must not reduce the countdown or the force counts
+	# below readable type. Clamp the hit area together with its caption.
+	var scale := clampf(.76 / maxf(.35, app.get_viewport_transform().x.x), 1., 2.)
+	var first := 26. + 9. * maxi(0, str(state.power).length() - 2)
+	var last := 25. + 9. * maxi(0, str(state.defence).length() - 2)
+	var span := Vector2((121. + first + last) * scale, 31. * scale)
+	var pos: Vector2 = (center - span * .5).round()
+	pos.x = clampf(pos.x, 5., app.size.x - 5. - span.x)
+	var rect := Rect2(pos, span)
 	app.panel(rect, Color("10232af6"), tint, 4, false)
-	# The flying pennant belongs to the approaching column. The shield
-	# belongs to the town. Keep them in this order on both players' maps.
-	var mast := rect.position + Vector2(10, 7)
-	app.draw_line(mast, mast + Vector2(0, 16), app.BONE, 2.)
-	app.draw_colored_polygon(PackedVector2Array([mast, mast + Vector2(13, 0),
-		mast + Vector2(9, 4), mast + Vector2(13, 9), mast + Vector2(0, 9)]), app.C[j.f])
-	app.center(center.x - 46, center.y + 6, str(state.power), 16, app.BONE, app.bold, 26)
-	app.icon("guard", center.x - 20, center.y, 18)
-	app.center(center.x + 3, center.y + 6, str(state.defence), 16, app.BONE, app.bold, 25)
+	var mast := pos + Vector2(10, 7) * scale
+	app.draw_line(mast, mast + Vector2(0, 16) * scale, app.BONE, 2. * scale)
+	app.draw_colored_polygon(PackedVector2Array([mast, mast + Vector2(13, 0) * scale,
+		mast + Vector2(9, 4) * scale, mast + Vector2(13, 9) * scale, mast + Vector2(0, 9) * scale]), app.C[j.f])
+	var base := pos.y + 21 * scale
+	app.center(pos.x + (24 + first * .5) * scale, base, str(state.power), 16 * scale, app.BONE, app.bold, first * scale)
+	app.icon("guard", pos.x + (37 + first) * scale, pos.y + 15 * scale, 18 * scale)
+	app.center(pos.x + (49 + first + last * .5) * scale, base, str(state.defence), 16 * scale, app.BONE, app.bold, last * scale)
 	var clash: bool = g.s.t >= j.clash
 	var clock := L.t("combat.left" if clash else "combat.in") % [(j.end if clash else j.clash) - g.s.t]
-	app.center(center.x + 49, center.y + 6, clock, 15, tint, app.bold, 60)
+	app.center(rect.end.x - 36 * scale, base, clock, 15 * scale, tint, app.bold, 64 * scale)
 	if not app.spectating and not app.sketching and not app.builder.active and not app.quote and not app.popup:
 		app.target(rect, "alert" + str(j.b))
 
@@ -234,6 +342,12 @@ func attack(a, d, i: int, left: float, x: float, top: float):
 			d.text_at(x, top + 73, L.t("combat.alternative"), 18, a.BONE, a.body, 0, 476)
 			d.btn(Rect2(x, top + 110, width, 46), "bridgehead", L.t("combat.change_origin"), true, 18)
 			return
+		var town: int = a.inspector.front_town(a, i)
+		if town >= 0:
+			d.text_at(x, top + 38, L.t("war.behind_lines"), 21, a.GOLD, a.bold, 0, 442)
+			d.text_at(x, top + 76, L.t("war.front_hint"), 18, a.BONE, a.body, 0, 475)
+			d.btn(Rect2(x, top + 110, width, 46), "bridgehead", L.t("war.front_go") % g.title(town), true, 18)
+			return
 		d.text_at(x, top + 34, L.t("combat.too_far"), 21, a.GOLD, a.bold, 0, 444)
 		var road: String = r.err if r.err and r.err != L.t("rules.no_route_to_the_capital") else L.t("combat.route_hint")
 		d.text_at(x, top + 64, road, 18, a.BONE, a.body, 0, 477)
@@ -309,6 +423,9 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 		d.text_at(x, top + 68, L.t("war.counter_hint") % [plan.strength, plan.eta], 17, a.GOLD, a.body, 0, 475)
 		d.btn(Rect2(x, top + 94, 480, 50), key, L.t("war.counter") % plan.strength, true, 18)
 		return
+	var threatened: bool = g.s.who[i] == a.me and state.wins and not (state.militia and g.s.f[a.me].u >= 2)
+	if threatened and not journey and not plan:
+		journey = _unavailable(g, a.me, j)
 	if journey and not plan:
 		d.text_at(x, top + 67, journey, 18, a.GOLD, a.bold, 0, 480)
 	elif support and not plan:
@@ -321,7 +438,12 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 	var player: Dictionary = g.s.f[a.me]
 	var can_save: bool = state.militia and player.u >= 2
 	if plan and (not can_save or not player.guard or not g.guard_plan([], a.me).has(i)):
-		d.text_at(x, top + 67, _donors(g, plan), 17, a.GOLD, a.body, 0, 480)
+		var missing: int = state.gap - plan.strength
+		var donors := _donors(g, plan)
+		var room := 290 if missing > 0 else 480
+		d.text_at(x, top + 67, d.fit_name(donors, a.body, 17, room), 17, a.GOLD, a.body, 0, room)
+		if missing > 0:
+			d.text_at(x + 478, top + 67, L.t("war.lacking") % missing, 17, a.RED, a.bold, 2, 178)
 		var add_fort: bool = not can_save and i != g.BEACON and j.end - g.s.t > g.Works.TIME[g.Works.FORT] and g.Works.fort_bonus(g, i, j.end) == 0
 		var amount := L.t("war.dispatch") % [plan.strength, plan.eta]
 		d.btn(Rect2(x, top + 94, 282 if add_fort or can_save else 480, 48), key, amount, true, 17)
@@ -343,7 +465,7 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 		elif state.militia:
 			text = L.t("rules.need_2_free_squads")
 		else:
-			text = L.t("combat.overwhelmed")
+			text = L.t("war.gap") % state.gap
 	elif state.fort_due:
 		text = L.t("battle.fort_holds")
 	elif j.get("militia", false):
@@ -388,9 +510,13 @@ func reason(a, record: Dictionary) -> String:
 		"target":
 			return L.t("battle.unavailable")
 	var initial: int = record.get("initial_defence", record.defence)
-	var line := L.t("battle.incoming") % [record.power, initial]
+	var attack := str(record.power)
+	var defence := str(initial)
+	if record.get("counter", 0):
+		attack = "%d→%d" % [record.power - record.counter, record.power]
 	if initial != record.defence:
-		line += " → " + str(record.defence)
+		defence += "→" + str(record.defence)
+	var line := L.t("war.report") % [attack, defence]
 	if record.get("relief", 0):
 		line += " · " + L.t("war.arrived") % record.relief
 	if record.militia:

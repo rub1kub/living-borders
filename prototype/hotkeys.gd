@@ -434,6 +434,13 @@ func _resolve(app, id: String) -> String:
 			return choice
 	if id == "army_plant":
 		return _target(app, "army_plant_", true)
+	if id == "alert" and app.combat.current >= 0:
+		# The warning above the map has priority over a marker under the cursor.
+		var site: int = app.combat.current
+		var advance: bool = app.selected == site and app.combat.next >= 0
+		var target_id := ("front_next" + str(app.combat.next)) if advance else ("alert" + str(site))
+		if _target(app, target_id):
+			return target_id
 	if id == "defend" and _target(app, id):
 		return id
 	if id in ["defend", "rally"]:
@@ -706,6 +713,8 @@ func _hint_id(app, key: String) -> String:
 		return {"watch_pause": "pause", "watch_speed": "speed", "watch_fit": "normal"}[key]
 	if key.begins_with("dispatch"):
 		return "defend"
+	if key.begins_with("front_next"):
+		return "alert"
 	if key.begins_with("relief"):
 		return "rally"
 	for prefix_id in ["talk", "alert", "rally", "record_"]:

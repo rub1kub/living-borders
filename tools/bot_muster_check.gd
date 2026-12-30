@@ -110,6 +110,15 @@ func sieges():
 		g.planner._muster(g, 0, style)
 		check(not p.production[M.ARTILLERY].quantity, "respect truce")
 		g.s.truce.clear()
+		# The graph still has a direct road, but it now crosses a third border.
+		var cell: int = g.frontier.grid.index_of(g.positions[8].lerp(g.positions[5], 0.5))
+		var towns = g.connected(0)
+		g.frontier.place(g.s, cell, 2)
+		g.planner._muster(g, 0, style)
+		check(g.route(0, 5) < 0 and g.planner._nearest(g, 0, towns, 5) > 1
+			and p.production == M.create(), "a blocked approach is not a front")
+		g.frontier.place(g.s, cell, -1)
+		check(g.planner._nearest(g, 0, towns, 5) == 1, "an open road restores the approach")
 		g.planner._muster(g, 0, style)
 		if style == AI.WARDEN:
 			check(p.production[M.SQUAD].quantity == 1, "warden first replenishes defenders")

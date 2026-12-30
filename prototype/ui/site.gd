@@ -293,6 +293,19 @@ func _options(i: int, x: float, y: float, auto: int):
 	text_at(x + 482, y + 147, _price(offer), 17, app.GOLD, app.bold, 2, 204)
 
 
+var _front_key := []
+var _front_town := -1
+
+
+func front_town(owner, site: int) -> int:
+	var g = owner.game
+	var key := [g.get_instance_id(), g.s.t, g.s.land_rev, g.plot_revision, g.s.jobs.size(), site, owner.me]
+	if key != _front_key:
+		_front_key = key
+		_front_town = g.front_access.first_town(g, owner.me, site)
+	return _front_town
+
+
 func approach(owner):
 	var g = owner.game
 	var i: int = owner.selected
@@ -300,3 +313,8 @@ func approach(owner):
 		return
 	if owner.march_origin >= 0 and g.route(owner.me, i) >= 0:
 		owner.look_at_site(i)
+		return
+	# A changed border while the button was held must never redirect a click.
+	if _front_town >= 0 and _front_town == g.front_access.first_town(g, owner.me, i):
+		owner.look_at_site(_front_town)
+		owner.zoom_to(g.positions[_front_town])

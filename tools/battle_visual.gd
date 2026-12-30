@@ -15,6 +15,7 @@ func run():
 	sea.model = game
 	routes()
 	districts()
+	blocked_origin()
 	for nation in sea.INKS.size():
 		var ordinary: Texture2D = painter._wagon(sea, nation, false)
 		var artillery: Texture2D = painter._wagon(sea, nation, true)
@@ -35,6 +36,7 @@ func run():
 		await continuity()
 		await siege()
 		await reinforcement()
+		await verdict()
 		await volleys()
 		await meeting()
 		await colours()
@@ -119,6 +121,38 @@ func districts():
 		check(area == game.s.area, "capture and supply corridor credit each cell once")
 
 
+func blocked_origin():
+	var j := battle(0, 3, 1)
+	game.s.jobs.clear()
+	game.s.who[1] = 0
+	if 1 not in game.adj[3]:
+		game.adj[3].append(1)
+		game.adj[1].append(3)
+	var road: PackedInt32Array = game.front_access._road(game, 0, 3)
+	var bypass: PackedInt32Array = game.front_access._road(game, 1, 3)
+	for cell in road:
+		if cell >= 0 and not cell in bypass and not game.s.land[cell]:
+			game.frontier.place(game.s, cell, 2)
+			break
+	check(game.route(0, 3) == 1 and not game.front_access.allows(game, 0, 0, 3),
+		"an alternate road is open, the capital road is blocked")
+	var a := {"me": j.f, "page": "", "spectating": false, "hidden_hud": false,
+		"builder": {"active": false}, "popup": "", "quote": {}, "sketching": false,
+		"claim_preview": PackedInt32Array(), "march_origin": -1}
+	var context := {"model": game, "app": a, "active": j.b}
+	var cells: PackedInt32Array = painter.preview(context)
+	check(not cells.is_empty(), "automatic routing can take the open flank")
+	a.march_origin = 0
+	check(painter.preview(context).is_empty(), "blocked origin after release hides district")
+	a.march = {"target": 3, "source": 1}
+	check(painter.preview(context) == cells, "new drag takes priority over earlier selection")
+	a.march.source = 0
+	check(painter.preview(context).is_empty(), "blocked drag cannot use another road")
+	a.march.target = -1
+	a.march_origin = 1
+	check(painter.preview(context) == cells, "released valid source restores district")
+
+
 func pending_fort(j: Dictionary):
 	var p: Vector2 = sea.sites[j.b]
 	game.s.works.append({
@@ -189,19 +223,21 @@ func reinforcement():
 	check(painter._fields[j.b].lead > 0., "attacker advances before help")
 	game.s.t = squad.arrival
 	Game.Relief.advance(game, j)
-	await frame(.36, "help_defend")
+	await frame(.0)
+	await frame(.54, "help_defend")
 	check(painter._fields[j.b].lead < 0. and painter._watch.surge(j, tick) < 0.,
 		"guard turns the front on arrival")
 	backdrop = false
 	var snapshot: Dictionary = game.s.duplicate(true)
-	var pause := await frame(.51)
+	var pause := await frame(.62)
 	sea.clock += 41.
-	check(pause.get_data() == (await frame(.51)).get_data() and snapshot == game.s,
+	check(pause.get_data() == (await frame(.62)).get_data() and snapshot == game.s,
 		"paused columns do not move or mutate the orders")
 	game.s.t = j.counter.arrival
 	Game.Relief.advance(game, j)
 	backdrop = true
-	await frame(.34, "help_counter")
+	await frame(.0)
+	await frame(.54, "help_counter")
 	check(painter._fields[j.b].lead > 0. and painter._watch.surge(j, tick) > 0.,
 		"counter turns the front back exactly when joined")
 	# A two-leg journey has a slower strait before the dry, shorter road.
@@ -367,6 +403,7 @@ func strip(a: int, b: int, owner: int, label: String, rally := false, scale := 4
 			j.militia = true
 		if not guns and n == steps.size() - 1:
 			game.s.t = j.end
+			game.s.jobs.erase(j)
 			game.finish(j)
 			t = .02
 		var picture := await frame(t)
@@ -399,6 +436,31 @@ func meeting():
 			var out: Dictionary = painter._incoming[j.b]
 			var back: Dictionary = painter._incoming[k.b]
 			check(out.offset == -back.offset, "marching units use both lanes")
+
+
+func verdict():
+	var j := battle(0, 3, 1)
+	camera(3.2)
+	backdrop = true
+	await frame(-3.92, "order_outbound")
+	await frame(2.4, "order_push")
+	await frame(5.86, "order_break")
+	game.s.t = j.end
+	game.s.jobs.erase(j)
+	game.finish(j)
+	check(game.s.who[j.b] == j.f and game.s.aftermath.size() == 1, "a real change of owner")
+	if game.s.aftermath.is_empty():
+		return
+	var report: Dictionary = game.s.aftermath[0]
+	var state: Dictionary = game.s.duplicate(true)
+	var entry = painter._returning(sea, report, report.time + .2)
+	check(entry and entry.flags.size() == 1 and entry.flags[0][1] == j.f, "the entering standard belongs to the victor")
+	await frame(.58, "order_occupy")
+	await frame(1.32, "order_enter")
+	await frame(2.14, "order_held")
+	check(game.s == state and painter._returning(sea, report, tick) == null, "no extra occupation or permanent flags")
+	game.s.who[j.b] = report.defender
+	check(painter._returning(sea, report, report.time + .5) == null, "no entry after the town changes hands")
 
 
 func colours():
@@ -556,8 +618,13 @@ func fronts():
 		game.tick([])
 	await frame(.52, "front_taken_1")
 	var loss: Array = game.s.f[me].reports.filter(func(r): return r.target == second.b and r.time == second.end)
-	check(loss.size() == 1 and loss[0].get("won", false) and game.s.who[second.b] == loss[0].attacker
-		and painter._returning(sea, loss[0], tick) == null, "no false return on defeat")
+	check(loss.size() == 1 and loss[0].get("won", false) and game.s.who[second.b] == loss[0].attacker,
+		"second battle result")
+	if loss:
+		var force = painter._returning(sea, loss[0], tick)
+		check(force and force.units.all(func(unit):
+			return unit.size() == 1 or (unit[1] == loss[0].attacker and not unit[5])
+		), "victors alone enter after a capture")
 	await frame(2.1, "front_gone")
 
 

@@ -228,7 +228,7 @@ func _material(plan, k: int) -> int:
 	return plan.style
 
 
-func cottage(plan, lot: int) -> Texture2D:
+func cottage(plan, lot: int, loft := false) -> Texture2D:
 	var roof: int = [2, 1, 5, 3, 0, 2][plan.style]
 	var wall: int = [2, 1, 0, 3, 2, 0][plan.style]
 	var motif: int = (lot * 2 + lot / 3 + plan.pattern) % 5
@@ -244,11 +244,12 @@ func cottage(plan, lot: int) -> Texture2D:
 	# Retain some neighbourhood roofs. A second path gets a household
 	# near the market even if the leading path has more complete sets.
 	var path: int = plan.theme
+	var upper: int = (plan.pattern + lot + plan.style) % UPPER.size() if loft else -1
 	if lot % 4 == 1 and plan.get("support", -1) >= 0:
 		path = plan.support
 	if path >= 0 and (lot % 4 == 1 or plan.sets):
-		return texture(ROOFS.size() + path, wall, MATERIALS.size() + path)
-	return texture(roof, wall, _material(plan, lot))
+		return texture(ROOFS.size() + path, wall, MATERIALS.size() + path, upper)
+	return texture(roof, wall, _material(plan, lot), upper)
 
 
 func hall(plan, era: int, stage: int, capital: bool) -> Texture2D:
@@ -298,20 +299,29 @@ func square(pattern: int, paved: bool) -> Texture2D:
 	return _squares[key]
 
 
-func doorstep(lot: int) -> Texture2D:
+func doorstep(lot: int, paved := false) -> Texture2D:
 	var kind := lot % 4
-	if _plots.has(kind):
-		return _plots[kind]
-	var image := Image.create(17, 9, false, Image.FORMAT_RGBA8)
-	image.fill_rect(Rect2i(1, 4, 15, 4), Color("9a673f8a"))
-	image.fill_rect(Rect2i(2, 4, 15, 3), Color("20273168"))
-	image.fill_rect(Rect2i(4, 3, 13, 3), Color("20273151"))
-	image.fill_rect(Rect2i(6, 7, 4, 2), Color("dbba7db5"))
+	var key := kind + int(paved) * 4
+	if _plots.has(key):
+		return _plots[key]
+	var image := Image.create(17, 11, false, Image.FORMAT_RGBA8)
+	# A slanted cast shadow and a darker sill sit inside the checked lot.
+	for y in 7:
+		var left := 7 - y
+		image.fill_rect(Rect2i(left, y + 1, 17 - left, 1), Color("202827", .12 + y * .055))
+	image.fill_rect(Rect2i(1, 8, 15, 2), Color("9a673f8a"))
+	image.fill_rect(Rect2i(2, 8, 15, 1), Color("20273188"))
+	image.fill_rect(Rect2i(6, 9, 4, 2), Color("dbba7db5"))
+	if paved:
+		for x in range(1, 16, 3):
+			image.fill_rect(Rect2i(x, 9, 3, 1), Color("645043d1"))
+			image.fill_rect(Rect2i(x, 9, 2, 1), Color("cdb48bdc"))
+		image.fill_rect(Rect2i(6, 10, 4, 1), Color("e2c597cd"))
 	for x: int in [0, 1, 2, 13, 15, 16]:
 		var h := (5 * x + kind * x + kind) % 4
 		if h == 0:
 			continue
-		image.fill_rect(Rect2i(x, 7 - h, 1, h), Color("445a35"))
-		image.set_pixel(x, 6 - h, Color("f3d08b") if kind == 2 else Color("9aa947"))
-	_plots[kind] = ImageTexture.create_from_image(image)
-	return _plots[kind]
+		image.fill_rect(Rect2i(x, 9 - h, 1, h), Color("445a35"))
+		image.set_pixel(x, 8 - h, Color("f3d08b") if kind == 2 else Color("9aa947"))
+	_plots[key] = ImageTexture.create_from_image(image)
+	return _plots[key]
