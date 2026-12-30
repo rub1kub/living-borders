@@ -81,23 +81,30 @@ func check_arcs(target: int, expected: bool):
 	check((corners == 4) == expected, "Four gold arcs visible at target: " + str(expected))
 
 
-func march_on_front():
+# Bot development changes which seat has an open road at 02:44. Find
+# a real, affordable attack independently of the overlay under test.
+func frontier_pair(g) -> Vector2i:
+	for me in g.seats:
+		if not g.alive(me):
+			continue
+		var p: Dictionary = g.s.f[me]
+		var available: int = p.u
+		p.u = g.cap(me)
+		for i in g.reach(me):
+			var owner: int = g.s.who[i]
+			if owner < 0 or not g.can_declare(me, owner) or g.job_at(i):
+				continue
+			if not g.rate(me, i, Game.ATTACK).err:
+				return Vector2i(me, i)
+		p.u = available
+	return Vector2i(-1, -1)
+
+
+func march_on_front(target: int):
 	var g = app.game
 	var me: int = app.me
 	var layers = app.layers
 	var p: Dictionary = g.s.f[me]
-	# At 02:44 the neighbouring enemies may already be under attack. Find
-	# a free neutral town via the simulation, independently of the overlay.
-	p.u = g.cap(me)
-	var target := -1
-	for i in g.reach(me):
-		var owner: int = g.s.who[i]
-		if owner >= 0 and owner != me and g.can_declare(me, owner) and not g.job_at(i):
-			if not g.rate(me, i, Game.ATTACK).err:
-				target = i
-				break
-	if not check(target >= 0, "Supplied, affordable front town in a neutral country"):
-		return
 	var other: int = g.s.who[target]
 	var source: int = g.route(me, target)
 	print("Front at ", g.s.t, "s: ", me, " vs ", other, " via ", source, " -> ", target)
@@ -207,7 +214,10 @@ func run():
 	var bots := range(app.game.seats)
 	while app.game.s.t < 164 and app.game.s.winner < 0:
 		app.game.tick(bots)
-	app.me = 5
+	var pair := frontier_pair(app.game)
+	if not check(pair.x >= 0, "Supplied, affordable front town in a neutral country"):
+		return finish()
+	app.me = pair.x
 	app.notice = ""
 	app.sea.sync_plots(app.game)
 	app.layout()
@@ -215,7 +225,7 @@ func run():
 	check(app.game.capital(app.me) in app.overview.targets, "Home label survives simultaneous marches")
 	for rect in app.overview.boxes:
 		check(not app.overview._overlaps(layers.reserved, rect), "No country label obscures a front")
-	await march_on_front()
+	await march_on_front(pair.y)
 	await button("layers")
 	await button("layer_4")
 	await snap("pacts")

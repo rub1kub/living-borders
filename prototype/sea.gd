@@ -690,28 +690,24 @@ func building(i, f, p):
 		sprite("town" + key, p)
 		if quiet:
 			smoke(p + Vector2(6, -17))
-	parish.banner(self, i, f, home)
-	var site: Vector2 = p + Vector2(31 if home else 17, 2)
-	if job and job.kind == Game.BUILD and parish.solid(self, i, site):
-		var tex: Texture2D = (
-			structures.mill_body() if job.opt == Game.Works.MILL
-			else sprites.store if job.opt == Game.Works.STORE else sprites.tower
-		)
-		var corner := site - Vector2(floorf(tex.get_width() * .5), tex.get_height())
-		var progress: float = (app.now() - job.start) / maxf(1., job.end - job.start)
-		parish.raise_frame(self, tex, Rect2(corner.round(), tex.get_size()), progress)
-		return
-	if b > 0:
-		if b == Game.Works.MILL:
-			structures.mill(self, site.round(), clock)
+	if annex:
+		var sides: int = plan.sides if plan else 3
+		var site: Vector2 = p.round() + Vector2(structures.annex_offset(home, sides))
+		var tex: Texture2D = structures.annex_body(self, annex, not sides)
+		var rect: Rect2 = parish.Units.bounds(site, tex.get_size())
+		if job and job.kind == Game.BUILD:
+			var progress: float = (app.now() - job.start) / maxf(1., job.end - job.start)
+			parish.raise_frame(self, tex, rect, progress)
+		elif annex == Game.Works.MILL:
+			structures.mill(self, site, clock, Color.WHITE, true, tex, not sides)
 		else:
-			sprite("store" if b == Game.Works.STORE else "tower", site)
-	if model.s.f[f].cards[8] and b > 0:
-		for k in 4:
-			var t = fposmod(clock * .55 + k * .25, 1)
-			draw_rect(
-				Rect2((p + Vector2(12 + 4 * k, -18 - 10 * t)).round(), Vector2.ONE), Color(1, .82, .3, 1. - t)
-			)
+			draw_texture(tex, rect.position)
+		if model.s.f[f].cards[8] and b > 0:
+			for k in 4:
+				var t = fposmod(clock * .55 + k * .25, 1)
+				var glint := (site + Vector2(-5 + 4 * k, -tex.get_height() - 10 * t)).round()
+				draw_rect(Rect2(glint, Vector2.ONE), Color(1, .82, .3, 1. - t))
+	parish.banner(self, i, f, home)
 
 
 func bridge(h):
@@ -1074,6 +1070,8 @@ func _draw():
 			if f >= 0:
 				flag(p + Vector2(14, -6), f, true)
 		elif f >= 0:
+			if detail >= .62:
+				parish.prepare(self, i)
 			card_style.ground(self, i, f, p)
 			if detail >= .62:
 				parish.yard(self, i, true)

@@ -41,7 +41,9 @@ func run():
 	await frame()
 	check(app.popup == "" and player.hand.size() == 3, "Deal leaves the map open")
 	await exercise_input()
+	await hand_turnover()
 	await compare_offers()
+	await compare_repeat()
 	if "--browse" in OS.get_cmdline_user_args():
 		for lang in ["ru", "en"]:
 			await browse(lang)
@@ -225,6 +227,112 @@ func exercise_input():
 	await frame()
 	check(player.cards[id] == picked + 1 and player.hand.size() == 3 and app.popup == "",
 		"Timeout takes exactly the marked card and leaves the new hand closed")
+
+
+func press_card(point: Vector2, down: bool, touch: bool):
+	var event = InputEventScreenTouch.new() if touch else InputEventMouseButton.new()
+	event.position = app.get_global_transform_with_canvas() * point
+	if not touch:
+		event.global_position = event.position
+		event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	root.push_input(event, true)
+
+
+func hand_turnover():
+	# Replay the owner's private snapshot between input and rendering. No peer
+	# or socket needed. A real timeout offers a repeat in another slot.
+	var original = app.game
+	var host = app.Game.new(1, app.chosen_world)
+	while not host.s.deal or host.s.t + 1 < host.s.next:
+		host.tick([])
+	var before: Dictionary = host.s.duplicate(true)
+	var marked: int = before.f[app.me].auto
+	host.tick([])
+	var after: Dictionary = host.s.duplicate(true)
+	var slot: int = after.f[app.me].hand.find(marked)
+	if not check(slot >= 0 and before.f[app.me].hand[slot] != marked, "Timeout moves its repeat to a different slot"):
+		return
+	app.game = host
+	host.s = before
+	var private_row: Dictionary = after.f[app.me].duplicate(true)
+	after.f = app.net._public_countries(after.f)
+	check(app.net._restore_private(after, private_row), "Restore a new private hand without a network session")
+	var fresh: Array = after.f[app.me].hand.duplicate()
+	app.popup = "draft"
+	app.last_touch = 0.
+	await frame()
+	var point := rect_for("take" + str(marked)).get_center()
+	host.s = after
+	for down in [true, false]:
+		var key_event := InputEventKey.new()
+		key_event.keycode = KEY_1 + slot
+		key_event.physical_keycode = key_event.keycode
+		key_event.pressed = down
+		root.push_input(key_event, true)
+	check(app.popup == "draft" and after.f[app.me].hand == fresh and after.f[app.me].choices == 1
+		and app.notice == Deck.L.t("deal.changed"), "Number key never picks a repeat before the new hand is drawn")
+	for touch in [false, true]:
+		app.notice = ""
+		press_card(point, true, touch)
+		check(app.pressed_id == "take" + str(marked), "Input hits the previously displayed artwork")
+		press_card(point, false, touch)
+		check(app.notice == Deck.L.t("deal.changed") and after.f[app.me].hand == fresh,
+			"Stale artwork cannot spend a fresh hand, touch=" + str(touch))
+	# Even an identical hand has a new deadline. Keep the pointer down over
+	# that same picture through a redraw and release after the update.
+	app.last_touch = 0.
+	host.s = before
+	await frame()
+	press_card(point, true, false)
+	host.s = after.duplicate(true)
+	host.s.f[app.me].hand = before.f[app.me].hand.duplicate()
+	await frame()
+	press_card(point, false, false)
+	check(app.popup == "draft" and host.s.f[app.me].choices == 1 and not app.pressed,
+		"Holding across a repeated deal still requires a fresh click")
+	host.s = after
+	await frame()
+	await button("take" + str(marked))
+	check(after.f[app.me].choices == 2 and after.f[app.me].cards[marked] == 2 and not app.popup,
+		"A new click on the redrawn hand works exactly once")
+	app.game = original
+	await frame()
+
+
+func compare_repeat():
+	var book = app.almanac
+	var p := player
+	for lang in ["ru", "en"]:
+		app.options.language = lang
+		app.apply_options()
+		p.cards.fill(0)
+		p.cards[6] = 1
+		p.cards[7] = 2
+		p.cards[8] = 2
+		p.choices = 5
+		p.last = 8
+		p.pin = 6
+		p.draft += 1
+		p.hand = [7, 317, 6]
+		p.auto = 6
+		p.u = 0
+		await frame()
+		await button("cards")
+		var effect: String = book._effect(app, 6, 2)
+		await button("book")
+		check(book.comparing and book._progress(p, 2) == "2/3 → ×2" and book._finisher(app, p, 2) == 6,
+			lang + " Only the bell completes Assembly a second time")
+		check(book._copies(p, 6) == 2 and book._copies(p, 7) == 3 and book._copies(p, 8) == 2
+			and book._effect(app, 6, book._copies(p, 6)) == effect, lang + " Hand shows both alternative forecasts")
+		await button("book_held")
+		check(book._copies(p, 6) == 1 and book._finisher(app, p, 2) < 0 and app.game.recruits(app.me) == 1,
+			lang + " Mine keeps the actual rank and effect")
+		await button("cards")
+		await button("take6")
+		check(app.game.family(app.me, 2) == 2 and app.game.recruits(app.me) == 2
+			and p.u == app.game.cap(app.me) and app.game.desc(6, p.cards[6]) == effect,
+			lang + " The chosen repeat delivers the second set, two recruits and a full reserve")
 
 
 func compare_offers():

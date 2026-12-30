@@ -66,7 +66,7 @@ var down = Vector2.ZERO
 var drag = false
 var pressed = false
 var pressed_id = ""
-var _pressed_draft := -1
+var _pressed_hand := -1
 var _pressed_training := PackedInt64Array()
 var _pressed_claim := PackedInt64Array()
 var orders := preload("res://ui/map_orders.gd").new()
@@ -1679,7 +1679,11 @@ func tap(key, p):
 					if option in [game.treaties.ACCEPT, game.treaties.DECLINE, game.treaties.DISSOLVE]:
 						popup = ""
 			elif key.begins_with("take"):
-				if issue(Game.PICK, int(key.substr(4)), player.draft):
+				if popup != "draft":
+					return
+				if not almanac.current(player):
+					toast(L.t("deal.changed"))
+				elif issue(Game.PICK, int(key.substr(4)), almanac.shown_draft):
 					popup = ""
 			elif key.begins_with("pin"):
 				issue(Game.PIN, int(key.substr(3)))
@@ -1777,7 +1781,7 @@ func start_input(p, button = 0, outline := false):
 	if not button and running and combat.repeated(self, p):
 		pressed_id = "block"
 	combat.held_support = combat.support_terms.get(pressed_id, PackedInt64Array())
-	_pressed_draft = game.s.f[me].draft if pressed_id.begins_with("take") else -1
+	_pressed_hand = almanac.revision if pressed_id.begins_with("take") else -1
 	_pressed_training = (
 		net.training_terms(me, int(pressed_id.trim_prefix("train_")))
 		if pressed_id.begins_with("train_") else PackedInt64Array()
@@ -1861,7 +1865,7 @@ func end_input(p):
 	elif pressed and not drag and pan_button == MOUSE_BUTTON_RIGHT:
 		context_at(p)
 	elif pressed and not drag and not pan_button and p.distance_to(down) < 15:
-		if _pressed_draft >= 0 and game.s.f[me].draft != _pressed_draft:
+		if _pressed_hand >= 0 and (_pressed_hand != almanac.revision or not almanac.current(game.s.f[me])):
 			toast(L.t("deal.changed"))
 		elif hit(p) == pressed_id:
 			tap(pressed_id, p)

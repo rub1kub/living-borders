@@ -1,6 +1,7 @@
 {
   "deal.library": "Card book",
   "deal.unlock": "Unlocks %s.",
+  "deal.finisher": "Pick “%s” for the set bonus.",
   "deal.raise": "Bonus “%s” ×%d.",
   "deal.reward": "Set bonus “%s”.",
   "deal.pin": "Pin",

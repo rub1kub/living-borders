@@ -486,6 +486,19 @@ func _place(sea, i, sample := PackedByteArray()):
 			var tall: bool = work.kind == sea.model.Works.FORT
 			var height := 46 if tall else 32
 			occupied.append(Rect2(work.pos - Vector2(17, height), Vector2(34, height + 6)))
+	# Reserve both possible wings before laying out homes. The largest
+	# silhouette includes a mill's full sweep, even before a trade is chosen.
+	var sides := 0
+	var wing_half := Vector2i(13, 15)
+	for side in [1, 2]:
+		var offset: Vector2i = sea.structures.annex_offset(home, side)
+		var mid := p + Vector2(offset) - Vector2(0, wing_half.y)
+		if not _room(mid, Vector2(wing_half), borders) or not _owned(sea, i, mid, wing_half):
+			continue
+		var bounds := Rect2(mid - Vector2(wing_half), Vector2(wing_half * 2 + Vector2i.ONE))
+		if not occupied.any(func(box: Rect2): return box.intersects(bounds)):
+			sides |= side
+			occupied.append(bounds)
 	for j in WORK.size():
 		var offset: Vector2 = YARDS[pattern][j]
 		offset.x *= mirror
@@ -552,7 +565,7 @@ func _place(sea, i, sample := PackedByteArray()):
 			space.append(roomy)
 	order.sort_custom(func(a, b): return marks[a].y < marks[b].y)
 	var plan := {
-		"pattern": pattern, "style": style,
+		"pattern": pattern, "style": style, "sides": sides,
 		"owner": f, "revision": sea.model.s.land_rev,
 		"land": _neighbourhood(sea, p) if sample.is_empty() else sample,
 		"biome": biome, "crop": trades.harvest(sea, marks[0], biome, salt),
@@ -588,7 +601,8 @@ func _place(sea, i, sample := PackedByteArray()):
 		for j in WING_POSTS.size():
 			if _owned(sea, i, p + WING_POSTS[j] + Vector2(-5 if sea._side < 0 else 5, -5), Vector2i(6, 6)):
 				plan.flags |= 1 << j
-	plan.hall_site = _owned(sea, i, p + (Vector2(-23, -18) if home else Vector2(-13, -10)), Vector2i(8, 12))
+	plan.hall_site = sides != 2 and _owned(sea, i,
+		p + (Vector2(-23, -18) if home else Vector2(-13, -10)), Vector2i(8, 12))
 	spots[i] = plan
 
 
@@ -889,12 +903,10 @@ func _houses(sea, i, plan, back, elapsed):
 			sea.smoke(q + house.chimney)
 
 
-func yard(sea, i, back):
-	var v = sea.model.s.villages[i]
-	var stage := H.stage(v)
+func prepare(sea, i: int):
 	if spots[i] == null:
 		_place(sea, i)
-	elif back:
+	else:
 		var old: Dictionary = spots[i]
 		if old.owner != sea.model.s.who[i]:
 			_place(sea, i)
@@ -904,6 +916,11 @@ func yard(sea, i, back):
 				_place(sea, i, sample)
 			else:
 				old.revision = sea.model.s.land_rev
+
+
+func yard(sea, i, back):
+	var v = sea.model.s.villages[i]
+	var stage := H.stage(v)
 	var plan: Dictionary = spots[i]
 	var elapsed: float = (floorf(tick) if v.alert >= 0 else tick) - v.born - v.paused
 	if back:

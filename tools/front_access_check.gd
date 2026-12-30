@@ -191,6 +191,55 @@ func civilian_area():
 		"Counterattack takes longer until the town recovers %s, %s" % [counter, later])
 
 
+func conquest_shape(capital: bool, coastal: bool):
+	var g = lane(coastal)
+	var s: Dictionary = g.s
+	var grid = g.frontier.grid
+	var row: int = 40 * grid.W
+	var target := 5 if capital else 4
+	if not capital:
+		s.who[target] = 1
+	else:
+		# A fallen country's distant land is released, not inherited.
+		g.frontier.place(s, row + 218, 1)
+	# Ground belonging to a neighbour cannot be annexed along with the road.
+	g.frontier.place(s, row + grid.W * 4 + 89, 2)
+	s.t = 81
+	s.f[0].u = 20
+	s.f[0].g = 40
+	s.f[0].w = 40
+	s.f[0].skills[1] = 7
+	var label := ("capital" if capital else "town") + (" coast" if coastal else " inland")
+	var before: PackedByteArray = s.land.duplicate()
+	var area: Array = s.area.duplicate(true)
+	var rev: int = s.land_rev
+	var shape: PackedInt32Array = g.frontier.capture_preview(g, target, 0)
+	check(before == s.land and area == s.area and rev == s.land_rev and s.who[target] == 1,
+		"Preview spends no territory " + label)
+	var shown := {}
+	for cell in shape:
+		shown[cell] = true
+	check(shown.size() == shape.size() and shown.has(grid.index_of(g.positions[target])),
+		"Each affected cell shown once " + label)
+	check(not shown.has(row + grid.W * 4 + 89) and not shown.has(row + 218), "Outside land excluded " + label)
+	if not check(g.act(0, g.TREATY, 1, g.treaties.WAR) and g.act(0, g.ATTACK, target), "Send " + label):
+		return
+	var job: Dictionary = g.job_at(target)
+	s.t = job.end
+	g.finish(job)
+	if not check(s.who[target] == 0, "Capture " + label):
+		return
+	var gained := 0
+	var unmarked := 0
+	for idx in grid.COUNT:
+		if before[idx] != 1 and s.land[idx] == 1:
+			gained += 1
+			if not shown.has(idx):
+				unmarked += 1
+	check(not unmarked and gained == shown.size(), "%s preview %d cells, gained %d, unmarked %d" % [label, shown.size(), gained, unmarked])
+	check(s.area[0][0] + s.area[0][1] == area[0][0] + area[0][1] + gained, "Count each gain once")
+
+
 func simultaneous_defence(reverse: bool):
 	var g = Game.new(143)
 	g.s.t = 34
@@ -224,6 +273,9 @@ func simultaneous_defence(reverse: bool):
 
 
 func _init():
+	for capital in [true, false]:
+		for coastal in [true, false]:
+			conquest_shape(capital, coastal)
 	simultaneous_defence(false)
 	simultaneous_defence(true)
 	civilian_area()

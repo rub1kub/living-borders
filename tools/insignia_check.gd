@@ -38,6 +38,7 @@ func atlas() -> void:
 func districts() -> void:
 	var g = Game.new(7)
 	var sea := {"model": g, "INKS": Sea.Heraldry.PALETTE, "ROOF": Sea.ROOF, "sprites": {}, "detail": 1.}
+	sea.structures = preload("res://structures_view.gd").new()
 	for name in ["house0", "keep0", "town0", "mill", "store", "tower"]:
 		sea.sprites[name] = load("res://art/village/%s.png" % name)
 	var style := Style.new()

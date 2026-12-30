@@ -101,14 +101,16 @@ func preview(sea) -> PackedInt32Array:
 		return selection
 	var job: Dictionary = g.job_at(i)
 	var f: int = a.me
+	var source := -1
 	if job:
 		if job.kind != g.ATTACK or job.b != i:
 			return selection
 		f = job.f
+		source = job.a
 	elif f == owner or g.peace(f, owner):
 		return selection
 	else:
-		var source: int = a.march.source if dragging else -1
+		source = a.march.source if dragging else -1
 		if not dragging and a.get("march_origin") != null:
 			source = a.march_origin
 		# An explicit origin must match the host's offer. An open flank
@@ -117,12 +119,18 @@ func preview(sea) -> PackedInt32Array:
 			if (source not in g.adj[i] or not g._network(f).linked[source]
 					or not g.front_access.allows(g, f, source, i)):
 				return selection
-		elif g.route(f, i) < 0:
-			return selection
-	var key := [g.get_instance_id(), i, owner, f, g.s.land_rev, g.plot_revision]
+		else:
+			source = g.route(f, i)
+			if source < 0:
+				return selection
+	return gains(g, i, f, source)
+
+
+func gains(g, i: int, f: int, source: int) -> PackedInt32Array:
+	var key := [g.get_instance_id(), i, g.s.who[i], f, source, g.s.land_rev, g.plot_revision]
 	if key != _district_key:
 		_district_key = key
-		_district = g.frontier.capture_preview(g, i, f)
+		_district = g.frontier.capture_preview(g, i, f, source)
 	return _district
 
 

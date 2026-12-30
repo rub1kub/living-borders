@@ -99,6 +99,7 @@ func check(ok: bool, label: String):
 func _initialize():
 	budget()
 	gap()
+	narrow_road()
 	placed_town()
 	compare(World.new(), 150)
 	var cases := [["random", SEED, 9, 16]]
@@ -169,6 +170,41 @@ func gap():
 		g.tick([])
 		probe.turn(g, 0)
 	check(g.s.land[idx] == 1 and not probe.errors, "pocket closed via ordinary orders")
+
+
+func narrow_road():
+	# Both roads out of the capital are developed. The first road on
+	# each village's list leads home, hiding the thin 2–3 connection.
+	var g := Game.new(SEED)
+	g.s.beacon = false
+	g.s.f[0].g = 40
+	g.s.f[0].w = 40
+	check(g.act(0, Game.SETTLE, 2) and g.act(0, Game.SETTLE, 3), "settle the two branches")
+	for tick in 20:
+		g.tick([])
+	var home: Vector2 = g.positions[0]
+	var a: Vector2 = g.positions[2]
+	var b: Vector2 = g.positions[3]
+	for path in [g.frontier.sector(home.lerp(b, .5)), g.frontier.sector(home.lerp(a, .5)), PackedVector2Array([a, b])]:
+		check(g.claim(0, path), "prepare the three roads with paid patrols")
+		for tick in 12:
+			g.tick([])
+	var mid := a.lerp(b, .5)
+	var radius := 28.5
+	var side := a.direction_to(b).orthogonal() * radius * .6
+	var left: int = g.frontier.grid.index_of(mid + side)
+	var right: int = g.frontier.grid.index_of(mid - side)
+	check(not g.s.land[left] and not g.s.land[right], "both fields are open")
+	var probe := Survey.new()
+	var target := probe._target(g, 0, g.connected(0), 0, PI / 8., radius, 0, 0)
+	if target != mid:
+		check(false, "inspect the next road when the first is already wide")
+		return
+	var outline := probe._contour(g, 0, target, radius, PI / 8., 0)
+	check(g.frontier.order(g, 0, outline, PackedInt64Array(), 10), "one ordinary patrol along the connector")
+	for tick in 16:
+		g.tick([])
+	check(g.s.land[left] == 1 and g.s.land[right] == 1, "one order widened both sides")
 
 
 func placed_town():

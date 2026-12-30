@@ -346,6 +346,70 @@ func quick_orders():
 		"The selected point is occupied and the patrol returns")
 
 
+func capture_ground():
+	await button("normal")
+	app.close_panel()
+	var g = await fixture()
+	var before := funds(g.s.f[0])
+	var grid = g.frontier.grid
+	var center: Vector2 = g.positions[TARGET]
+	var far := -1
+	var near := -1
+	# Give the defended town a shallow field and a large outer estate.
+	# Both resolve to the same nearest town, but only one changes hands.
+	for cell in grid.disc(center, 92.):
+		var pos: Vector2 = grid.center(cell)
+		var d := center.distance_to(pos)
+		var pt: Vector2 = app.sea.screen(pos)
+		if (not Rect2(Vector2.ZERO, app.size).has_point(pt) or app.hit(pt) or app.site_at(pt) >= 0
+				or g.s.land[cell] not in [0, 2] or g.frontier.nearest_town(g, 1, pos) != TARGET):
+			continue
+		if far < 0 and d >= 64.:
+			far = cell
+		if near < 0 and d > 29. and d < 44. and cell in g.frontier.capture_preview(g, TARGET, 0):
+			near = cell
+		if near >= 0 and far >= 0:
+			break
+	if not check(far >= 0 and near >= 0, "Two visible fields belonging to one defender"):
+		return
+	for cell in [far, near]:
+		g.frontier.place(g.s, cell, 1)
+	g.s.land_rev += 1
+	var outer: Vector2 = app.sea.screen(grid.center(far))
+	var inner: Vector2 = app.sea.screen(grid.center(near))
+	var event := InputEventMouseMotion.new()
+	event.position = root.get_final_transform() * app.get_global_transform_with_canvas() * outer
+	event.global_position = event.position
+	Input.parse_input_event(event)
+	await frame()
+	var plan: Dictionary = app.orders.hover
+	if not check(plan.get("site", -1) == TARGET and not plan.terms and plan.has("info")
+			and plan.has("q") and far not in app.sea.battle.preview(app.sea), "A field beyond the highlighted district offers inspection only"):
+		return
+	await capture_frame("outside_district")
+	await click(outer)
+	check(app.selected == TARGET and not g.s.jobs and funds(g.s.f[0]) == before, "A distant field cannot spend on an unrelated town")
+	await button("close")
+	await _finger(0, outer, true)
+	await _finger(0, outer, false)
+	check(app.selected == TARGET and not g.s.jobs and funds(g.s.f[0]) == before, "Inspection is safe on touch too")
+	await create_timer(.6).timeout # Ignore emulated mouse clicks immediately after touch.
+	await button("close")
+	check(app.selected < 0, "Touch inspection closes before the new order")
+	var quote: Dictionary = app.orders._read(app, inner)
+	if not check(quote.get("site", -1) == TARGET and not quote.terms.is_empty(), "The inner field still allows a single-click march"):
+		return
+	await click(inner)
+	var order: Dictionary = g.job_at(TARGET)
+	if not check(order.get("a", -1) == quote.q.a, "One click on the captured field dispatches exactly the previewed march"):
+		return
+	var marked: PackedInt32Array = app.sea.battle.gains(g, TARGET, 0, order.a)
+	check(near in marked and far not in marked, "The road and district are still exact during the march")
+	g.s.f[1].guard = false
+	await advance(g, order.end)
+	check(g.s.land[near] == 1 and g.s.land[far] == 2, "Only the highlighted field changed hands")
+
+
 func risky_expedition():
 	await button("normal")
 	var g = await fixture()
@@ -426,6 +490,7 @@ func run():
 	await fixture()
 	await selected_ground()
 	await quick_orders()
+	await capture_ground()
 	await risky_expedition()
 	await regular_clicks()
 	await shortcuts()

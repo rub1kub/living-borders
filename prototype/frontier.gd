@@ -87,15 +87,29 @@ func _sync_wards(g):
 				_blocks[block].append([i, r * r])
 
 
-func _garrison(cell: int, f: int) -> int:
+func _garrison(cell: int, f: int, taken := -1, fallen_owner := -1) -> int:
 	var pos: Vector2 = grid.center(cell)
 	var key := Vector2i(pos / BLOCK)
 	if _blocks.has(key):
 		for ward in _blocks[key]:
 			var who: int = _wards_for[ward[0]]
-			if who != f and pos.distance_squared_to(sites[ward[0]]) <= ward[1]:
+			if ward[0] != taken and who != fallen_owner and who != f and pos.distance_squared_to(sites[ward[0]]) <= ward[1]:
 				return who
 	return -1
+
+
+# Ground clicks, rejected brush strokes and blocked roads use one rule.
+func nearest_town(g, owner: int, point: Vector2, skip := -1) -> int:
+	var best := INF
+	var closest := -1
+	for town in sites.size():
+		if town == skip or town == g.BEACON or g.s.who[town] != owner:
+			continue
+		var dist: float = point.distance_squared_to(sites[town])
+		if dist < best:
+			closest = town
+			best = dist
+	return closest
 
 
 func guarded(g, f: int, cell: int) -> bool:
@@ -198,13 +212,7 @@ func preview(g, f, points):
 		if rival >= 0:
 			# Suggest a town for inspection. A rejected brush stroke is never
 			# converted to an order, even when its owner is already at war.
-			var nearest := INF
-			for i in sites.size():
-				if s.who[i] == rival and i != g.BEACON:
-					var distance: float = sites[i].distance_squared_to(bounds.get_center())
-					if distance < nearest:
-						nearest = distance
-						q.town = i
+			q.town = nearest_town(g, rival, bounds.get_center())
 			if g.at_war(f, rival):
 				q.err = L.t("borders.garrison")
 			elif g.peace(f, rival):
@@ -356,13 +364,41 @@ func built(g, b: Dictionary):
 		s.land_rev += 1
 
 
-func capture_preview(g, i: int, f: int) -> PackedInt32Array:
+# Before an order and at resolution we use the same origin and the same
+# unique set of gains. No temporary writes to the live map or country totals.
+func capture_preview(g, i: int, f: int, source := -1) -> PackedInt32Array:
 	if i < 0 or i >= sites.size() or i == g.BEACON or g.s.who[i] < 0 or g.s.who[i] == f:
 		return PackedInt32Array()
-	return _district(g, i, f, true, g.s.who[i])
+	if source < 0:
+		source = g.route(f, i)
+	if source < 0 or source >= sites.size():
+		return PackedInt32Array()
+	return _conquest(g, i, f, source, g.s.who[i])
 
 
-func _district(g, i: int, f: int, captured: bool, previous: int) -> PackedInt32Array:
+func _conquest(g, i: int, f: int, source: int, previous: int) -> PackedInt32Array:
+	# The last dry reach occupies the road first. The district flood cannot
+	# jump across it. The wider corridor only acquires free, unguarded land.
+	var gained := {}
+	for cell in g.front_access.approach(g, f, source, i, previous):
+		gained[cell] = true
+	for cell in _district(g, i, f, previous, gained):
+		if g.s.land[cell] != f + 1:
+			gained[cell] = true
+	# At preview time the defeated capital and its wards still exist. Its
+	# holdings will be neutral before the victor lays out the supply road.
+	var defeated := previous if i == g.capital(previous) else -1
+	for cell in _corridor(g, source, i):
+		if gained.has(cell):
+			continue
+		var holder: int = g.s.land[cell] - 1
+		if (holder < 0 or holder == defeated) and _garrison(cell, f, i, defeated) < 0:
+			gained[cell] = true
+	return PackedInt32Array(gained.keys())
+
+
+func _district(g, i: int, f: int, previous := -1, road := {}) -> PackedInt32Array:
+	var captured := previous >= 0
 	var s = g.s
 	var center: Vector2 = sites[i]
 	# A captured town takes its surrounding district with it. Only the two
@@ -384,7 +420,7 @@ func _district(g, i: int, f: int, captured: bool, previous: int) -> PackedInt32A
 	var cells := PackedInt32Array([seed])
 	for idx in area:
 		var holder: int = s.land[idx] - 1
-		if idx == seed or (holder >= 0 and (not captured or holder != previous)):
+		if idx == seed or road.has(idx) or (holder >= 0 and (not captured or holder != previous)):
 			continue
 		if not captured and _garrison(idx, f) >= 0:
 			continue
@@ -424,31 +460,32 @@ func _claim(s, cells: PackedInt32Array, f: int, corridor: bool):
 	s.area[f][1] += timber
 
 
-func settled(g, j, previous: int = -1):
-	var s = g.s
-	var f: int = j.f
-	var i: int = j.b
-	if i == g.BEACON:
-		return
+func _corridor(g, source: int, i: int) -> PackedInt32Array:
+	if source == g.BEACON or g.cross(source, i):
+		return PackedInt32Array()
 	var center: Vector2 = sites[i]
-	var captured: bool = j.kind == g.ATTACK and previous >= 0
-	if captured:
-		_claim(s, g.front_access.approach(g, f, j.a, i, previous), f, false)
-	var connected := _district(g, i, f, captured, previous)
-	_claim(s, connected, f, false)
-	if j.a != g.BEACON and not g.cross(j.a, i):
-		var a: Vector2 = sites[j.a]
-		var v := a.direction_to(center).orthogonal()
-		# Vary the width of a supply corridor by its distance to each town.
-		var points := PackedVector2Array()
-		var width := 15. if g.map_data.scale == 1 else 25.
-		for k in 14:
-			var u := (k if k <= 6 else 13 - k) / 6.
-			var sway := 3.0 * sin(PI * u) * sin(float(i) + u * 4.)
-			var side := 1. if k <= 6 else -1.
-			points.append(a.lerp(center, u) + v * (sway + side * width * (1.4 - .5 * sin(PI*u))))
-		_claim(s, grid.polygon(points), f, true)
-	s.land_rev += 1
+	var a: Vector2 = sites[source]
+	var v := a.direction_to(center).orthogonal()
+	# Vary the width of a supply corridor by its distance to each town.
+	var points := PackedVector2Array()
+	var width := 15. if g.map_data.scale == 1 else 25.
+	for k in 14:
+		var u := (k if k <= 6 else 13 - k) / 6.
+		var sway := 3.0 * sin(PI * u) * sin(float(i) + u * 4.)
+		var side := 1. if k <= 6 else -1.
+		points.append(a.lerp(center, u) + v * (sway + side * width * (1.4 - .5 * sin(PI*u))))
+	return grid.polygon(points)
+
+
+func settled(g, j, previous: int = -1):
+	if j.b == g.BEACON:
+		return
+	if j.kind == g.ATTACK and previous >= 0:
+		_claim(g.s, _conquest(g, j.b, j.f, j.a, previous), j.f, false)
+	else:
+		_claim(g.s, _district(g, j.b, j.f), j.f, false)
+		_claim(g.s, _corridor(g, j.a, j.b), j.f, true)
+	g.s.land_rev += 1
 
 
 func fallen(s, f):

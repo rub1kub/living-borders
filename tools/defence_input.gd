@@ -711,7 +711,7 @@ func drawing_and_marching():
 		"Release price and route are visible before ordering a march")
 	await frame()
 	var district: PackedInt32Array = app.sea.battle.preview(app.sea)
-	check(not district.is_empty() and district == g.frontier.capture_preview(g, 3, 0),
+	check(not district.is_empty() and district == g.frontier.capture_preview(g, 3, 0, 2),
 		"A held order highlights exactly the district won by this march")
 	await capture_frame("march_quote")
 	await key(KEY_ESCAPE)

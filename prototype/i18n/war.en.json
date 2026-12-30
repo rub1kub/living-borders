@@ -1,6 +1,7 @@
 {
   "war.front_first": "Take the border town of %s first",
   "war.secure": "Take land",
+  "war.outside": "Outside capture area. View %s",
   "war.quick": "Attack %d vs %d",
   "event.war": "{0} declares war on {1}",
   "war.ally": "An allied town",

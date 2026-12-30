@@ -144,6 +144,7 @@ func _run():
 	await _inlet(home)
 	if "--trades" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
 		await _market()
+		await _islets()
 	var map = Game.World.new()
 	var tiles = Game.World.make_tiles("wall", 700, 55)
 	check(map.configure("wall", 700, "", tiles, [], 3, 12), "Generated map")
@@ -312,6 +313,46 @@ func _market():
 	tick = s.t + .5
 	await _counter("delivery")
 	check(v.gifts[0] < stock[0] and v.gifts[1] < stock[1], "First real convoy takes a partial load")
+	tick = 37.5
+
+
+func _islets():
+	# Two shores found in a 12-bot game. A west-facing tower fits the
+	# first town, but the island can only support a gate in its own hall.
+	var map := Game.World.new()
+	check(map.configure("random", 700, "", Game.World.make_tiles("random", 700, 55), [], 3, 12),
+		"Island regression map")
+	_world(map)
+	var s = game.s
+	for i in [11, 41]:
+		var p: Vector2 = game.positions[i]
+		s.who[i] = 0
+		for cell in game.frontier.grid.disc(p, 50.):
+			game.frontier.place(s, cell, 0)
+		s.land_rev += 1
+		var kind := Game.Works.FORT if i == 11 else Game.Works.MILL
+		tick = 34.
+		s.jobs = [{"a": i, "b": i, "f": 0, "kind": Game.BUILD, "opt": kind, "start": 30, "end": 40}]
+		await _shot("side_%d_frame" % i, p, 12.6)
+		var plan: Dictionary = sea.parish.spots[i]
+		check(plan.sides == (2 if i == 11 else 0), "Build on the inland side or above the gate")
+		var anchor: Vector2 = p.round() + Vector2(sea.structures.annex_offset(false, plan.sides))
+		check(sea.parish._walkable(sea, i, anchor), "A real foundation, even on a tiny island")
+		if plan.sides:
+			check(sea.parish._owned(sea, i, anchor - Vector2(0, 15), Vector2i(13, 15)),
+				"The entire annex, including a rotor, fits on owned land")
+		tick = 38.
+		await _shot("side_%d_far" % i, p, 3.5)
+		s.jobs.clear()
+		s.build[i] = kind
+		tick = 40.
+		await _shot("side_%d_done" % i, p, 12.6)
+		check(is_same(sea.parish.spots[i], plan), "Finishing and zooming keep the same plot")
+		if i == 41:
+			for trade in [Game.Works.STORE, Game.Works.FORT]:
+				s.build[i] = trade
+				await _shot("side_%d_trade_%d" % [i, trade], p, 12.6)
+				check(not sea.parish.spots[i].sides, "Other trades fit within the same walls")
 	tick = 37.5
 
 
@@ -591,7 +632,15 @@ func _pixels():
 	sea.visible_world = Rect2(0, 0, 240, 80)
 	sea._tiles = sea._tiles.duplicate()
 	sea._tiles.fill(1)
-	game.s.build[game.adj[game.capital(0)][0]] = Game.Works.MILL
+	# Both full-size sails require an owned, flat plot beside the gate.
+	sea.parish._ridges = null
+	var home: int = game.capital(0)
+	for i in [home, game.adj[home][0]]:
+		game.s.build[i] = Game.Works.MILL
+		for idx in game.frontier.grid.disc(sea.sites[i], 62.):
+			game.frontier.place(game.s, idx, 0)
+		sea.parish._place(sea, i)
+		check(sea.parish.spots[i].sides & 1 != 0, "Full mill beside the gate")
 	sea.probe = true
 	sea.queue_redraw()
 	await process_frame

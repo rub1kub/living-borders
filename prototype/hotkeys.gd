@@ -457,9 +457,9 @@ func _resolve(app, id: String) -> String:
 	if id in ["muster_add", "muster_auto", "muster_cancel", "muster_build"]:
 		return _target(app, id + "_" + str(app.army.line))
 	if id.begins_with("take_"):
-		var p: Dictionary = app.game.s.f[app.me]
+		var hand: Array = app.almanac.shown_hand
 		var slot := int(id.right(1))
-		return _target(app, "take" + str(p.hand[slot])) if p.hand.size() == 3 else ""
+		return _target(app, "take" + str(hand[slot])) if hand.size() == 3 else ""
 	if id == "construct" or id.begins_with("slot_") or id.begins_with("plan_tool_"):
 		if app.spectating or app.builder.source >= 0:
 			return ""
@@ -517,6 +517,8 @@ func _screen(app) -> Array:
 		stamp.append(app.atlas.choosing_saved)
 	elif app.page == "":
 		stamp.append_array([app.builder.picked, app.builder.kind, app.army.tab, app.army.line])
+		if app.popup == "draft":
+			stamp.append(app.almanac.revision)
 	return stamp
 
 
@@ -737,7 +739,7 @@ func _hint_id(app, key: String) -> String:
 	if key.begins_with("muster_") and not key.begins_with("muster_line_"):
 		return key.left(-2)
 	if key.begins_with("take"):
-		var slot: int = app.game.s.f[app.me].hand.find(int(key.trim_prefix("take")))
+		var slot: int = app.almanac.shown_hand.find(int(key.trim_prefix("take")))
 		return "take_" + str(slot)
 	if key == "construct" or key.begins_with("plan_tool_"):
 		var k := 0 if key == "construct" else int(key.trim_prefix("plan_tool_"))

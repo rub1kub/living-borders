@@ -82,7 +82,7 @@ func open_ground(g, f: int, a: int, point: Vector2) -> int:
 
 # Use the final dry reach of the road. A landing connects its town to
 # the coast, never annexing an island or repainting the departure bank.
-# Called AFTER ownership of the town has changed.
+# Use the explicit old owner for both the preview and the actual transfer.
 func approach(g, f: int, a: int, i: int, previous: int) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	if previous < 0 or i == g.BEACON or a < 0 or a == g.BEACON:
@@ -116,35 +116,21 @@ func _contact(g, f: int, a: int, i: int) -> Vector2i:
 		var cell := road[n]
 		if cell < 0:
 			if entry >= 0:
-				return Vector2i(_nearest(g, defender, road[entry], i), -1)
+				return Vector2i(g.frontier.nearest_town(g, defender, g.frontier.grid.center(road[entry]), i), -1)
 			shore = n + 1
 			continue
 		var owner := land[cell] - 1
 		if owner == f or owner < 0:
 			continue
 		if owner != defender:
-			return Vector2i(_nearest(g, owner, cell, i), -1)
+			return Vector2i(g.frontier.nearest_town(g, owner, g.frontier.grid.center(cell), i), -1)
 		if entry < 0:
 			entry = n
 	if entry >= 0:
-		var front := _nearest(g, defender, road[entry], -1)
+		var front: int = g.frontier.nearest_town(g, defender, g.frontier.grid.center(road[entry]))
 		if front != i:
 			return Vector2i(front, -1)
 	return Vector2i(-1, shore)
-
-
-func _nearest(g, owner: int, idx: int, skip: int) -> int:
-	var point: Vector2 = g.frontier.grid.center(idx)
-	var best := INF
-	var closest := -1
-	for town in g.positions.size():
-		if town == skip or town == g.BEACON or g.s.who[town] != owner:
-			continue
-		var dist: float = point.distance_squared_to(g.positions[town])
-		if dist < best:
-			closest = town
-			best = dist
-	return closest
 
 
 # Rasterise each segment once with edge-adjacent steps. Skipping a diagonal

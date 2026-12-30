@@ -18,18 +18,6 @@ func _free(a) -> bool:
 	)
 
 
-func _town(g, f: int, pos: Vector2) -> int:
-	var best := -1
-	var distance := INF
-	for i in g.positions.size():
-		if g.s.who[i] == f and i != g.BEACON:
-			var d: float = pos.distance_squared_to(g.positions[i])
-			if d < distance:
-				best = i
-				distance = d
-	return best
-
-
 func _read(a, p: Vector2, refresh := false) -> Dictionary:
 	if not _free(a) or a.hit(p) or not Rect2(Vector2.ZERO, a.size).has_point(p):
 		return {}
@@ -51,7 +39,7 @@ func _read(a, p: Vector2, refresh := false) -> Dictionary:
 			or a.selected >= g.s.who.size() or g.s.who[a.selected] != a.me or a.inspector._choice):
 		return {}
 	var player = g.s.f[a.me]
-	var key := [g.get_instance_id(), idx, site, f, a.selected, g.s.t, g.s.land_rev, player.g, player.w, player.u,
+	var key := [g.get_instance_id(), L.current, idx, site, f, a.selected, g.s.t, g.s.land_rev, player.g, player.w, player.u,
 		g.s.jobs.size(), g.s.claims.size(), g.s.wars.size(), g.plot_revision, player.get("artillery", 0),
 		player.get("skills", []), player.get("charters", PackedByteArray()), player.get("draft", 0)]
 	if not refresh and key == _key:
@@ -59,8 +47,9 @@ func _read(a, p: Vector2, refresh := false) -> Dictionary:
 	_key = key
 	_cached = {}
 	if f >= 0 or site >= 0:
-		if site < 0:
-			site = _town(g, f, pos)
+		var ground := site < 0
+		if ground:
+			site = g.frontier.nearest_town(g, f, grid.center(idx))
 		if site < 0:
 			return {}
 		_cached = {"site": site, "owner": f, "terms": PackedInt64Array()}
@@ -68,9 +57,19 @@ func _read(a, p: Vector2, refresh := false) -> Dictionary:
 			return _cached
 		var opt: int = g.suggest_attack(a.me, site)
 		var q: Dictionary = g.rate(a.me, site, g.ATTACK, opt)
-		if not q.err:
-			var state: Dictionary = g.forecast(site, q.power, g.s.t + q.time)
-			_cached.merge({"q": q, "opt": opt, "terms": g.march_terms(site, q), "state": state}, true)
+		if q.err:
+			if not ground:
+				_cached.info = L.t("combat.route_hint") if q.err == L.t("rules.no_route_to_the_capital") else q.err
+			return _cached
+		_cached.q = q
+		# A click on a foreign field is only an order if this exact cell
+		# would go to us. Outside the district, inspect without spending.
+		if ground and idx not in a.sea.battle.gains(g, site, a.me, q.a):
+			_cached.info = L.t("war.outside") % g.title(site)
+			return _cached
+		_cached.opt = opt
+		_cached.terms = g.march_terms(site, q)
+		_cached.state = g.forecast(site, q.power, g.s.t + q.time)
 		return _cached
 	# Only sample the neighbourhood of a border, even on the largest maps.
 	var gap: int = ceili(g.frontier.tile_step * 8.5 / grid.STEP)
@@ -141,20 +140,29 @@ func send(a, p: Vector2) -> bool:
 
 
 func draw(a):
-	if not hover or not hover.has("q") or a.selected >= 0 or not _free(a) or a.hit(a.pointer):
+	if not hover or a.selected >= 0 or not _free(a) or a.hit(a.pointer):
 		return
-	var q: Dictionary = hover.q
-	var fight: bool = hover.site >= 0
 	var factor := maxf(1., .73 / maxf(.4, a.get_viewport_transform().y.y))
-	var label := L.t("war.quick") % [q.power, hover.terms[8]] if fight else L.t("war.secure")
+	var info: String = hover.get("info", "")
+	var detailed := not info and hover.has("q")
+	if not info and not detailed:
+		return
+	var q: Dictionary = hover.get("q", {})
+	var fight: bool = detailed and hover.site >= 0
 	var risk: String = a.combat.assault_risk(hover.state) if fight else ""
-	var mobile: int = q.get("mobile", 0)
-	var width := ((390. if fight else 350.) + 50. * mobile) * factor
+	var mobile: int = q.get("mobile", 0) if detailed else 0
+	var width := ((390. if fight or info else 350.) + 50. * mobile) * factor
 	var box := Rect2(a.pointer + Vector2(18., 22.) * factor, Vector2(width, (70. if risk else 44.) * factor))
 	if box.end.x > a.size.x - 12.:
 		box.position.x = maxf(12., a.pointer.x - 18. * factor - width)
 	if box.end.y > a.builder.shelf_top(a) - 8.:
 		box.position.y = a.pointer.y - box.size.y - 22. * factor
+	if info:
+		var ink: Color = a.BONE if q else a.RED
+		a.panel(box, Color("11232bf2"), a.LINE, 5)
+		a.center(box.get_center().x, box.position.y + 28. * factor, info, 17 * factor, ink, a.bold, width - 20.)
+		return
+	var label := L.t("war.quick") % [q.power, hover.terms[8]] if fight else L.t("war.secure")
 	var tone: Color = a.RED if q.err or (fight and q.power <= hover.terms[8]) else a.GOLD
 	a.panel(box, Color("11232bf2"), tone, 5)
 	var x := box.position.x + 13. * factor

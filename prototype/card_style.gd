@@ -50,7 +50,8 @@ func ground(sea, i: int, f: int, p: Vector2) -> void:
 	if not look.active:
 		return
 	var home: bool = i == sea.model.capital(f)
-	var frame := _frame(sea, look, home)
+	var plan = sea.parish.spots[i] if sea.detail >= .62 else null
+	var frame := _frame(sea, look, home, plan.wings if plan else 0, plan.sides if plan else 3)
 	var origin := p.round() - Vector2(ORIGIN)
 	if frame.back:
 		sea.draw_texture(frame.back, origin)
@@ -75,14 +76,15 @@ func crown(sea, i: int, f: int, p: Vector2) -> void:
 	if not look.active:
 		return
 	var home: bool = i == sea.model.capital(f)
-	var wings: int = sea.parish.spots[i].wings if home and sea.detail >= .62 and sea.parish.spots[i] else 0
-	var frame := _frame(sea, look, home, wings)
+	var plan = sea.parish.spots[i] if sea.detail >= .62 else null
+	var sides: int = plan.sides if plan else 3
+	var frame := _frame(sea, look, home, plan.wings if plan else 0, sides)
 	var b: int = sea.model.s.build[i] if sea.detail >= .62 else 0
 	var order = sea.model.job_at(i)
 	if order and order.kind == sea.Game.BUILD and sea.detail >= .62:
 		b = order.opt
 	if not frame.front.has(b):
-		frame.front[b] = _front(sea, frame.face, home, b)
+		frame.front[b] = _front(sea, frame.face, home, b, sides)
 	if frame.front[b]:
 		sea.draw_texture(frame.front[b], p.round() - Vector2(ORIGIN))
 	if sea.app.options.life and (sea.detail >= 1.4 or (look.winter and sea.detail >= .82)):
@@ -244,14 +246,19 @@ func tree(sea, sets: int, wide: bool) -> Texture2D:
 	return _trees[key]
 
 
-func _frame(sea, look: Dictionary, home: bool, wings := 7) -> Dictionary:
+func _frame(sea, look: Dictionary, home: bool, wings := 7, sides := 3) -> Dictionary:
 	var detailed: bool = sea.detail >= .62
-	var key := int(home) * 2 + int(detailed) + (wings * 4 if home and detailed else 0)
+	var key := int(home) * 2 + int(detailed) + (wings * 4 if home and detailed else 0) + sides * 32
 	if not look.frames.has(key):
 		var surface := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 		_skyline(surface, look, home, detailed)
+		# Unsupported wings disappear behind the centre of the town hall.
+		if not sides & 1:
+			surface.fill_rect(Rect2i(ORIGIN.x, 0, SIZE.x - ORIGIN.x, SIZE.y), Color.TRANSPARENT)
+		if not sides & 2:
+			surface.fill_rect(Rect2i(0, 0, ORIGIN.x, SIZE.y), Color.TRANSPARENT)
 		var back := ImageTexture.create_from_image(surface) if not surface.is_invisible() else null
-		look.frames[key] = {"back": back, "face": _facade(sea, look, home, detailed, wings), "front": {}}
+		look.frames[key] = {"back": back, "face": _facade(sea, look, home, detailed, wings, sides), "front": {}}
 	return look.frames[key]
 
 
@@ -317,7 +324,7 @@ func _roofs(sea, home: bool, detailed: bool, wings: int) -> Array:
 	return tiles
 
 
-func _facade(sea, look: Dictionary, home: bool, detailed: bool, wings: int) -> Image:
+func _facade(sea, look: Dictionary, home: bool, detailed: bool, wings: int, sides: int) -> Image:
 	var img := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 	var n: PackedInt32Array = look.n
 	var snow := n[TRAIL] + n[SHORE]
@@ -349,7 +356,7 @@ func _facade(sea, look: Dictionary, home: bool, detailed: bool, wings: int) -> I
 			else:
 				continue
 			img.set_pixel(ORIGIN.x + tile.x, ORIGIN.y + tile.y, color)
-	_trim(img, look, home, detailed)
+	_trim(img, look, home, detailed, sides)
 	if not home:
 		# Leave the full sweep of the town flag free above the tallest finial.
 		img.fill_rect(Rect2i(ORIGIN + Vector2i(-8, -36), Vector2i(12, 10)), Color.TRANSPARENT)
@@ -357,21 +364,21 @@ func _facade(sea, look: Dictionary, home: bool, detailed: bool, wings: int) -> I
 	return img
 
 
-func _front(sea, face: Image, home: bool, b: int) -> ImageTexture:
+func _front(sea, face: Image, home: bool, b: int, sides := 3) -> ImageTexture:
 	var img := face
 	if b >= 1 and b <= 3:
 		img = face.duplicate()
-		var obstacle := _source(sea, ["", "mill", "store", "tower"][b])
-		var at := ORIGIN + Vector2i(31 if home else 17, 2)
+		var obstacle: Image = sea.structures.annex_body(sea, b, not sides).get_image()
+		var at: Vector2i = ORIGIN + sea.structures.annex_offset(home, sides)
 		var dst := at - Vector2i(obstacle.get_width() / 2, obstacle.get_height())
 		var blank := Image.create(obstacle.get_width(), obstacle.get_height(), false, Image.FORMAT_RGBA8)
 		img.blit_rect_mask(blank, obstacle, Rect2i(Vector2i.ZERO, obstacle.get_size()), dst)
 		if b == 1:
-			# Clear the full 27-pixel rotor, including its rounded tip pixels.
-			var radius := 13.5
-			for y in range(-13, 14):
-				var half := floori(sqrt(radius * radius - y * y))
-				img.fill_rect(Rect2i(at.x - half, at.y - 17 + y, 2 * half + 1, 1), Color.TRANSPARENT)
+			var radius := 13 if sides else 7
+			at.y -= 17 if sides else 9
+			for y in range(-radius, radius + 1):
+				var half := floori(sqrt((radius + .5) ** 2 - y * y))
+				img.fill_rect(Rect2i(at.x - half, at.y + y, 2 * half + 1, 1), Color.TRANSPARENT)
 	return ImageTexture.create_from_image(img) if not img.is_invisible() else null
 
 
@@ -713,7 +720,7 @@ func _landmark(img: Image, look: Dictionary, home: bool, detailed: bool) -> void
 					_stamp(img, v - 4, h - 3, ["....w....", "....g....", "g.giwig.g", ".ggiwigg.", "..ogigo..", "...gog..."])
 
 
-func _embroidery(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
+func _embroidery(img: Image, look: Dictionary, home: bool, detailed: bool, sides: int) -> void:
 	var y := -13 if home else -8
 	match look.theme:
 		0:
@@ -731,7 +738,7 @@ func _embroidery(img: Image, look: Dictionary, home: bool, detailed: bool) -> vo
 			_stamp(img, -7, y - 1, ["lgggggllggggggl", "t#glg#tt#gllg#t", "t#rrr#tt#rrrp#t"])
 		7:
 			_stamp(img, -7, y - 1, ["glwllgllwlgllwg", "CCCHCDCCCCHCDDC", ".DD..g.CC..DD.."], look.paint)
-			if detailed:
+			if detailed and sides & 2:
 				_tent(img, look, -26 if home else -19, 3)
 	if detailed and look.era >= 3:
 		_stamp(img, (14 if home else 8) - 1, y + 3, ["glg", "bob", "tlt", "twb", "bbb"])
@@ -793,9 +800,9 @@ func _standard(img: Image, look: Dictionary, x: int, y: int, length: int) -> voi
 	_stamp(img, x - 2, y + length, ["#ggo#", ".#o#.", "..b.."])
 
 
-func _trim(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
+func _trim(img: Image, look: Dictionary, home: bool, detailed: bool, sides: int) -> void:
 	var n: PackedInt32Array = look.n
-	_embroidery(img, look, home, detailed)
+	_embroidery(img, look, home, detailed, sides)
 	var eave := -14 if home else -8
 	var side := 15 if home else 10
 	if n[SHORE]:
@@ -846,8 +853,9 @@ func _trim(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
 			_tent(img, look, -21 if home else -14, 2)
 		return
 	if n[WAGON]:
-		_tent(img, look, -29 if home else -20, 1)
-		if n[WAGON] > 1:
+		if sides & 2:
+			_tent(img, look, -29 if home else -20, 1)
+		if n[WAGON] > 1 and sides & 1:
 			_tent(img, look, 24 if home else 17, 4)
 		if n[WAGON] > 2 or look.assembly or not n[SEED]:
 			_stamp(img, -6, eave - 2, [

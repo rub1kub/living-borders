@@ -29,8 +29,9 @@ func turn(g, f: int) -> void:
 	if surplus <= 0:
 		# A string of towns can consume every delivery on another road.
 		# If no decision is imminent, let a three-town country defer one
-		# charter for its starter field. Keep recruitment funds intact.
-		if p.settled or stock < 3 or g.timers[f] - s.t < g.INCOME / 2 or g.count(f) < 3:
+		# charter for its starter field, except when saving for a ferry
+		# to the Beacon. Keep recruitment funds intact.
+		if ferry or p.settled or stock < 3 or g.timers[f] - s.t < g.INCOME / 2 or g.count(f) < 3:
 			return
 		surplus = 1
 	for claim in s.claims:
@@ -72,6 +73,7 @@ func _target(
 	# Rotate through a bounded sample, including the approaches between towns.
 	# Don't use the middle of a strait or a severed road as a starting point.
 	var roads := PackedVector2Array()
+	var narrow := PackedVector2Array()
 	var count := mini(4, towns.size() - 1)
 	for k in count:
 		var i: int = towns[1 + (cycle + k * (towns.size() - 1) / count) % (towns.size() - 1)]
@@ -87,18 +89,26 @@ func _target(
 				continue
 			# Buy across the road to widen both banks, or fill a pocket
 			# on either side if the middle is already well developed.
-			roads.append(mid)
+			var before := anchors.size()
 			var flank := (pos - mid).orthogonal().normalized() * (radius * .6)
 			for side in [mid + flank, mid - flank]:
 				var edge: int = grid.index_of(side)
 				if edge >= 0 and grid.site(edge) >= 0 and not land[edge]:
 					anchors.append(side)
+			# A developed road shouldn't hide a thinner one at the same town.
+			if anchors.size() == before:
+				continue
+			if anchors.size() == before + 2:
+				narrow.append(mid)
+			roads.append(mid)
 			break
 	var best := -INF
 	var target := Vector2.INF
 	var axis := Vector2.from_angle(phase)
 	for mid in roads:
 		var value := _score(g, f, mid, axis, radius, need, style, true)
+		if mid in narrow:
+			value += 12. # One patrol can cover both open sides.
 		if value > best:
 			best = value
 			target = mid

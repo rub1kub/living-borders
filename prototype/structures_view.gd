@@ -353,7 +353,21 @@ const SPIRE := [
 	".#######"
 ]
 
+# Narrow shores only leave the face of the town hall. These join the
+# masonry above the doorstep rather than standing on a separate lot.
+const INSETS := [
+	[],
+	[".....#.....", "....#h#....", "...#hRr#...", "..#hRRrb#..", ".#hRrRrbb#.",
+		".#########.", "..#phpbt#..", "..#phhbt#..", ".#thhhtbb#.", ".#ph#htob#.",
+		".#hh###ob#.", "#btt#tb#tb#", "#444#ob#21#", ".###ooo###."],
+	["...#####...", "..#44533#..", ".#4444332#.", "#433333222#", "#tttttttbb#",
+		"#hphphphob#", "#bbbbbbbbb#", ".#htotoob#.", ".#toYtYob#.", "#32boooob1#", "###ooooo###"],
+	["###.###.###", "#5###4###2#", "#444433322#", ".#1111111#.", ".#4433321#.",
+		".#4#33#21#.", ".#4#33#21#.", ".#4433321#.", ".#33###21#.", "#43#btb#21#",
+		".#3#obo#1#.", ".#2#obY#1#.", "#11#obo#10#", "####ooo####"]
+]
 const ROTOR_STEPS := 24
+var _insets := {}
 var _buildings: Array[Texture2D] = []
 var _rotors: Array[Texture2D] = []
 var _planks: Array[Texture2D] = []
@@ -408,14 +422,34 @@ func mill_body() -> Texture2D:
 	return _mill_body
 
 
+static func annex_offset(home: bool, sides: int) -> Vector2i:
+	if not sides:
+		return Vector2i.ZERO
+	return Vector2i((31 if home else 17) * (1 if sides & 1 else -1), 2)
+
+
+func annex_body(sea, kind: int, inset: bool) -> Texture2D:
+	if not inset:
+		if kind == Works.MILL:
+			return mill_body()
+		return sea.sprites.store if kind == Works.STORE else sea.sprites.tower
+	if not _insets.has(kind):
+		_insets[kind] = ImageTexture.create_from_image(_pixels(INSETS[kind]))
+	return _insets[kind]
+
+
 # The town annex and the free-standing mill share a single set of sails.
-func mill(sea, p: Vector2, now: float, tint := Color.WHITE, turning := true, body: Texture2D = null) -> void:
+func mill(sea, p: Vector2, now: float, tint := Color.WHITE, turning := true,
+		body: Texture2D = null, inset := false) -> void:
 	if _rotors.is_empty():
 		_prepare_rotors()
 	_stamp(sea, body if body else mill_body(), p, tint, 1, 1.)
 	var phase := now + p.x * .047 + p.y * .019
 	var frame := posmod(floori(phase * 12.), ROTOR_STEPS) if turning else ROTOR_STEPS / 2
-	sea.draw_texture(_rotors[frame], p - Vector2(13, 30), tint)
+	if inset:
+		sea.draw_texture_rect(_rotors[frame], Rect2(p - Vector2(7, 16), Vector2(15, 15)), false, tint)
+	else:
+		sea.draw_texture(_rotors[frame], p - Vector2(13, 30), tint)
 
 
 # Rasterize one quarter turn, once. No rotating canvases, filtering or subpixel jitter.

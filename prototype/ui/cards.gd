@@ -24,10 +24,19 @@ var all_sets := false
 var page := 0
 var path := -1
 var comparing := false
+# Keep the exact buttons the player saw. A snapshot can replace the hand
+# between rendering and input, even when a card reappears in the same slot.
+var shown_draft := -1
+var shown_hand := []
+var revision := 0
 var _deal := []
 var _draft := -1
 var _owned := []
 var _connections := {"mask": 0, "links": {}}
+
+
+func current(p: Dictionary) -> bool:
+	return p.hand.size() == 3 and p.draft == shown_draft and p.hand == shown_hand
 
 
 func begin(p):
@@ -133,11 +142,12 @@ func _picture(a, id: int, slot: Rect2, caption := "", color := Color.WHITE, pinn
 
 
 func _progress(p: Dictionary, k: int) -> String:
+	var level := Deck.rank(p.cards, k)
 	var owned := 0
 	for id in range(k * 3, k * 3 + 3):
-		if p.cards[id]:
+		if p.cards[id] > level:
 			owned += 1
-	return L.t("deal.steps") % owned
+	return "%d/3 → ×%d" % [owned, level + 1] if level else L.t("deal.steps") % owned
 
 
 func _bonus(a, k: int, level: int, unlock: bool) -> String:
@@ -211,8 +221,14 @@ func draft(a):
 	var p: Dictionary = a.game.s.f[a.me]
 	if p.hand.size() != 3:
 		return
+	if not current(p):
+		shown_draft = p.draft
+		shown_hand = p.hand.duplicate()
+		revision += 1
 	_refresh(p)
-	var b := _sheet(a, L.t("hud.your_nation_s_fate"))
+	# The normal new-hand cue and toasts are hidden while this sheet is open.
+	var fresh: bool = p.draft > 1 and a.time - a.draw_time < 3.
+	var b := _sheet(a, L.t("deal.open" if fresh else "hud.your_nation_s_fate"))
 	ui.btn(Rect2(b.end.x - 232, b.position.y + 10, 164, 42), "book", L.t("deal.library"), false, _type_size(a, 19))
 	for j in 3:
 		var card := Rect2(b.position.x + MARGIN, b.position.y + 62 + j * 184, INNER, 176)
@@ -229,17 +245,20 @@ func _offer(a, p: Dictionary, id: int, card: Rect2):
 	var unlock: bool = a.game.upgrade(a.me, id)
 	var link := _pairing(k)
 	var banded: bool = unlock or not link.is_empty()
-	if p.auto == id:
+	var automatic: bool = p.auto == id
+	var tint: Color = a.RED if a.game.s.next - a.game.s.t <= 7 else a.GOLD
+	if automatic:
 		# Match the single countdown on the hand button.
-		var tint: Color = a.RED if a.game.s.next - a.game.s.t <= 7 else a.GOLD
 		a.draw_rect(ui.box(card.grow(-1.)), tint, false, 1.5 * ui.scale)
 	var art := Rect2(card.position + Vector2(12, 0), Vector2(170, 108) if banded else Vector2(208, 176))
-	_picture(a, id, art)
+	_picture(a, id, art, L.t("hud.auto_pick").strip_edges() if automatic else "", tint)
 	var x := art.end.x + 12
 	var w := card.end.x - x - 12
 	var y := card.position.y + (0 if banded else 15)
-	ui.text_at(x, y + 22, L.t(Deck.FAMILIES[k]), _type_size(a, 18), COLORS[Deck.path(k)], a.bold, 0, w - 74)
-	ui.text_at(x + w, y + 22, _progress(p, k), _type_size(a, 17), a.LOW, a.bold, 2, 68)
+	var progress := _progress(p, k)
+	var steps := 116 if Deck.rank(p.cards, k) else 68
+	ui.text_at(x, y + 22, L.t(Deck.FAMILIES[k]), _type_size(a, 18), COLORS[Deck.path(k)], a.bold, 0, w - steps - 6)
+	ui.text_at(x + w, y + 22, progress, _type_size(a, 17), a.LOW, a.bold, 2, steps)
 	var n: int = p.cards[id] + 1
 	var title := L.t(Deck.CARDS[id]) + ("  ×" + str(n) if n > 1 else "")
 	ui.text_at(x, y + (47 if banded else 56), title, 23, a.GOLD if hover else a.BONE, a.bold, 0, w)
@@ -275,7 +294,7 @@ func _sets(p: Dictionary) -> Array:
 func collection(a):
 	var p: Dictionary = a.game.s.f[a.me]
 	_refresh(p)
-	if comparing and not p.hand:
+	if comparing and (_draft != p.draft or _deal != p.hand):
 		begin(p)
 	var groups := _sets(p)
 	var count := groups.size()
@@ -301,9 +320,12 @@ func collection(a):
 	for i in Deck.PATHS.size():
 		var tab := Rect2(x + (i % 4) * 133, y + 106 + int(i / 4) * 39, 129, 36)
 		_tab(a, tab, "path_" + str(i), L.t(Deck.PATHS[i]), path == i)
+	var link := ""
 	if groups:
-		_family(a, p, groups[page], x, y + 184)
-	var link := _pairing(groups[page], 1) if groups else ""
+		var k: int = groups[page]
+		var finisher := _finisher(a, p, k)
+		_family(a, p, k, x, y + 184, finisher)
+		link = L.t("deal.finisher") % L.t(Deck.CARDS[finisher]) if finisher >= 0 else _pairing(k, 1)
 	var hint := link if link else L.t("deal.repeat" if p.choices else "deal.missing")
 	ui.center(b.get_center().x, b.end.y - 15, hint, _type_size(a, 17), a.MINT if link else a.LOW, a.body, INNER - 6)
 
@@ -316,20 +338,35 @@ func _tab(a, b: Rect2, key: String, title: String, active: bool, disabled := fal
 	ui.center(b.get_center().x, b.get_center().y + 6, title, _type_size(a, 18), color, a.bold, b.size.x - 10)
 
 
-func _family(a, p: Dictionary, k: int, x: float, y: float):
-	var level: int = a.game.family(a.me, k)
-	ui.text_at(x + 10, y + 25, L.t(Deck.FAMILIES[k]), 22, COLORS[Deck.path(k)], a.bold, 0, INNER - 106)
-	ui.text_at(x + INNER - 10, y + 24, _progress(p, k), _type_size(a, 18), a.LOW, a.bold, 2, 86)
+# Two cards in the hand can share a set, but only one can complete it.
+func _finisher(a, p: Dictionary, k: int) -> int:
+	if comparing:
+		for id in p.hand:
+			if int(id / 3) == k and a.game.upgrade(a.me, id):
+				return id
+	return -1
+
+
+func _copies(p: Dictionary, id: int) -> int:
+	return p.cards[id] + int(comparing and id in p.hand)
+
+
+func _family(a, p: Dictionary, k: int, x: float, y: float, finisher: int):
+	var level: int = a.game.family(a.me, k) + int(finisher >= 0)
+	ui.text_at(x + 10, y + 25, L.t(Deck.FAMILIES[k]), 22, COLORS[Deck.path(k)], a.bold, 0, INNER - 162)
+	ui.text_at(x + INNER - 10, y + 24, _progress(p, k), _type_size(a, 18), a.LOW, a.bold, 2, 132)
 	var band := Rect2(Vector2(x + 12, y + 30), OFFER_BONUS)
-	_description(a, _bonus(a, k, level, false), band, a.MINT if level else a.LOW, 18, true)
+	_description(a, _bonus(a, k, level, finisher >= 0), band, a.MINT if level else a.LOW, 18, true)
 	for j in 3:
 		var id := k * 3 + j
-		_entry(a, Rect2(x, y + 98 + j * 101, INNER, 96), id, p.cards[id], p.pin == id)
+		_entry(a, Rect2(x, y + 98 + j * 101, INNER, 96), id, p, id == finisher)
 
 
-func _entry(a, b: Rect2, id: int, copies: int, pinned: bool):
+func _entry(a, b: Rect2, id: int, p: Dictionary, finisher: bool):
+	var copies: int = p.cards[id]
+	var pinned: bool = p.pin == id
 	var hover := copies > 0 and ui.target(b, "pin" + str(id))
-	var offered: bool = id in a.game.s.f[a.me].hand
+	var offered: bool = id in p.hand
 	var fill := Color("28454a") if hover else Color("1d383f") if copies else Color("142c34")
 	a.draw_rect(ui.box(b), fill)
 	var caption := L.t("deck.offered") if offered else ""
@@ -339,6 +376,10 @@ func _entry(a, b: Rect2, id: int, copies: int, pinned: bool):
 		caption, a.GOLD if offered or pinned or hover else a.LOW, pinned)
 	var x := b.position.x + 142
 	var title := L.t(Deck.CARDS[id]) + ("  ×" + str(copies) if copies else "")
-	ui.text_at(x, b.position.y + 26, title, 20, a.GOLD if offered else a.BONE if copies else a.LOW, a.bold, 0, BOOK_TEXT.x)
+	var preview := _copies(p, id)
+	if preview > copies and copies:
+		title += " → ×" + str(preview)
+	var color: Color = a.MINT if finisher else a.GOLD if offered else a.BONE if copies else a.LOW
+	ui.text_at(x, b.position.y + 26, title, 20, color, a.bold, 0, BOOK_TEXT.x)
 	var area := Rect2(Vector2(x, b.position.y + 31), BOOK_TEXT)
-	_description(a, _effect(a, id, maxi(1, copies)), area, a.BONE if offered or copies else a.LOW, 19)
+	_description(a, _effect(a, id, maxi(1, preview)), area, a.BONE if offered or copies else a.LOW, 19)

@@ -1,6 +1,7 @@
 {
   "deal.library": "Книга карт",
   "deal.unlock": "Новый бонус «%s».",
+  "deal.finisher": "Для бонуса выбери «%s».",
   "deal.raise": "Бонус «%s» ×%d.",
   "deal.reward": "Бонус «%s».",
   "deal.pin": "Закрепить",
