@@ -563,9 +563,15 @@ func pick(f, id):
 	return true
 
 
-func income(f, commit := false):
+func income(f):
+	var v := material_output(f, s.t)
+	var limits := Economy.capacity(self, f)
+	return [Economy.amount(s.f[f], 0, v[0], limits.x), Economy.amount(s.f[f], 1, v[1], limits.y)]
+
+
+func material_output(f: int, at: int) -> Array:
 	var p = s.f[f]
-	var granaries := Works.count(self, f, Works.GRANARY)
+	var granaries := Works.count(self, f, Works.GRANARY, at)
 	var v = [2 + perk(f, "food") + (4 + perk(f, "grain")) * granaries, 2 + perk(f, "wood")]
 	for k in 2:
 		v[k] += floori(float(p.harvest[k] + s.area[f][k]) / frontier.harvest_threshold)
@@ -582,28 +588,47 @@ func income(f, commit := false):
 				v[j] += p.cards[8]
 		if s.build[i] in [Works.MILL, Works.STORE]:
 			v[s.build[i] - 1] += 1 if s.villages[i].get("auto_build", 0) else 3
-	Works.production(self, f, v)
-	return Economy.production(self, f, v, commit)
+	Works.production(self, f, v, at)
+	return Economy.upkeep(self, f, v)
 
 
-func gold_income(f: int, commit := false) -> int:
-	var gross := 1 + perk(f, "gold")
+func gold_income(f: int) -> int:
+	return Economy.amount(s.f[f], 2, gold_output(f, s.t, s.f[f]), Economy.capacity(self, f).z)
+
+
+func gold_output(f: int, at: int, p: Dictionary) -> int:
+	var gross := 1 + _collection_perk(f, p, "gold")
 	var mines := perk(f, "mine")
 	var markets := perk(f, "exchange")
 	for b in s.works:
-		if b.f != f or b.kind not in [Works.MINE, Works.MARKET] or not Works.operational(self, b):
+		if b.f != f or b.kind not in [Works.MINE, Works.MARKET] or not Works.operational(self, b, at):
 			continue
 		gross += 2 + markets if b.kind == Works.MARKET else 3 + mines + (2 if biome(b.home) == 2 else 0)
-	return Economy.amount(s.f[f], 2, gross, Economy.capacity(self, f).z, commit)
+	return gross
 
 
-func cap(f):
+# The collection itself may unlock a new era before tax and recruitment.
+func _collection_perk(f: int, p: Dictionary, key: String) -> int:
+	var bonus := perk(f, key)
+	if p and p.era != s.f[f].era:
+		bonus += Chronicle.perk(p, key) - Chronicle.perk(s.f[f], key)
+	return bonus
+
+
+func cap(f, at: int = -1, p: Dictionary = {}):
 	var bunks := 2 + perk(f, "bunks")
-	return 5 + _network(f).towns.size() + perk(f, "supply") + bunks * Works.count(self, f, Works.BARRACKS)
+	return 5 + _network(f).towns.size() + _collection_perk(f, p, "supply") + bunks * Works.count(self, f, Works.BARRACKS, at)
 
 
-func recruits(f: int) -> int:
-	return s.f[f].cards[6] + perk(f, "recruit") + Works.count(self, f, Works.BARRACKS)
+func recruits(f: int, at: int = -1) -> int:
+	return s.f[f].cards[6] + perk(f, "recruit") + Works.count(self, f, Works.BARRACKS, at)
+
+
+func free_recruits(f: int, p: Dictionary, at: int) -> int:
+	if at % 30:
+		return 0
+	var room: int = cap(f, at, p) - p.u
+	return mini(room, recruits(f, at)) if room > 0 else 0
 
 
 func _defence(i: int, fort: int, militia: bool) -> int:
@@ -1296,18 +1321,8 @@ func tick(bots):
 		var p = s.f[f]
 		var previous_era: int = p.era
 		if s.t % INCOME == 0:
-			Chronicle.advance(self, f)
-			p.gold += gold_income(f, true)
-			var inc = income(f, true)
-			for k in 2:
-				p.harvest[k] = (p.harvest[k] + s.area[f][k]) % frontier.harvest_threshold
-			p.g += inc[0]
-			p.w += inc[1]
-			if p.u < cap(f) and p.g >= 4:
-				p.g -= 2
-				p.u += 1
-		if s.t % 30 == 0 and p.u < cap(f):
-			p.u = mini(cap(f), p.u + recruits(f))
+			Economy.collect(self, f)
+		p.u += free_recruits(f, p, s.t)
 		if s.t % 90 == 0:
 			p.move += p.cards[7]
 		if p.choices:

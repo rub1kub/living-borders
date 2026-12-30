@@ -94,7 +94,6 @@
   "recap.towns": "Города",
   "recap.units": "Резерв",
   "reserve.b": "млрд",
-  "reserve.cost": "Наём дружины стоит 2 еды. Для начала нужно 4.",
   "reserve.count": "В наличии",
   "reserve.flow": "За сбор",
   "reserve.gold": "Золото",
@@ -103,7 +102,6 @@
   "reserve.limit": "Порог склада",
   "reserve.m": "млн",
   "reserve.next": "Сбор через %d с",
-  "reserve.surplus": "Сверх порога часть поставок идёт на развитие.",
   "reserve.town": "К столице",
   "reserve.wheat": "Еда",
   "reserve.wood": "Дерево",
@@ -127,5 +125,8 @@
   "view.weather_off": "Погода выкл.",
   "view.weather_on": "Погода вкл.",
   "view.world": "Мир",
-  "view.world_tip": "Рельеф и границы"
+  "view.world_tip": "Рельеф и границы",
+  "army.gain_in": "Через %d с  +%d",
+  "army.no_food": "Мало еды",
+  "army.food_need": "После сбора будет %d еды. Нужно 4."
 }

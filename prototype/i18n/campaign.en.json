@@ -94,7 +94,6 @@
   "recap.towns": "Towns",
   "recap.units": "Reserve",
   "reserve.b": "B",
-  "reserve.cost": "Hiring a squad costs 2 food. You need 4 in stock.",
   "reserve.count": "In stock",
   "reserve.flow": "Next yield",
   "reserve.gold": "Gold",
@@ -103,7 +102,6 @@
   "reserve.limit": "Threshold",
   "reserve.m": "M",
   "reserve.next": "Production in %ds",
-  "reserve.surplus": "Above the threshold, part of each delivery funds research.",
   "reserve.town": "Find capital",
   "reserve.wheat": "Food",
   "reserve.wood": "Wood",
@@ -127,5 +125,8 @@
   "view.weather_off": "Weather off",
   "view.weather_on": "Weather on",
   "view.world": "World",
-  "view.world_tip": "Terrain and borders"
+  "view.world_tip": "Terrain and borders",
+  "army.gain_in": "In %d s  +%d",
+  "army.no_food": "Low food",
+  "army.food_need": "Expected food %d. You need 4."
 }

@@ -23,18 +23,30 @@ var anchor := Rect2()
 var all_sets := false
 var page := 0
 var path := -1
+var comparing := false
+var _deal := []
+var _draft := -1
+var _owned := []
+var _connections := {"mask": 0, "links": {}}
 
 
 func begin(p):
+	# Compare an offer, return to the hand, then reopen the same spread.
+	if p.hand and p.draft == _draft and p.hand == _deal:
+		return
+	_deal = p.hand.duplicate()
+	_draft = p.draft
 	page = 0
 	path = -1
-	all_sets = p.choices == 0
+	comparing = not p.hand.is_empty()
+	all_sets = comparing or p.choices == 0
 
 
 func handle(key: String) -> bool:
 	match key:
-		"book_held", "book_all":
-			all_sets = key == "book_all"
+		"book_held", "book_all", "book_hand":
+			comparing = key == "book_hand"
+			all_sets = key != "book_held"
 			page = 0
 			path = -1
 		"book_prev":
@@ -46,6 +58,7 @@ func handle(key: String) -> bool:
 				return false
 			var category := int(key.trim_prefix("path_"))
 			path = -1 if path == category else category
+			comparing = false
 			all_sets = true
 			page = 0
 	return true
@@ -132,7 +145,50 @@ func _bonus(a, k: int, level: int, unlock: bool) -> String:
 	var title := L.t("deal.raise") % [name, level] if level else L.t("deal.reward") % name
 	if unlock and level == 1:
 		title = L.t("deal.unlock") % name
-	return title + " " + a.game.bonus(k, maxi(1, level))
+	var bonus: String = a.game.bonus(k, maxi(1, level)) if k < Deck.CLASSIC else Deck.bonus(k, maxi(1, level), _connections.mask)
+	return title + " " + bonus
+
+
+func _refresh(p: Dictionary):
+	if _owned != p.cards:
+		_owned = p.cards.duplicate()
+		_connections = Deck.connections(_owned)
+
+
+func _pairing(k: int, max_stats := 2) -> String:
+	var link: Dictionary = _connections.links.get(Deck.path(k), {})
+	if not link:
+		return ""
+	var parts := PackedStringArray()
+	for stat: String in link.stats:
+		if parts.size() >= max_stats:
+			parts.append(L.t("deck.rest") % (link.stats.size() - max_stats))
+			break
+		parts.append(Deck._modifier(stat, link.stats[stat]))
+	var bonuses := ", ".join(parts) + "."
+	if link.sources.size() > 1:
+		return L.t("deck.links") % [link.sources.size(), bonuses]
+	var source: int = link.sources[0]
+	if source < 0:
+		return L.t("deck.link_set") % [L.t(Deck.FAMILIES[-source]), bonuses]
+	return L.t("deck.link") % [L.t(Deck.CARDS[source]), bonuses]
+
+
+func _effect(a, id: int, copies: int) -> String:
+	if id < Deck.CLASSIC * 3:
+		return a.game.desc(id, copies)
+	var rule := Deck._rule(id)
+	var gift: Dictionary = rule.get("take", {})
+	var immediate := ""
+	if gift.has("gold") or gift.has("food") or gift.has("wood"):
+		var packet := Deck.payout(a.game, a.me, id)
+		var parts := PackedStringArray()
+		for stat: String in packet.resources:
+			parts.append(L.t("deck.gift." + stat) % packet.resources[stat])
+		if packet.surplus:
+			parts.append(L.t("deck.surplus") % packet.surplus)
+		immediate = L.t("deck.instant") % ", ".join(parts)
+	return Deck._describe(rule, copies, _connections.mask, immediate)
 
 
 # Let the hand button keep its hit area. The book and the three choices
@@ -155,6 +211,7 @@ func draft(a):
 	var p: Dictionary = a.game.s.f[a.me]
 	if p.hand.size() != 3:
 		return
+	_refresh(p)
 	var b := _sheet(a, L.t("hud.your_nation_s_fate"))
 	ui.btn(Rect2(b.end.x - 232, b.position.y + 10, 164, 42), "book", L.t("deal.library"), false, _type_size(a, 19))
 	for j in 3:
@@ -170,30 +227,38 @@ func _offer(a, p: Dictionary, id: int, card: Rect2):
 	var fill := Color("40504a") if down else Color("28454a") if hover else Color("19343c")
 	a.draw_rect(ui.box(card), fill)
 	var unlock: bool = a.game.upgrade(a.me, id)
+	var link := _pairing(k)
+	var banded: bool = unlock or not link.is_empty()
 	if p.auto == id:
 		# Match the single countdown on the hand button.
 		var tint: Color = a.RED if a.game.s.next - a.game.s.t <= 7 else a.GOLD
 		a.draw_rect(ui.box(card.grow(-1.)), tint, false, 1.5 * ui.scale)
-	var art := Rect2(card.position + Vector2(12, 0), Vector2(170, 108) if unlock else Vector2(208, 176))
+	var art := Rect2(card.position + Vector2(12, 0), Vector2(170, 108) if banded else Vector2(208, 176))
 	_picture(a, id, art)
 	var x := art.end.x + 12
 	var w := card.end.x - x - 12
-	var y := card.position.y + (0 if unlock else 15)
+	var y := card.position.y + (0 if banded else 15)
 	ui.text_at(x, y + 22, L.t(Deck.FAMILIES[k]), _type_size(a, 18), COLORS[Deck.path(k)], a.bold, 0, w - 74)
 	ui.text_at(x + w, y + 22, _progress(p, k), _type_size(a, 17), a.LOW, a.bold, 2, 68)
 	var n: int = p.cards[id] + 1
 	var title := L.t(Deck.CARDS[id]) + ("  ×" + str(n) if n > 1 else "")
-	ui.text_at(x, y + (47 if unlock else 56), title, 23, a.GOLD if hover else a.BONE, a.bold, 0, w)
-	var area := Rect2(Vector2(x, y + (51 if unlock else 67)), OFFER_TEXT if unlock else BASE_TEXT)
-	_description(a, a.game.desc(id, n), area, a.BONE, 20)
-	if unlock:
+	ui.text_at(x, y + (47 if banded else 56), title, 23, a.GOLD if hover else a.BONE, a.bold, 0, w)
+	var area := Rect2(Vector2(x, y + (51 if banded else 67)), OFFER_TEXT if banded else BASE_TEXT)
+	_description(a, _effect(a, id, n), area, a.BONE, 20)
+	if banded:
 		var level: int = a.game.family(a.me, k) + 1
 		var band := Rect2(card.position + Vector2(12, 111), OFFER_BONUS)
-		_description(a, _bonus(a, k, level, true), band, a.MINT, 18, true)
+		_description(a, _bonus(a, k, level, true) if unlock else link, band, a.MINT, 18, true)
 
 
 func _sets(p: Dictionary) -> Array:
 	var result := []
+	if comparing and p.hand:
+		for id in p.hand:
+			var k := int(id / 3)
+			if k not in result:
+				result.append(k)
+		return result
 	var current := int(p.last / 3) if p.last >= 0 else -1
 	for k in Deck.FAMILIES.size():
 		if path >= 0 and Deck.path(k) != path:
@@ -209,6 +274,9 @@ func _sets(p: Dictionary) -> Array:
 
 func collection(a):
 	var p: Dictionary = a.game.s.f[a.me]
+	_refresh(p)
+	if comparing and not p.hand:
+		begin(p)
 	var groups := _sets(p)
 	var count := groups.size()
 	page = clampi(page, 0, maxi(0, count - 1))
@@ -217,20 +285,27 @@ func collection(a):
 	var y := b.position.y
 	if p.hand:
 		ui.btn(Rect2(b.end.x - 232, y + 10, 164, 42), "cards", L.t("hud.back_to_picks"), false, _type_size(a, 19))
-	_tab(a, Rect2(x, y + 60, 123, 40), "book_held", L.t("deal.held"), not all_sets, not p.choices)
-	_tab(a, Rect2(x + 127, y + 60, 115, 40), "book_all", L.t("deal.all"), all_sets and path < 0)
+		_tab(a, Rect2(x, y + 60, 118, 40), "book_hand", L.t("deck.dealt"), comparing)
+		_tab(a, Rect2(x + 122, y + 60, 76, 40), "book_held", L.t("deck.mine"), not all_sets, not p.choices)
+		_tab(a, Rect2(x + 202, y + 60, 76, 40), "book_all", L.t("deck.all"), all_sets and path < 0 and not comparing)
+	else:
+		_tab(a, Rect2(x, y + 60, 123, 40), "book_held", L.t("deal.held"), not all_sets, not p.choices)
+		_tab(a, Rect2(x + 127, y + 60, 115, 40), "book_all", L.t("deal.all"), all_sets and path < 0)
 	if count > 1:
 		var size := _type_size(a, 17)
-		ui.btn(Rect2(x + 248, y + 60, 88, 40), "book_prev", L.t("deal.prev"), false, size, page == 0)
-		ui.center(x + 383, y + 87, "%d/%d" % [page + 1, count], size, a.BONE, a.bold, 88)
-		ui.btn(Rect2(x + 430, y + 60, 98, 40), "book_next", L.t("deal.next"), false, size, page + 1 == count)
+		var left := 284 if p.hand else 248
+		var width := (INNER - left - 84.) * .5
+		ui.btn(Rect2(x + left, y + 60, width, 40), "book_prev", L.t("deal.prev"), false, size, page == 0)
+		ui.center(x + left + width + 42, y + 87, "%d/%d" % [page + 1, count], size, a.BONE, a.bold, 80)
+		ui.btn(Rect2(x + INNER - width, y + 60, width, 40), "book_next", L.t("deal.next"), false, size, page + 1 == count)
 	for i in Deck.PATHS.size():
 		var tab := Rect2(x + (i % 4) * 133, y + 106 + int(i / 4) * 39, 129, 36)
 		_tab(a, tab, "path_" + str(i), L.t(Deck.PATHS[i]), path == i)
 	if groups:
 		_family(a, p, groups[page], x, y + 184)
-	var hint := L.t("deal.repeat" if p.choices else "deal.missing")
-	ui.center(b.get_center().x, b.end.y - 15, hint, _type_size(a, 17), a.LOW, a.body, INNER - 6)
+	var link := _pairing(groups[page], 1) if groups else ""
+	var hint := link if link else L.t("deal.repeat" if p.choices else "deal.missing")
+	ui.center(b.get_center().x, b.end.y - 15, hint, _type_size(a, 17), a.MINT if link else a.LOW, a.body, INNER - 6)
 
 
 func _tab(a, b: Rect2, key: String, title: String, active: bool, disabled := false):
@@ -254,15 +329,16 @@ func _family(a, p: Dictionary, k: int, x: float, y: float):
 
 func _entry(a, b: Rect2, id: int, copies: int, pinned: bool):
 	var hover := copies > 0 and ui.target(b, "pin" + str(id))
+	var offered: bool = id in a.game.s.f[a.me].hand
 	var fill := Color("28454a") if hover else Color("1d383f") if copies else Color("142c34")
 	a.draw_rect(ui.box(b), fill)
-	var caption := ""
+	var caption := L.t("deck.offered") if offered else ""
 	if copies:
 		caption = L.t(("deal.unpin" if hover else "deal.pinned") if pinned else "deal.pin")
 	_picture(a, id, Rect2(b.position + Vector2(10, 0), Vector2(120, b.size.y)),
-		caption, a.GOLD if pinned or hover else a.LOW, pinned)
+		caption, a.GOLD if offered or pinned or hover else a.LOW, pinned)
 	var x := b.position.x + 142
 	var title := L.t(Deck.CARDS[id]) + ("  ×" + str(copies) if copies else "")
-	ui.text_at(x, b.position.y + 26, title, 20, a.BONE if copies else a.LOW, a.bold, 0, BOOK_TEXT.x)
+	ui.text_at(x, b.position.y + 26, title, 20, a.GOLD if offered else a.BONE if copies else a.LOW, a.bold, 0, BOOK_TEXT.x)
 	var area := Rect2(Vector2(x, b.position.y + 31), BOOK_TEXT)
-	_description(a, a.game.desc(id, maxi(1, copies)), area, a.BONE if copies else a.LOW, 19)
+	_description(a, _effect(a, id, maxi(1, copies)), area, a.BONE if offered or copies else a.LOW, 19)

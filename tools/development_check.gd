@@ -260,6 +260,34 @@ func visible_button(id: String) -> bool:
 	return app.buttons.any(func(entry): return entry[1] == id and app.hit(entry[0].get_center()) == id)
 
 
+func held_training():
+	var p: Dictionary = app.game.s.f[app.me]
+	p.gold = 40
+	await button("progress")
+	for other in [1, 0]:
+		# A previous order arrives between mouse-down and release. Another
+		# branch can also change the price without changing this skill.
+		p.skills = [0, 0, 0] if other == 1 else [1, 0, 1]
+		await frame()
+		var target := Vector2.INF
+		for entry in app.buttons:
+			if entry[1] == "train_1":
+				target = entry[0].get_center()
+				break
+		if not check(target.is_finite(), "Training available before a delayed update"):
+			return
+		app.start_input(target)
+		check(app._pressed_training == PackedInt64Array([0, 6]), "Hold the displayed level and price")
+		check(app.game.act(app.me, Game.TRAIN, other), "Previous order completes while held")
+		var gold: int = p.gold
+		await frame()
+		app.end_input(target)
+		check(p.gold == gold and p.skills[1] == int(other == 1), "A stale press cannot buy the next price")
+	await button("train_1")
+	check(p.skills[1] == 1 and p.gold == 15, "Accept the new seven-gold price with a fresh click")
+	await key(KEY_ESCAPE)
+
+
 func run():
 	if not "--silent" in OS.get_cmdline_user_args() or not isolate_profile():
 		quit(1)
@@ -277,6 +305,7 @@ func run():
 	await frame()
 	choices()
 	rules()
+	await held_training()
 	for lang in ["ru", "en"]:
 		for zoom in [65, 110]:
 			await exercise(lang, zoom)

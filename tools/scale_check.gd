@@ -220,10 +220,37 @@ func _continent():
 	s.land_rev += 1
 	check(s.who.count(-1) == 1, "540 occupied towns")
 	await _shot("overview", center, 1.)
+	_check_overview(home)
 	await _shot("normal", center, 6.)
 	await _shot("town", center, 34.)
 	tick = 98.
 	await _shot("night", center, 34.)
+
+
+func _check_overview(home: int):
+	var s = game.s
+	var dots := sea._town_dots(s)
+	var skipped := -1
+	var owned := true
+	for i in sea.visible_sites:
+		if i == Game.BEACON or i == game.capital(s.who[i]) or i in dots:
+			continue
+		if s.who[i] == me:
+			owned = false
+		else:
+			skipped = i
+	print("Overview ordinary towns ", dots.size(), " / ", game.positions.size() - 1 - game.seats)
+	check(owned and home not in dots, "Home and own settlements have priority")
+	check(dots.size() < 400 and skipped >= 0, "Suppress crowded foreign dots at continent scale")
+	if skipped < 0:
+		return
+	check(sea.at(sea.screen(game.positions[skipped])) == skipped, "Quiet settlement remains clickable")
+	sea.hover = skipped
+	check(skipped in sea._town_dots(s), "Hover restores a quiet settlement")
+	sea.hover = -1
+	s.jobs.append({"a": home, "b": skipped, "kind": Game.ATTACK})
+	check(skipped in sea._town_dots(s), "A battle restores a quiet settlement")
+	s.jobs.pop_back()
 
 
 func _districts(home: int):

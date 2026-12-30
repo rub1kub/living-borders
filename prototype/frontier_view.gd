@@ -12,7 +12,6 @@ uniform vec4 inks[16] : source_color;
 uniform float overview = 1.0;
 uniform int layer = 0;
 const int cell_size = 3;
-uniform int stroke = 1;
 uniform bool preview = false;
 uniform vec4 seasons = vec4(1.0, 0.0, 0.0, 0.0);
 
@@ -23,27 +22,31 @@ float cell(sampler2D grid, ivec2 p) {
 	return texelFetch(grid, p, 0).r;
 }
 
-// Keep the outline visible at continent scale, then reduce it to one world
-// pixel in close-up. The diagonal closes the gaps at concave corners.
-vec2 rim(sampler2D grid, ivec2 p, ivec2 local, float id) {
+// Distances are measured inside the holding. Even a one-cell island never
+// adds a pixel to the neighbouring colour or covers a free strip of land.
+bool different(sampler2D grid, ivec2 p, ivec2 local, float id, int extent) {
+	ivec2 lo = (ivec2(cell_size - 1 + extent) - local) / cell_size;
+	ivec2 hi = (local + ivec2(extent)) / cell_size;
+	return cell(grid, p - ivec2(lo.x, 0)) != id || cell(grid, p + ivec2(hi.x, 0)) != id ||
+		   cell(grid, p - ivec2(0, lo.y)) != id || cell(grid, p + ivec2(0, hi.y)) != id;
+}
+
+vec2 rim(sampler2D grid, ivec2 p, ivec2 local, float id, int stroke) {
+	if (stroke > 1) {
+		bool edge = different(grid, p, local, id, stroke);
+		bool inner = !edge && different(grid, p, local, id, stroke * 2);
+		return vec2(float(edge), float(inner));
+	}
 	ivec2 hi = ivec2(cell_size - 1) - local;
 	bool left = cell(grid, p + ivec2(-1, 0)) != id;
 	bool right = cell(grid, p + ivec2(1, 0)) != id;
 	bool top = cell(grid, p + ivec2(0, -1)) != id;
 	bool bottom = cell(grid, p + ivec2(0, 1)) != id;
-	// At overview zoom the stroke can span the full cell. Test each side
-	// independently so opposite sides never cancel one another out.
-	bool edge = (local.x < stroke && left) || (hi.x < stroke && right) ||
-				(local.y < stroke && top) || (hi.y < stroke && bottom);
-	if (stroke > cell_size && !edge) {
-		// At extreme minification a whole cell can be smaller than one screen pixel.
-		int reach = (stroke + cell_size - 1) / cell_size;
-		edge = cell(grid, p + ivec2(-reach, 0)) != id || cell(grid, p + ivec2(reach, 0)) != id ||
-			   cell(grid, p + ivec2(0, -reach)) != id || cell(grid, p + ivec2(0, reach)) != id;
-	}
+	bool edge = (local.x == 0 && left) || (hi.x == 0 && right) ||
+				(local.y == 0 && top) || (hi.y == 0 && bottom);
 	ivec2 d = local - ivec2(1);
 	if (!edge && d.x != 0 && d.y != 0) {
-		edge = edge || cell(grid, p + d) != id;
+		edge = cell(grid, p + d) != id;
 	}
 	bool shade = (local.x == stroke && left) || (hi.x == stroke && right) ||
 				 (local.y == stroke && top) || (hi.y == stroke && bottom);
@@ -98,6 +101,10 @@ void fragment() {
 		COLOR.rgb = leaf_light(COLOR.rgb, base, seasons, depth);
 		ivec2 p = pixel / cell_size;
 		ivec2 d = pixel - p * cell_size;
+		// Actual texture pixels per display pixel, including UI scaling, aspect
+		// ratio and the margin around a fully zoomed-out continent.
+		float span = footprint.x / TEXTURE_PIXEL_SIZE.x;
+		int stroke = max(1, int(floor(span + .5)));
 		float id = cell(holdings, p);
 		vec3 shade = vec3(0.055, 0.13, 0.14);
 		bool political = layer == 1 || layer == 4;
@@ -109,17 +116,22 @@ void fragment() {
 		} else if (political) {
 			float value = dot(COLOR.rgb, vec3(0.26, 0.62, 0.12));
 			COLOR.rgb = mix(COLOR.rgb, vec3(value) * vec3(.74, .88, .92), .62);
+		} else if (span > 2.0) {
+			// Distant terrain recedes gently behind the colours of the countries.
+			float value = dot(COLOR.rgb, vec3(.26, .62, .12));
+			COLOR.rgb = mix(COLOR.rgb, vec3(value) * vec3(.86, .94, .98), .26 * smoothstep(2., 8., span));
 		}
 		if (id > 0.0) {
 			vec3 ink = inks[clamp(int(round(id * 255.0)) - 1, 0, 15)].rgb;
-			vec2 line = rim(holdings, p, d, id);
-			float weight = political ? .61 : mix(0.045, stroke > 3 ? 0.23 : 0.125, overview);
+			vec2 line = rim(holdings, p, d, id, stroke);
+			float distant = smoothstep(4., 11., span);
+			float weight = political ? .61 : mix(.045, mix(.125, .29, distant), overview);
 			COLOR.rgb = mix(COLOR.rgb, ink, layer == 5 ? .29 : weight);
-			COLOR.rgb = mix(COLOR.rgb, shade, line.y * mix(0.20, 0.43, overview));
-			COLOR.rgb = mix(COLOR.rgb, ink, line.x * mix(0.62, 0.98, overview));
+			COLOR.rgb = mix(COLOR.rgb, shade, line.y * mix(.20, .39 - .21 * distant, overview));
+			COLOR.rgb = mix(COLOR.rgb, ink, line.x * mix(.62, .98 - .19 * distant, overview));
 		}
 		if (preview && cell(pending, p) > 0.0) {
-			vec2 line = rim(pending, p, d, 1.0);
+			vec2 line = rim(pending, p, d, 1.0, stroke);
 			COLOR.rgb = mix(COLOR.rgb, vec3(1.0, 0.94, 0.63), 0.27);
 			COLOR.rgb = mix(COLOR.rgb, shade, line.y * 0.55);
 			COLOR.rgb = mix(COLOR.rgb, vec3(1.0, 1.0, 0.88), line.x);
@@ -202,7 +214,6 @@ func sync(game, selection: PackedInt32Array, zoom: float) -> void:
 	if zoom != _zoom:
 		var detail := zoom / _world_scale
 		_paint.set_shader_parameter("overview", 1.0 - smoothstep(1.15, 2.4, detail))
-		_paint.set_shader_parameter("stroke", clampi(ceili(.8 / detail), 1, _world_scale))
 		_zoom = zoom
 	if selection == _selection:
 		return

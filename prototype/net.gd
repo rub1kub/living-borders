@@ -47,6 +47,7 @@ var load_id := 0
 var _ready_peers := {}
 var _deadline := 0
 var _recent := {}
+var _pending_training := {}
 var comms
 var voice
 var _peer: MultiplayerPeer
@@ -189,6 +190,7 @@ func join(address: String, relay: MultiplayerPeer = null) -> bool:
 
 
 func leave():
+	_pending_training.clear()
 	placement.close(app)
 	if comms:
 		comms.clear()
@@ -684,10 +686,37 @@ func _local_result(accepted: bool) -> bool:
 	return accepted
 
 
+# A skill's button ID stays the same at the next level. Even another
+# branch or a newly earned discount can change its price before release.
+func training_terms(seat: int, branch: int) -> PackedInt64Array:
+	if branch < 0 or branch >= Game.Chronicle.SKILLS.size():
+		return PackedInt64Array() # An era choice already encodes its turn.
+	var p: Dictionary = app.game.s.f[seat]
+	return PackedInt64Array([p.skills[branch], Game.Chronicle.cost(p, branch)])
+
+
+func training_pending(branch: int) -> bool:
+	if mode != CLIENT or not _pending_training.has(branch):
+		return false
+	var pending: Dictionary = _pending_training[branch]
+	# Unrelated snapshots must not unlock a second click. Expire a lost
+	# request too, since legacy hosts can silently drop excess commands.
+	if (app.game.s.f[app.me].skills[branch] == pending.level
+			and Time.get_ticks_msec() < pending.until):
+		return true
+	_pending_training.erase(branch)
+	return false
+
+
 func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
 	if not _can_play() or not _valid_command(kind, i, opt):
 		return false
-	if kind == Game.RELIEF:
+	if kind == Game.TRAIN:
+		var live := training_terms(app.me, i)
+		if training_pending(i) or (not terms.is_empty() and terms != live):
+			return false
+		terms = live
+	elif kind == Game.RELIEF:
 		if terms.is_empty() or terms != Game.Relief.offer(app.game, app.me, i).get("terms", PackedInt64Array()):
 			return false
 	elif kind == Game.ATTACK:
@@ -698,7 +727,10 @@ func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
 	elif kind == Game.TREATY:
 		terms = app.game.treaties.terms(app.game, app.me, i, opt)
 	if mode == CLIENT:
-		return rpc_id(1, &"_command", kind, i, opt, terms) == OK
+		var sent := rpc_id(1, &"_command", kind, i, opt, terms) == OK
+		if sent and kind == Game.TRAIN and not terms.is_empty():
+			_pending_training[i] = {"level": terms[0], "until": Time.get_ticks_msec() + CONNECT_TIMEOUT_MS}
+		return sent
 	return _local_result(app.game.act(app.me, kind, i, opt, terms))
 
 
@@ -821,6 +853,10 @@ func _command(kind: int, i: int, opt: int, terms: PackedInt64Array):
 	if kind == Game.TREATY and terms != app.game.treaties.terms(app.game, _seats[id], i, opt):
 		_denied.rpc_id(id)
 		return
+	# Older protocol 9 clients send an empty offer for skill purchases.
+	if kind == Game.TRAIN and not terms.is_empty() and terms != training_terms(_seats[id], i):
+		_denied.rpc_id(id)
+		return
 	if kind in [Game.ATTACK, Game.RELIEF]:
 		if terms.is_empty() or not app.game.act(_seats[id], kind, i, opt, terms):
 			_denied.rpc_id(id, true)
@@ -870,6 +906,8 @@ func _claim(points: Variant, terms: Variant):
 @rpc("authority", "call_remote", "reliable")
 func _denied(march: bool = false):
 	if mode == CLIENT:
+		if not march:
+			_pending_training.clear()
 		app.toast(L.t("battle.recheck" if march else "network.order_expired_or_unavailable"))
 
 

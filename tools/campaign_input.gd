@@ -275,6 +275,19 @@ func layouts():
 		await button("stock")
 		check(app.popup == "stock","Exact values")
 		await capture_frame("stock_" + str(ui))
+		if ui == 80:
+			var original: Dictionary = p.duplicate(true)
+			p.g = 3
+			p.u = 2
+			p.w = 18
+			p.era = 1
+			p.charters = PackedByteArray([app.game.Chronicle.BARTER])
+			var bill: Dictionary = app.game.Economy.collect(app.game, app.me, true)
+			check(app.ledger.flow_hint(bill, 2).contains("−3") and app.ledger.flow_hint(bill, 1).contains("−2"),
+				"Barter and paid recruitment have separate reasons")
+			await frame()
+			await capture_frame("net_flow")
+			p.merge(original, true)
 		await button("close")
 	app.options = saved
 	app.apply_options()

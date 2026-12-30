@@ -41,6 +41,7 @@ func run():
 	await frame()
 	check(app.popup == "" and player.hand.size() == 3, "Deal leaves the map open")
 	await exercise_input()
+	await compare_offers()
 	if "--browse" in OS.get_cmdline_user_args():
 		for lang in ["ru", "en"]:
 			await browse(lang)
@@ -152,7 +153,7 @@ func exercise_input():
 	await click(cue.get_center())
 	check(app.popup == "draft" and player.hand == hand, "The original button returns to all three choices")
 	await button("book")
-	check(app.popup == "book" and app.almanac.all_sets, "No holdings opens the full deck")
+	check(app.popup == "book" and app.almanac.comparing, "Open just the dealt families")
 	check(close.is_equal_approx(rect_for("close")), "Switch pages without moving the close button")
 	await button("book_next")
 	check(app.almanac.page == 1, "Next page")
@@ -224,6 +225,53 @@ func exercise_input():
 	await frame()
 	check(player.cards[id] == picked + 1 and player.hand.size() == 3 and app.popup == "",
 		"Timeout takes exactly the marked card and leaves the new hand closed")
+
+
+func compare_offers():
+	# Start a separate mouse session after the synthetic touch above.
+	# Its half-second guard intentionally discards duplicate mouse input.
+	app.last_touch = 0.
+	var book = app.almanac
+	var p := player
+	p.cards.fill(0)
+	p.last = 24
+	p.pin = -1
+	p.choices = 1
+	p.cards[24] = 1
+	p.hand = [26, 24, 3]
+	p.auto = 26
+	await frame()
+	await button("cards")
+	var note: String = book._pairing(1)
+	check("24%" in note and Deck.L.t(Deck.CARDS[24]) in note, "Offer names the existing card and unlocked growth")
+	await button("book")
+	check(book.comparing and book._sets(p) == [8, 1], "Two offers from the same set share one page")
+	await button("book_next")
+	check(book.page == 1 and not rect_for("book_next").has_area(), "Only the dealt sets")
+	await button("path_7")
+	await button("book_next")
+	await button("cards")
+	await button("book")
+	check(book.path == 7 and book.page == 1, "Compare without losing the open page")
+	await button("book_hand")
+	check(book.comparing and book.page == 0 and book._sets(p) == [8, 1], "Restore current offers")
+	await button("cards")
+	await button("take3")
+	check(app.game.perk(app.me, "growth") == 24 and not p.hand, "Mouse choice activates promised growth")
+	p.hand = [5, 38, 24]
+	p.auto = 38
+	p.gold = 60
+	p.carry[2] = 0
+	p.civic = 0
+	await frame()
+	await button("cards")
+	var effect: String = book._effect(app, 38, 1)
+	check(Deck.L.t("deck.surplus") % 4 in effect and Deck.L.t("deck.gift.gold") % 0 in effect,
+		"Full treasury shows diversion before the click")
+	check(book._pairing(1).is_empty() and Deck.L.t(Deck.PATHS[1]) in book._effect(app, 24, 1),
+		"Active path is named, never offered as a new combination twice")
+	await button("take38")
+	check(p.gold == 60 and p.civic == 4 and p.cards[38] == 1, "Actual overflow agrees with the offer")
 
 
 func corners() -> Array:
@@ -304,6 +352,10 @@ func check_text():
 			smallest = mini(smallest, measure(s, Cards.BOOK_TEXT, 19))
 			smallest = mini(smallest, measure(s, Cards.OFFER_TEXT, 20))
 			smallest = mini(smallest, measure(s, Cards.BASE_TEXT, 20))
+			var context: String = app.almanac._effect(app, id, n)
+			if s != context:
+				smallest = mini(smallest, measure(context, Cards.BOOK_TEXT, 19))
+				smallest = mini(smallest, measure(context, Cards.OFFER_TEXT, 20))
 	for k in Deck.FAMILIES.size():
 		for level in [0, 1, 9999]:
 			var s: String = app.almanac._bonus(app, k, level, level > 0)

@@ -82,18 +82,20 @@ static func auto_charter(g, f: int):
 			break
 
 
-static func _useful(g, f: int, p: Dictionary, rule: int) -> bool:
+static func _useful(g, f: int, p: Dictionary, rule: int, at: int = -1) -> bool:
+	if at < 0:
+		at = g.s.t
 	match rule:
 		BARTER:
 			return p.g < 6 and p.w >= 15
 		WATCH:
-			if p.u < g.cap(f):
+			if p.u < g.cap(f, at, p):
 				for job in g.s.jobs:
-					if job.kind == g.ATTACK and g.s.who[job.b] == f:
+					if job.kind == g.ATTACK and g.s.who[job.b] == f and (at == g.s.t or job.end > at):
 						return true
 		CONVOYS:
 			for ship in g.s.fleet:
-				if ship.f == f and ship.trade and ship.pay >= 3 and ship.paid_on > g.s.t - g.INCOME:
+				if ship.f == f and ship.trade and ship.pay >= 3 and ship.paid_on > at - g.INCOME:
 					return true
 		EXCHANGE:
 			if g.treaties.support(g, f):
@@ -119,31 +121,34 @@ static func _useful(g, f: int, p: Dictionary, rule: int) -> bool:
 	return false
 
 
-# Run once per actual collection, never while previewing the next one.
-static func _harvest(g, f: int, p: Dictionary):
+# Apply charter effects only to the supplied wallet and its production lines.
+static func _harvest(g, f: int, p: Dictionary, at: int, limits: Vector3i) -> int:
+	var trades := 0
 	var barter := rank(p, BARTER)
 	for step in barter:
 		if not _useful(g, f, p, BARTER):
 			break
 		p.w -= 3
 		p.g += 2
+		trades += 1
 	var watchers := rank(p, WATCH)
-	if watchers and _useful(g, f, p, WATCH):
-		p.u = mini(g.cap(f), p.u + watchers)
+	if watchers and _useful(g, f, p, WATCH, at):
+		p.u = mini(g.cap(f, at, p), p.u + watchers)
 	var convoys := rank(p, CONVOYS)
-	if convoys and _useful(g, f, p, CONVOYS):
-		g.Economy.receive(g, f, 0, 2 * convoys)
+	if convoys and _useful(g, f, p, CONVOYS, at):
+		g.Economy.deposit(p, limits, 0, 2 * convoys)
 	var shifts := rank(p, SHIFTS)
 	if shifts:
 		for line in p.production:
-			if line.quantity and line.end > g.s.t:
-				line.end = maxi(g.s.t, line.end - 5 * shifts)
+			if line.quantity and line.end > at:
+				line.end = maxi(at, line.end - 5 * shifts)
 	var surveys := rank(p, SURVEY)
-	if surveys and g.s.t % 90 == 0 and _useful(g, f, p, SURVEY):
+	if surveys and at % 90 == 0 and _useful(g, f, p, SURVEY):
 		p.move += surveys
 	var relief := rank(p, RELIEF)
 	if relief and _useful(g, f, p, RELIEF):
-		g.Economy.receive(g, f, 2 * relief, 2 * relief)
+		g.Economy.deposit(p, limits, 2 * relief, 2 * relief)
+	return trades
 
 
 static func title(era: int) -> String:
@@ -165,10 +170,10 @@ static func progress(g, f: int) -> float:
 ## Snapshot of the same research sources used on the next collection.
 ## The capital already contributes the base amount, so exclude it from
 ## both the linked-town counter and the target displayed to the player.
-static func research(g, f: int) -> Dictionary:
+static func research(g, f: int, at: int = -1) -> Dictionary:
 	var towns := maxi(0, g._network(f).towns.size() - 1)
 	var urban := floori(sqrt(towns))
-	var academies: int = g.Works.count(g, f, g.Works.ACADEMY) * (1 + g.perk(f, "scholar"))
+	var academies: int = g.Works.count(g, f, g.Works.ACADEMY, at) * (1 + g.perk(f, "scholar"))
 	var cards: int = g.perk(f, "science")
 	var surplus := floori(sqrt(float(g.s.f[f].civic) / SURPLUS_UNIT))
 	var treaties := 2 * rank(g.s.f[f], EXCHANGE)
@@ -188,25 +193,31 @@ static func rate(g, f: int) -> int:
 
 static func forecast(g, f: int) -> Dictionary:
 	var p: Dictionary = g.s.f[f]
-	var info := research(g, f)
+	var due: int = g.INCOME - g.s.t % g.INCOME
+	var info := research(g, f, g.s.t + due)
 	# The first collection consumes the known surplus once. Estimate later
 	# collections at today's steady rate, without inventing future deliveries.
 	var remaining := maxi(0, threshold(p.era) - p.tech - info.gain)
 	var later := int((remaining + info.steady - 1) / info.steady)
-	info.next_in = g.INCOME - g.s.t % g.INCOME
+	info.next_in = due
 	info.eta = info.next_in + later * g.INCOME
 	return info
 
 
 static func advance(g, f: int):
-	var p: Dictionary = g.s.f[f]
-	p.tech += rate(g, f)
+	collect(g, f, g.s.f[f], g.s.t, g.Economy.capacity(g, f))
+
+
+static func collect(g, f: int, p: Dictionary, at: int, limits: Vector3i) -> int:
+	var trades := 0
+	p.tech += research(g, f, at).gain
 	p.civic %= SURPLUS_UNIT
 	if p.has("charters") and not p.charters.is_empty():
-		_harvest(g, f, p)
+		trades = _harvest(g, f, p, at, limits)
 	while p.tech >= threshold(p.era):
 		p.tech -= threshold(p.era)
 		p.era += 1
+	return trades
 
 
 static func cost(p: Dictionary, branch: int) -> int:

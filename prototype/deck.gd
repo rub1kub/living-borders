@@ -382,12 +382,15 @@ static func _modifier(key: String, amount: int) -> String:
 	return L.t("deck.mod." + key) % amount
 
 
-static func _describe(rule: Dictionary, n: int) -> String:
+static func _describe(rule: Dictionary, n: int, mask := 0, immediate := "") -> String:
 	var parts := PackedStringArray()
 	for key: String in rule:
 		var item = rule[key]
 		if item is int:
 			parts.append(_modifier(key, item * n))
+			continue
+		if key == "take" and immediate:
+			parts.append(immediate)
 			continue
 		var gift := PackedStringArray()
 		var synergy := key.begins_with("with_")
@@ -399,7 +402,10 @@ static func _describe(rule: Dictionary, n: int) -> String:
 			if synergy and not detail.begins_with("+"):
 				detail = detail.left(1).to_lower() + detail.substr(1)
 			gift.append(detail)
-		parts.append(L.t("deck.when." + key) % ", ".join(gift))
+		if synergy and mask & (1 << int(key.right(1))):
+			parts.append(L.t("deck.paired") % [L.t(PATHS[int(key.right(1))]), ", ".join(gift)])
+		else:
+			parts.append(L.t("deck.when." + key) % ", ".join(gift))
 	return ". ".join(parts) + "." if parts else ""
 
 
@@ -407,8 +413,8 @@ static func desc(id: int, n: int) -> String:
 	return _describe(_rule(id), n)
 
 
-static func bonus(k: int, n: int) -> String:
-	return _describe(_bonus_rule(k), n)
+static func bonus(k: int, n: int, mask := 0) -> String:
+	return _describe(_bonus_rule(k), n, mask)
 
 
 static func _presence(cards: Array) -> int:
@@ -442,6 +448,32 @@ static func effects(cards: Array) -> Dictionary:
 				_add(out, RULES[k - CLASSIC][slot], n, mask)
 		_add(out, _bonus_rule(k), rank(cards, k), mask)
 	return out
+
+
+# These are the OTHER cards improved by acquiring a first card of a path.
+# The new card's own conditions and a newly completed trio are described
+# separately. Compute once per change of collection, not per frame.
+static func connections(cards: Array) -> Dictionary:
+	var mask := _presence(cards)
+	var links := {}
+	for k in range(CLASSIC, mini(int(cards.size() / 3), FAMILIES.size())):
+		for slot in 4:
+			var source := k * 3 + slot if slot < 3 else -k
+			var n := _copies(cards, source)
+			if not n:
+				continue
+			var rule: Dictionary = RULES[k - CLASSIC][slot]
+			for key: String in rule:
+				if not key.begins_with("with_"):
+					continue
+				var route := int(key.right(1))
+				if mask & (1 << route):
+					continue
+				if not links.has(route):
+					links[route] = {"sources": [], "stats": {}}
+				links[route].sources.append(source)
+				_add(links[route].stats, rule[key], n, 0)
+	return {"mask": mask, "links": links}
 
 
 static func _member(g, cards: Array, k: int, skip: int) -> int:
@@ -623,19 +655,42 @@ static func _pay(g, f: int, batch: Dictionary) -> void:
 
 # Called after the chosen card was added. A stack advances a set precisely
 # when the chosen member is its unique new minimum or tied at that minimum.
-static func on_pick(g, f: int, id: int) -> void:
+static func _rewards(cards: Array, pin: int, id: int) -> Dictionary:
 	_prepare()
-	var p: Dictionary = g.s.f[f]
-	var n: int = p.cards[id]
+	var n: int = cards[id]
 	var batch := {}
 	_gift(batch, _rule(id).get("take", {}), 1)
-	_trigger(batch, p.cards, "draw")
-	_trigger(batch, p.cards, "new" if n == 1 else "repeat")
-	if id == p.pin:
-		_trigger(batch, p.cards, "pin")
-	if n == rank(p.cards, int(id / 3)):
-		_trigger(batch, p.cards, "trio")
-	_pay(g, f, batch)
+	_trigger(batch, cards, "draw")
+	_trigger(batch, cards, "new" if n == 1 else "repeat")
+	if id == pin:
+		_trigger(batch, cards, "pin")
+	if n == rank(cards, int(id / 3)):
+		_trigger(batch, cards, "trio")
+	return batch
+
+
+static func on_pick(g, f: int, id: int) -> void:
+	var p: Dictionary = g.s.f[f]
+	_pay(g, f, _rewards(p.cards, p.pin, id))
+
+
+# Compare the same combined packet the host actually sends to storage.
+# A direct gift, a pin and a trio can all share one rounding remainder.
+static func payout(g, f: int, id: int) -> Dictionary:
+	var p: Dictionary = g.s.f[f]
+	var cards: Array = p.cards.duplicate()
+	cards[id] += 1
+	var batch := _rewards(cards, p.pin, id)
+	var values := {}
+	var surplus := 0
+	var limits := Economy.capacity(g, f)
+	for kind in 3:
+		var name: String = ["food", "wood", "gold"][kind]
+		if batch.has(name):
+			var paid := Economy.amount(p, kind, batch[name], limits[kind])
+			values[name] = paid
+			surplus += batch[name] - paid
+	return {"resources": values, "surplus": surplus}
 
 
 static func _periodic(g, f: int, batch: Dictionary) -> void:

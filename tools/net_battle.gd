@@ -41,6 +41,7 @@ var is_host := false
 var guest := 0
 var deadline := 0
 var confirmed := false
+var stale_rejected := false
 var done := false
 var stage := "lobby"
 
@@ -54,6 +55,9 @@ func fail(message: String) -> bool:
 
 
 func toast(message):
+	if not is_host and stage == "train once" and not stale_rejected and message == Game.L.t("network.order_expired_or_unavailable"):
+		stale_rejected = true
+		return
 	fail("unexpected notice: " + message)
 
 
@@ -143,6 +147,7 @@ func readout() -> Dictionary:
 		"reserve": s.f[1].u,
 		"orders": s.f[1].production,
 		"gold": s.f[1].gold,
+		"skills": s.f[1].skills,
 		"alive": game.alive(1),
 		"cities": s.who,
 		"land": s.land,
@@ -165,6 +170,16 @@ func respond(label: String) -> bool:
 			return point.is_finite() and net.play_work(Game.Works.BARRACKS, point)
 		"recruit":
 			return not net.play(Game.MUSTER, 3) and net.play(Game.MUSTER, Game.Muster.SQUAD)
+		"train once":
+			var terms: PackedInt64Array = net.training_terms(me, 1)
+			if terms != PackedInt64Array([0, 6]) or not net.play(Game.TRAIN, 1, 0, terms):
+				return false
+			if not net.training_pending(1) or net.play(Game.TRAIN, 1):
+				return false
+			# Independent host check: replay the displayed price without the client latch.
+			net._command.rpc_id(1, Game.TRAIN, 1, 0, terms)
+		"training confirmed":
+			return stale_rejected and not net.training_pending(1) and net.training_terms(me, 1) == PackedInt64Array([1, 12])
 		"enable guard":
 			return net.play(Game.GUARD, 0, 1)
 		"disable guard":
@@ -260,6 +275,16 @@ func run_battle():
 			advance(game.s.t + 30)
 			if game.count(1) != 2 or not await compare("town ready"):
 				fail("relief town did not open")
+				return
+		if wave == "unopposed":
+			# The guest now has enough gold for both levels. A double click
+			# must buy just the level that was actually shown.
+			var wallet: int = game.s.f[1].gold
+			if wallet < 18 or not await compare("train once"):
+				fail("missing guest training order or budget")
+				return
+			if game.s.f[1].gold != wallet - 6 or game.s.f[1].skills[1] != 1 or not await compare("training confirmed"):
+				fail("guest charged twice for training")
 				return
 		if not await assault(wave):
 			return

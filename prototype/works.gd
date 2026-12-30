@@ -56,14 +56,14 @@ static func supplied(g, b: Dictionary, f: int) -> bool:
 	)
 
 
-static func operational(g, b: Dictionary) -> bool:
-	return b.f >= 0 and b.f < g.seats and b.end <= g.s.t and supplied(g, b, b.f)
+static func operational(g, b: Dictionary, at: int = -1) -> bool:
+	return b.f >= 0 and b.f < g.seats and b.end <= (g.s.t if at < 0 else at) and supplied(g, b, b.f)
 
 
-static func count(g, f: int, kind: int) -> int:
+static func count(g, f: int, kind: int, at: int = -1) -> int:
 	var n := 0
 	for b in g.s.works:
-		if b.kind == kind and b.f == f and operational(g, b):
+		if b.kind == kind and b.f == f and operational(g, b, at):
 			n += 1
 	return n
 
@@ -361,13 +361,13 @@ static func refresh(g):
 				b.home = i
 
 
-static func production(g, f: int, result: Array):
+static func production(g, f: int, result: Array, at: int = -1):
 	if g.s.works.is_empty():
 		return
 	var network = g._network(f)
 	var player = g.s.f[f]
 	for b in g.s.works:
-		if b.f != f or b.home < 0 or b.end > g.s.t or not network.linked[b.home]:
+		if b.f != f or b.home < 0 or b.end > (g.s.t if at < 0 else at) or not network.linked[b.home]:
 			continue
 		if b.kind == MILL:
 			result[0] += 3 + player.cards[3] + g.perk(f, "milling")

@@ -364,6 +364,68 @@ func mixed(g) -> bool:
 	return expect(g.perk(0, "science") == 3 and p.u == 3 and p.g == 5, "newly completed set activates")
 
 
+func previews(g) -> bool:
+	var p: Dictionary = g.s.f[0]
+	var kinds := ["food", "wood", "gold"]
+	var tested := 0
+	for id in card_count:
+		var take: Dictionary = Deck._rule(id).get("take", {})
+		if not take.has("food") and not take.has("wood") and not take.has("gold"):
+			continue
+		tested += take.size() # Seven cards, one pays in two resources.
+		for extra in [-10, 2, 26]:
+			var limits: Vector3i = Game.Economy.capacity(g, 0)
+			p.g = limits.x + extra
+			p.w = limits.y + extra
+			p.gold = limits.z + extra
+			p.carry = [0, 937574, 0]
+			p.civic = 0
+			p.cards.fill(0)
+			p.pin = -1
+			if extra == 2:
+				# The same packet includes a repeat, a pin and a draw.
+				for source in [id, 36, 87, 88, 89]:
+					p.cards[source] = 1
+				p.pin = id
+			p.choices = Deck.total(p.cards)
+			p.hand = [id]
+			var before: Dictionary = g.s.duplicate(true)
+			var stock := Vector3i(p.g, p.w, p.gold)
+			var receipt := Deck.payout(g, 0, id)
+			if not expect(before == g.s and g.pick(0, id), "non-mutating payout " + str(id)):
+				return false
+			var delta := Vector3i(p.g, p.w, p.gold) - stock
+			for i in 3:
+				if not expect(receipt.resources.get(kinds[i], 0) == delta[i], "actual credit " + str(id)):
+					return false
+			if not expect(receipt.surplus == p.civic, "research overflow " + str(id)):
+				return false
+	if not expect(tested >= 8, "all immediate stock gifts"):
+		return false
+	# Compare the preview against the actual extra passives produced by a
+	# first card of each path, including cross-set bonuses and stacked cards.
+	for route in path_count:
+		for i in card_count:
+			p.cards[i] = 0 if Deck.path(i / 3) == route else 3
+		var links: Dictionary = Deck.connections(p.cards).links
+		if not expect(links.has(route) and links.size() == 1, "missing path " + str(route)):
+			return false
+		var before := Deck.effects(p.cards)
+		var single: Array = p.cards.duplicate()
+		single.fill(0)
+		single[route * 3] = 1
+		var own := Deck.effects(single)
+		p.cards[route * 3] = 1
+		var after := Deck.effects(p.cards)
+		for key in after:
+			var actual: int = after[key] - before.get(key, 0) - own.get(key, 0)
+			if not expect(actual == links[route].stats.get(key, 0), "cross-link " + str(route) + " " + key):
+				return false
+		if not expect(Deck.connections(p.cards).links.is_empty(), "no repeat unlocks"):
+			return false
+	return true
+
+
 func interruptions(g) -> bool:
 	var p: Dictionary = g.s.f[0]
 	p.g = 0
@@ -527,7 +589,7 @@ func bot_drafts() -> bool:
 func _init():
 	var g = Game.new(7091)
 	var ok := catalog(g) and openings(g) and collect(g) and force_sets(g) and effects(g)
-	ok = ok and audit(Game.new(137)) and mixed(Game.new(712))
+	ok = ok and audit(Game.new(137)) and mixed(Game.new(712)) and previews(Game.new(912))
 	ok = ok and situations(Game.new(91)) and interruptions(Game.new(74)) and field_test(Game.new(850))
 	if "--bots" in OS.get_cmdline_user_args():
 		ok = ok and bot_drafts()

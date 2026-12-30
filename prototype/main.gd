@@ -66,6 +66,7 @@ var drag = false
 var pressed = false
 var pressed_id = ""
 var _pressed_draft := -1
+var _pressed_training := PackedInt64Array()
 var _pressed_claim := PackedInt64Array()
 var orders := preload("res://ui/map_orders.gd").new()
 var _outline_drag := false
@@ -660,7 +661,12 @@ func observe():
 
 func issue(kind, i, v = 0):
 	var ok = false
-	if net.mode:
+	if kind == Game.TRAIN:
+		if net.training_pending(i):
+			return false
+		var held: bool = pressed and pressed_id == "train_" + str(i)
+		ok = net.play(kind, i, v, _pressed_training if held else PackedInt64Array())
+	elif net.mode:
 		ok = net.play(kind, i, v)
 	else:
 		ok = game.act(me, kind, i, v)
@@ -997,7 +1003,9 @@ func world_marks():
 				y = maxf(145. if time < until and notice else 106., pt.y - 57 * sea.factor - font_pixels(23) * .5)
 			if i == 20 and f >= 0:
 				nameplate += "   " + str(60 - s.held) + L.t("hud.s")
-			center(pt.x, y + 4, nameplate, 23, col, head, -1, 4)
+			var style: Dictionary = overview.caption(self, nameplate, 23, col)
+			var inset: float = style.width * .5 + 8.
+			center(clampf(pt.x, inset, size.x - inset), y + 4, nameplate, style.size, style.color, style.font, -1, 4)
 		elif f >= 0 and options.names and (sea.detail > 1.5 and sea.detail < 2.4 or i == sea.hover):
 			center(pt.x, pt.y + 24, game.title(i), 17, BONE, bold, 176, 5)
 
@@ -1172,6 +1180,10 @@ func hint(msg):
 	if hovered == "construct" or hovered.begins_with("plan_tool_"):
 		return
 	var box = Rect2(size.x * .5 - 309, size.y - 142, 618, 45)
+	if sea.overview and moving < 0:
+		box = overview.hint_area
+		if not box.has_area():
+			return
 	panel(box, Color("10232ae9"), LINE)
 	center(box.get_center().x, box.end.y - 16, msg, 17, BONE, bold, 590)
 
@@ -1745,6 +1757,10 @@ func start_input(p, button = 0, outline := false):
 	pressed_id = hit(p) if button == 0 else ""
 	combat.held_support = combat.support_terms.get(pressed_id, PackedInt64Array())
 	_pressed_draft = game.s.f[me].draft if pressed_id.begins_with("take") else -1
+	_pressed_training = (
+		net.training_terms(me, int(pressed_id.trim_prefix("train_")))
+		if pressed_id.begins_with("train_") else PackedInt64Array()
+	)
 	_pressed_claim = game.frontier.terms(quote) if pressed_id == "claim_ok" else PackedInt64Array()
 	if not button and not pressed_id and not outline:
 		orders.begin(self, p)

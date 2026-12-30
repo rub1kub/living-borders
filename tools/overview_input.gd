@@ -1,6 +1,7 @@
 extends "first_input.gd"
 ## godot --headless --path prototype --script ../tools/overview_input.gd -- --silent [--full]
 ## --full also raises the HUD and font to their largest settings and fills all seats.
+## --shots [--desktop] saves 960x540 [1440x840] captures with a graphical renderer.
 
 
 func right_mouse(from: Vector2, to: Vector2):
@@ -74,10 +75,21 @@ func visit_markers():
 	)
 	for id in ids:
 		var p = app.sea.screen(app.game.map_data.sites[id])
+		check(not app.overview.hint_area.has_point(p)
+			and not app.overview.hint_area.intersects(app.sea.marker_flag(p)), "Подсказка оставляет цель видимой")
 		if check(overview() and visible_site(id), "Виден маркер %d в точке %s" % [id, p]):
 			await visit(p, id, "Маркер")
 	var targets: Array = app.overview.targets.duplicate()
 	var boxes: Array = app.overview.boxes.duplicate()
+	var caption: Dictionary = app.overview.caption(app, app.game.country(0), 17, app.C[0])
+	check(roundi(caption.height * app.get_viewport_transform().get_scale().y) >= 12,
+		"Страна на обзоре подписана кеглем от 12 экранных пикселей")
+	var separate := true
+	for i in boxes.size():
+		for j in i:
+			if boxes[i].intersects(boxes[j]):
+				separate = false
+	check(separate, "Подписи стран не заслоняют друг друга")
 	check(
 		(app.game.BEACON in targets) == app.game.s.beacon and app.game.capital(app.me) in targets,
 		"Подписи соответствуют цели партии, всего подписей %d" % targets.size()
@@ -207,6 +219,7 @@ func navigate():
 	if not check(overview(), "Кнопка масштаба открывает обзор"):
 		return
 	controls_fit("Обзор")
+	await capture_frame("overview")
 	await visit_markers()
 	if app.game.s.beacon:
 		await button("focus")
@@ -215,6 +228,7 @@ func navigate():
 		check(not app.buttons.any(func(b): return b[1] == "focus"), "В обычном матче нет перехода к Маяку")
 		await button("home")
 		check(selected_in_detail(app.game.capital(app.me)), "Переход к столице из обзора")
+	await capture_frame("overview_focus")
 	await right_mouse(center, center)
 	check(app.selected == -1 and app.page == "" and app.paused, "ПКМ закрывает сведения")
 	var before: Vector2 = app.sea.focus
@@ -243,7 +257,9 @@ func run():
 	if not isolate_profile():
 		quit(1)
 		return
-	root.size = Vector2i(960, 540)
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1440, 840) if "--desktop" in OS.get_cmdline_user_args() else Vector2i(960, 540)
+	await frame()
 	app = load("res://main.tscn").instantiate()
 	root.add_child(app)
 	await frame()

@@ -91,7 +91,80 @@ func surplus_reserve():
 	check(offer.w >= 0 and g.act(1, Game.ATTACK, 3) and p.w == 30 - offer.w, "a march cannot generate timber")
 
 
+func forecasts():
+	for scenario in ["hire", "lean", "mine", "barter", "barter_hire", "full", "guilds", "tax", "bell", "academy", "watch", "shifts"]:
+		var g = Game.new(1229)
+		g.s.next = 1000
+		var p: Dictionary = g.s.f[0]
+		p.u = 3
+		p.g = 10
+		p.w = 12
+		p.gold = 10
+		var due := 15
+		match scenario:
+			"lean":
+				p.g = 0
+			"mine", "academy", "bell":
+				var kind: int = {"mine": g.Works.MINE, "academy": g.Works.ACADEMY, "bell": g.Works.BARRACKS}[scenario]
+				if kind != g.Works.MINE:
+					due = 30
+					g.s.t = due - g.Works.TIME[kind]
+				var point: Vector2 = g.Works.suggest(g, 0, g.capital(0), kind)
+				check(point.is_finite() and g.work(0, kind, point), scenario + " under construction")
+			"barter", "barter_hire":
+				p.era = 1
+				p.charters = PackedByteArray([Game.Chronicle.BARTER])
+				p.g = 3
+				p.w = 18
+				if scenario == "barter":
+					p.u = g.cap(0)
+			"full":
+				p.u = g.cap(0)
+				p.civic = 8
+				p.gold = 60
+				p.w = 80
+			"guilds":
+				p.tech = Game.Chronicle.threshold(0) - 1
+				p.u = g.cap(0)
+			"tax":
+				p.era = 3
+				p.tech = Game.Chronicle.threshold(3) - 1
+			"watch":
+				p.era = 2
+				p.charters = PackedByteArray([0, Game.Chronicle.WATCH])
+			"shifts":
+				p.era = 5
+				p.charters = PackedByteArray([0, 2, 4, 6, Game.Chronicle.SHIFTS])
+				var point: Vector2 = g.Works.suggest(g, 0, g.capital(0), g.Works.BARRACKS)
+				check(g.work(0, g.Works.BARRACKS, point), "barracks for a paid order")
+				g.s.t = due - 1
+				check(g.Muster.order(g, 0, 0, g.Muster.ADD), "squad queued before the collection")
+		g.s.t = due - 1
+		var before: Dictionary = g.s.duplicate(true)
+		var bill: Dictionary = g.Economy.collect(g, 0, true)
+		var research: Dictionary = g.Chronicle.forecast(g, 0)
+		check(bill == g.Economy.collect(g, 0, true) and g.s == before, scenario + " read-only, repeatable forecast")
+		match scenario:
+			"hire": check(bill.hire == 2 and bill.net.x == 0, "income offsets paid hire")
+			"lean": check(bill.net.x == 2 and not bill.full and not bill.hire, "too little food to hire")
+			"mine": check(bill.net.z >= 4, "mine contributes on completion")
+			"academy": check(research.academies == 1, "academy contributes on completion")
+			"bell": check(bill.after_units == 5, "paid and free squads both counted")
+			"barter", "barter_hire":
+				check(bill.barter == 1 and bill.net.y == -1 and bill.net.x == 4 - bill.hire, "barter changes net stock")
+			"full": check(bill.science == 1 and bill.kept.z == 0 and bill.full, "old and new surplus separated")
+			"guilds": check(bill.hire == 2, "new era raises capacity in time for recruitment")
+			"tax": check(bill.net.z == 2, "new era raises income on the same collection")
+		g.tick([])
+		check(g.s.t == due and Vector3i(p.g, p.w, p.gold) == bill.after and p.u == bill.after_units,
+			scenario + " quote matches settlement")
+		if scenario == "shifts":
+			check(p.production[0].end == due + 2, "queue accelerated once, only on commit")
+		check(g.cap(0) == bill.cap and g.Economy.capacity(g, 0) == bill.limits, scenario + " future limits")
+
+
 func _initialize():
+	forecasts()
 	split_shipments()
 	milestones()
 	changed_land()

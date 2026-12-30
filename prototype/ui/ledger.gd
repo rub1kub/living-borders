@@ -94,14 +94,62 @@ func _side(a, development: bool) -> Rect2:
 	return b
 
 
+static func _signed(n: int) -> String:
+	return ("+" if n > 0 else "−" if n < 0 else "") + _amount(absi(n))
+
+
+# Row order is gold, food, wood. The world stores them as food, wood, gold.
+const STORES := [2, 0, 1]
+
+
+static func flow_hint(bill: Dictionary, row: int) -> String:
+	var k: int = STORES[row]
+	var retained: int = bill.kept[k]
+	var gross: int = bill.gross[k]
+	var exchange: int = bill.exchange[k]
+	var debit: int = bill.hire if k == 0 else 0
+	if not debit and not exchange and retained == gross:
+		return L.t("dev." + MATERIALS[row])
+	var parts := PackedStringArray()
+	if retained < gross:
+		parts.append(L.t("dev.discount") % [retained, gross])
+	else:
+		parts.append(L.t("dev.credited") % retained)
+	if exchange:
+		var barter: bool = bill.barter > 0 and exchange == bill.barter * (2 if k == 0 else -3)
+		parts.append(L.t("dev.barter" if barter else "dev.charter_flow") % _signed(exchange))
+	if debit:
+		parts.append(L.t("dev.debit") % debit)
+	return "   ".join(parts)
+
+
+static func storage_hint(g, f: int, bill: Dictionary) -> String:
+	# Name the largest loss, never recommend a second market at the same town.
+	var lost: Vector3i = bill.gross - bill.kept
+	var row := 0
+	for n in [1, 2]:
+		if lost[STORES[n]] > lost[STORES[row]]:
+			row = n
+	if lost[STORES[row]] <= 0:
+		return L.t("dev.keep")
+	var kind: int = [g.Works.MARKET, g.Works.GRANARY, g.Works.STORE][row]
+	var assigned := {}
+	for work in g.s.works:
+		if work.f == f and work.kind == kind:
+			assigned[work.home] = true
+	for town in g._network(f).towns:
+		if not assigned.has(town):
+			return L.t("dev.limit_" + MATERIALS[row])
+	return L.t("dev.spend_" + MATERIALS[row])
+
+
 func details(a, full := true):
 	var g = a.game
 	var f: int = a.me
 	var p: Dictionary = g.s.f[f]
 	var funds := [p.gold, p.g, p.w]
-	var stocks := g.Economy.capacity(g, f) as Vector3i
-	var limits := [stocks.z, stocks.x, stocks.y]
-	var flows: Array = [g.gold_income(f)] + g.income(f)
+	var bill: Dictionary = g.Economy.collect(g, f, true)
+	var stocks: Vector3i = g.Economy.capacity(g, f)
 	var b: Rect2
 	var brief: bool = not full and a.get_viewport_transform().x.x < .6
 	if full:
@@ -122,31 +170,43 @@ func details(a, full := true):
 	var timer := L.t("dev.quick_next" if brief else "reserve.next") % [g.INCOME - g.s.t % g.INCOME]
 	dialog.text_at(x, header, timer, title_size, a.BONE, a.bold, 0, w * .30)
 	dialog.text_at(count, header, L.t("reserve.head" if brief else "reserve.count"), title_size, a.LOW, a.body, 2, w * .21)
-	dialog.text_at(income, header, L.t("dev.yield") % g.INCOME, title_size, a.LOW, a.body, 2, w * .18)
+	dialog.text_at(income, header, L.t("dev.yield"), title_size, a.LOW, a.body, 2, w * .18)
 	dialog.text_at(x + w, header, L.t("dev.quick_limit" if brief else "reserve.limit"), title_size, a.LOW, a.body, 2, w * .26)
 	for k in 3:
 		var y := header + (36 + 61 * k if full else 38 * (k + 1))
 		dialog.icon(MATERIALS[k], x + 15, y - 8, 33 if full else 25)
 		dialog.text_at(x + 40, y, L.t(NAMES[k]), row_size, a.GOLD if k == 0 else a.BONE, a.bold, 0, w * .28 - 40)
 		dialog.text_at(count, y, _amount(funds[k]), row_size, a.BONE, a.bold, 2, w * .23)
-		dialog.text_at(income, y, "+" + str(flows[k]), row_size, a.MINT if flows[k] else a.LOW, a.bold, 2, w * .18)
-		dialog.text_at(x + w, y, str(limits[k]), row_size, a.GOLD if funds[k] > limits[k] else a.LOW, a.body, 2, w * .26)
+		var slot: int = STORES[k]
+		var delta: int = bill.net[slot]
+		var value_color: Color = a.MINT if delta > 0 else a.RED if delta < 0 else a.LOW
+		dialog.text_at(income, y, _signed(delta), row_size, value_color, a.bold, 2, w * .18)
+		var limit: int = bill.limits[slot]
+		var threshold := str(limit)
+		if full and limit != stocks[slot]:
+			threshold = "%d→%d" % [stocks[slot], limit]
+		dialog.text_at(x + w, y, threshold, row_size, a.GOLD if funds[k] > limit else a.LOW, a.body, 2, w * .26)
 		if full:
-			var hint := "dev.limit_" if funds[k] > limits[k] else "dev."
-			dialog.text_at(x + 40, y + 25, L.t(hint + MATERIALS[k]), 19, a.LOW, a.body, 0, w - 40)
+			dialog.text_at(x + 40, y + 25, flow_hint(bill, k), 18, a.LOW, a.body, 0, w - 40)
+	var gain: int = bill.after_units - p.u
+	var hire := L.t("dev.full" if bill.full else "dev.low_food")
+	if gain:
+		hire = L.t("dev.hire" if bill.hire else "dev.hire_free") % gain
+	var science := L.t("dev.research_surplus") % bill.science if bill.science else L.t("dev.surplus")
 	if full:
-		_note(a, x, b.position.y + 304, w, "science", "dev.surplus", "dev.keep")
-		_note(a, x, b.position.y + 366, w, "army", "dev.hire", "dev.hire_need")
+		_note(a, x, b.position.y + 304, w, "science", science, storage_hint(g, f, bill))
+		_note(a, x, b.position.y + 366, w, "army", hire, L.t("dev.hire_full" if bill.full and not bill.hire else "dev.hire_need"))
 		dialog.btn(Rect2(x, b.end.y - 63, w, 48), "home", L.t("reserve.town"), false, 20)
 	else:
-		dialog.text_at(x, b.end.y - 52, L.t("dev.quick_surplus" if brief else "reserve.surplus"), 17, a.BONE, a.body, 0, w)
-		dialog.text_at(x, b.end.y - 25, L.t("dev.quick_hire" if brief else "reserve.cost"), 17, a.LOW, a.body, 0, w)
+		var summary := L.t("dev.barter_count") % bill.barter if bill.barter else science
+		dialog.text_at(x, b.end.y - 52, summary, 17, a.BONE, a.body, 0, w)
+		dialog.text_at(x, b.end.y - 25, hire, 17, a.LOW, a.body, 0, w)
 
 
 func _note(a, x: float, y: float, width: float, icon: String, title: String, detail: String):
-	dialog.icon(icon, x + 15, y - 6, 32)
-	dialog.text_at(x + 40, y, L.t(title), 19, a.BONE, a.body, 0, width - 40)
-	dialog.text_at(x + 40, y + 28, L.t(detail), 18, a.LOW, a.body, 0, width - 40)
+	dialog.icon(icon, x + 15, y + 5, 30)
+	dialog.text_at(x + 40, y, title, 19, a.BONE, a.bold, 0, width - 40)
+	dialog.text_at(x + 40, y + 28, detail, 18, a.LOW, a.body, 0, width - 40)
 
 
 func handle(a, key: String) -> bool:
@@ -221,8 +281,12 @@ func _training(a, row: Rect2, branch: int):
 	dialog.icon(["army", "attack", "defence"][branch], x + 15, y + 29, 32)
 	dialog.text_at(x + 42, y + 24, label, 21, a.BONE, a.bold, 0, content)
 	dialog.text_at(x + 42, y + 51, change, 19, a.MINT, a.body, 0, content)
-	var ready: bool = info.available and info.shortfall == 0
+	var pending: bool = a.net.training_pending(branch)
+	var ready: bool = info.available and info.shortfall == 0 and not pending
 	dialog.btn(box, "train_" + str(branch), "", false, 18, not ready)
+	if pending:
+		dialog.center(box.get_center().x, y + 38, L.t("dev.pending"), 17, a.LOW, a.body, box.size.x - 12)
+		return
 	var cx := box.get_center().x
 	var price := _amount(info.price)
 	var price_width := minf(102., price.length() * 15.)

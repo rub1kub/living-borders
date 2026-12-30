@@ -13,6 +13,8 @@ const ORIGIN := Vector2(22, 130)
 var link
 var opened := false
 var _field: LineEdit
+# Keep each draft, selection and native undo history in its own channel.
+var _editors := {}
 var _team := true
 var _players := false
 var _page := 0
@@ -32,8 +34,13 @@ func _ready():
 
 func _process(_delta):
 	# The result screen and hidden HUD can skip draw() altogether.
-	if not _available(link.app) or (_team and not has_team()):
+	if not _available(link.app):
 		close()
+	elif _editors.has(true) and not has_team():
+		if _team:
+			close()
+		else:
+			_discard_editor(true)
 
 
 func _departure(_id: int):
@@ -129,9 +136,6 @@ func _receive(sender: int, team: bool, text: String):
 
 func clear():
 	close()
-	if _field:
-		_field.queue_free()
-		_field = null
 	_messages.clear()
 	_muted.clear()
 	_next.clear()
@@ -145,9 +149,16 @@ func close():
 	opened = false
 	_players = false
 	_page = 0
-	if _field:
-		_field.hide()
-		_field.clear()
+	_field = null
+	for team in _editors.keys():
+		_discard_editor(team)
+
+
+func _discard_editor(team: bool):
+	var editor: LineEdit = _editors[team]
+	_editors.erase(team)
+	editor.hide()
+	editor.queue_free()
 
 
 func _available(app) -> bool:
@@ -164,9 +175,13 @@ func _open(app):
 			close()  # Never reuse an ally draft when the last ally leaves.
 			return
 		_team = false
+	if _field and _field != _editors.get(_team):
+		_field.hide()
+	_field = _editors.get(_team)
 	if not _field:
 		_field = LineEdit.new()
-		_field.name = "Message"
+		_editors[_team] = _field
+		_field.name = "TeamMessage" if _team else "Message"
 		_field.max_length = LIMIT
 		_field.keep_editing_on_text_submit = true
 		_field.context_menu_enabled = false
@@ -174,7 +189,7 @@ func _open(app):
 		app.profile._style(app, _field)
 		_field.position = ORIGIN + Vector2(10, 166)
 		_field.size = Vector2(WIDTH - 143, 40)
-		_field.text_submitted.connect(_submit)
+		_field.text_submitted.connect(_submit.bind(_field))
 		add_child(_field)
 	opened = true
 	set_process(true)
@@ -185,7 +200,9 @@ func _open(app):
 	_field.grab_focus()
 
 
-func _submit(raw: String):
+func _submit(raw: String, editor: LineEdit = null):
+	if editor and editor != _field:
+		return
 	var text := _clean(raw)
 	if not opened or _players or not _available(link.app) or text.is_empty():
 		return

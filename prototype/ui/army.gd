@@ -208,11 +208,20 @@ func _reserve(x: float, y: float):
 	var p = g.s.f[app.me]
 	var cap: int = g.cap(app.me)
 	var next: int = g.INCOME - g.s.t % g.INCOME
-	var status := L.t("army.above") if p.u > cap else L.t("army.full") if p.u == cap else L.t("army.recruit_in") % next
+	var bill: Dictionary = g.Economy.collect(g, app.me, true)
+	var gain: int = bill.after_units - p.u
+	var status := L.t("army.gain_in") % [next, gain] if gain else L.t("army.no_food")
+	if not gain and bill.full:
+		status = L.t("army.above" if p.u > bill.cap else "army.full")
 	var linked: int = g._network(app.me).towns.size()
 	var extra := cap - 5 - linked
 	var capacity: String = L.t("army.capacity") % [linked, extra] if extra else L.t("army.route")
-	var tip := L.t("muster.free0") if p.u >= cap else L.t("army.recruit") % g.INCOME
+	var tip := L.t("army.recruit") % g.INCOME
+	if not bill.hire:
+		if bill.full:
+			tip = L.t("muster.free0")
+		else:
+			tip = L.t("army.food_need") % bill.after.x
 	var fields := [[status, tip], [L.t("army.cap") % cap, capacity]]
 	var bell: int = g.recruits(app.me)
 	if bell:

@@ -78,6 +78,7 @@ var frontier = preload("res://frontier_view.gd").new()
 var rings = {}
 var crests := []
 var markers := {}
+var _home_frame: ImageTexture
 var masks = []
 var wave := [] # Visible reflection anchors for Day.
 var paths = {}
@@ -366,6 +367,14 @@ func _make_markers(dyes := PackedInt32Array(range(Heraldry.COUNT))) -> void:
 		markers[f] = [_badge(town, color), _badge(tower, color), _badge(beacon, color)]
 	if crests:
 		return
+	# Trace the actual battlements once, including the notch over the gate.
+	var halo := Image.create(19, 19, false, Image.FORMAT_RGBA8)
+	for y in tower.size():
+		for x in tower[y].length():
+			if tower[y][x] != ".":
+				halo.fill_rect(Rect2i(x, y + 1, 5, 3), Color("fff2cbd9"))
+				halo.fill_rect(Rect2i(x + 1, y, 3, 5), Color("fff2cbd9"))
+	_home_frame = ImageTexture.create_from_image(halo)
 	for f in Heraldry.COUNT:
 		var symbol := Image.create(5, 5, false, Image.FORMAT_RGBA8)
 		for y in 5:
@@ -898,6 +907,41 @@ func _shuttle(i: int, home: int):
 	sprite("boat" if vehicle == Freight.SEA else "cart", q, Color.WHITE, _faces_left(r, start, u))
 
 
+func _town_dots(s) -> PackedInt32Array:
+	# At continent scale, many town centres can be closer than a flag's
+	# width. Thin only quiet foreign dots. World-aligned bins stay put during
+	# a pan and never affect city picking, territory or the actual orders.
+	var dots := PackedInt32Array()
+	var sparse: bool = factor * get_viewport_transform().get_scale().x < .17
+	const BIN := 256.
+	var taken := {}
+	var orders := {}
+	if sparse:
+		for j in s.jobs:
+			orders[j.a] = true
+			orders[j.b] = true
+		for f in model.seats:
+			var seat: int = model.capital(f)
+			if s.who[seat] == f:
+				taken[Vector2i(sites[seat] / BIN)] = true
+		if s.beacon:
+			taken[Vector2i(sites[Game.BEACON] / BIN)] = true
+	for i in visible_sites:
+		var f: int = s.who[i]
+		if i == Game.BEACON or i in moving or i == model.capital(f):
+			continue
+		if i != active and i != hover:
+			if f < 0:
+				continue
+			if sparse and f != app.me and i not in orders:
+				var key := Vector2i(sites[i] / BIN)
+				if key in taken:
+					continue
+				taken[key] = true
+		dots.append(i)
+	return dots
+
+
 func _draw_overview(s):
 	# Screen-sized silhouettes remain legible even on a 7,560-pixel map.
 	# Draw the objectives last so a neighbouring town cannot hide a capital.
@@ -912,13 +956,8 @@ func _draw_overview(s):
 		draw_rect(Rect2(mast - Vector2(1, 1), Vector2(2, 13)), DARKEST)
 		draw_rect(Rect2(mast - Vector2(0, 1), Vector2(1, 12)), INKS[f])
 		_fly(mast, sites[i], f, .75)
-	for i in visible_sites:
-		var f = s.who[i]
-		if i == Game.BEACON or moving.has(i) or i == model.capital(f):
-			continue
-		if f < 0 and i != active and i != hover:
-			continue
-		_draw_marker(i, f, 0)
+	for i in _town_dots(s):
+		_draw_marker(i, s.who[i], 0)
 	for f in model.seats:
 		var i = model.capital(f)
 		if s.who[i] == f and visible_world.has_point(sites[i]):
@@ -930,15 +969,19 @@ func _draw_overview(s):
 func _draw_marker(i: int, f: int, kind: int) -> void:
 	var tex: Texture2D = markers[color_order[f] if f >= 0 else f][kind]
 	var pos: Vector2 = screen(sites[i])
+	var home: bool = kind == 1 and f == app.me
 	var size := tex.get_size()
+	if home:
+		# Keep the home castle readable even with the smallest interface.
+		var side := maxf(size.x, roundf(11. / get_viewport_transform().get_scale().x))
+		size = Vector2.ONE * side
 	var rect := Rect2((pos - size * .5).round(), size)
+	if home:
+		draw_texture_rect(_home_frame, rect.grow(roundf(size.x * 2. / 15.)), false)
 	if i == hover or i == active:
 		draw_rect(rect.grow(3), DARKEST, false, 3.)
 		draw_rect(rect.grow(3), WHITE, false, 1.)
-	elif kind == 1 and f == app.me:
-		draw_rect(Rect2(pos + Vector2(-3, 9), Vector2(7, 3)), DARKEST)
-		draw_rect(Rect2(pos + Vector2(-2, 10), Vector2(5, 1)), WHITE)
-	draw_texture(tex, rect.position)
+	draw_texture_rect(tex, rect, false)
 
 
 func _plot_roads(s):

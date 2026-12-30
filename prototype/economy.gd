@@ -3,12 +3,12 @@ extends RefCounted
 ## confiscated. Surplus beyond the local storage target funds civic research.
 const UNIT := 1000000
 
-static func capacity(g, f: int) -> Vector3i:
+static func capacity(g, f: int, at: int = -1) -> Vector3i:
 	var connected: Array = g._network(f).towns
 	var base := 22 + 2 * connected.size()
 	var limits := Vector3i(base, base, base + 10)
 	for b in g.s.works:
-		if b.f == f and b.end <= g.s.t and b.home >= 0 and g._network(f).linked[b.home]:
+		if b.f == f and b.end <= (g.s.t if at < 0 else at) and b.home >= 0 and g._network(f).linked[b.home]:
 			match b.kind:
 				2: limits += Vector3i(6, 12, 0)
 				6: limits.z += 12
@@ -49,20 +49,60 @@ static func amount(p: Dictionary, k: int, gross: int, limit: int, commit := fals
 static func receive(g, f: int, food: int, timber: int):
 	if food + timber == 0:
 		return
-	var p: Dictionary = g.s.f[f]
-	var limits := capacity(g, f)
+	deposit(g.s.f[f], capacity(g, f), food, timber)
+
+
+static func deposit(p: Dictionary, limits: Vector3i, food: int, timber: int):
 	p.g += amount(p, 0, food, limits.x, true)
 	p.w += amount(p, 1, timber, limits.y, true)
 
 
-static func production(g, f: int, v: Array, commit: bool) -> Array:
-	var p: Dictionary = g.s.f[f]
-	var limits := capacity(g, f)
+static func upkeep(g, f: int, v: Array) -> Array:
 	var towns: int = g._network(f).towns.size()
 	var food_due := maxi(0, (towns - 1) / 2)
 	var timber_due := maxi(0, (towns - 1) / 3)
 	# A small capital can always recover from an empty store.
-	return [
-		amount(p, 0, maxi(2, v[0] - food_due), limits.x, commit),
-		amount(p, 1, maxi(2, v[1] - timber_due), limits.y, commit)
-	]
+	return [maxi(2, v[0] - food_due), maxi(2, v[1] - timber_due)]
+
+
+# Quote and settle the same collection in the same order. A preview owns
+# its inventory, fractional carry and timers. It never advances the world,
+# presumes a future capture, or counts a caravan that has not arrived.
+static func collect(g, f: int, preview := false) -> Dictionary:
+	var at: int = g.s.t
+	var p: Dictionary = g.s.f[f]
+	var before := Vector3i.ZERO
+	var info := {}
+	if preview:
+		at += g.INCOME - at % g.INCOME
+		p = p.duplicate()
+		for field in ["harvest", "carry", "production"]:
+			p[field] = p[field].duplicate(true)
+		before = Vector3i(p.g, p.w, p.gold)
+		info.science = g.Chronicle.research(g, f, at).surplus
+	var limits := capacity(g, f, at)
+	var trades: int = g.Chronicle.collect(g, f, p, at, limits)
+	var gold: int = g.gold_output(f, at, p)
+	var crops: Array = g.material_output(f, at)
+	if preview:
+		info.barter = trades
+		info.exchange = Vector3i(p.g, p.w, p.gold) - before
+		info.limits = limits
+		info.gross = Vector3i(crops[0], crops[1], gold)
+	p.gold += amount(p, 2, gold, limits.z, true)
+	deposit(p, limits, crops[0], crops[1])
+	for k in 2:
+		p.harvest[k] = (p.harvest[k] + g.s.area[f][k]) % g.frontier.harvest_threshold
+	var recruit: bool = p.u < g.cap(f, at, p) and p.g >= 4
+	if recruit:
+		p.g -= 2
+		p.u += 1
+	if preview:
+		info.hire = 2 if recruit else 0
+		info.net = Vector3i(p.g, p.w, p.gold) - before
+		info.kept = info.net - info.exchange + Vector3i(info.hire, 0, 0)
+		info.after = Vector3i(p.g, p.w, p.gold)
+		info.after_units = p.u + g.free_recruits(f, p, at)
+		info.cap = g.cap(f, at, p)
+		info.full = p.u >= info.cap
+	return info

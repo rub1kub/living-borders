@@ -90,6 +90,58 @@ func after_submit():
 		await process_frame
 
 
+func closed() -> bool:
+	var chat = app.chat
+	return not chat.opened and not chat._field and chat._editors.is_empty() and chat.get_child_count() == 0
+
+
+func channel_drafts():
+	var chat = app.chat
+	await button("chat_open")
+	await type_keys("Север")
+	var team: LineEdit = chat._field
+	await button("chat_all")
+	# Undo must not restore a line that was typed for allies.
+	for down in [true, false]:
+		var undo := InputEventKey.new()
+		undo.keycode = KEY_Z
+		undo.physical_keycode = KEY_Z
+		undo.ctrl_pressed = true
+		undo.pressed = down
+		Input.parse_input_event(undo)
+		await frame()
+	check(chat._field.text.is_empty() and not team.visible, "All starts empty, including native undo")
+	team.text_submitted.emit(team.text)
+	check(chat._messages.is_empty(), "Ignore a late submission from the hidden editor")
+	await key(KEY_ENTER)
+	check(chat._messages.is_empty(), "Enter cannot forward the team draft to everyone")
+	await type_keys("Привет")
+	await button("chat_team")
+	check(chat._field.text == "Север" and chat._field.has_focus(), "Restore the team draft")
+	await button("chat_players")
+	await button("chat_all")
+	check(chat._field.text == "Привет", "Restore the public draft from the player list")
+	await key(KEY_ESCAPE)
+	check(closed(), "Esc drops both drafts and edit histories")
+	await button("chat_open")
+	check(chat._field.text.is_empty(), "No public draft after cancel")
+	await button("chat_team")
+	check(chat._field.text.is_empty(), "No team draft after cancel")
+	await type_keys("Юг")
+	await button("chat_all")
+	await type_keys("Мир")
+	app.net._seats.erase(13)
+	await frame()
+	check(chat.opened and chat._field.text == "Мир" and not chat._editors.has(true),
+		"Losing the last ally clears the hidden team editor only")
+	app.net._seats[13] = 2
+	await frame()
+	await button("chat_team")
+	check(chat._field.text.is_empty(), "A new ally never revives a previous team draft")
+	await button("chat_close")
+	chat.clear()
+
+
 func run():
 	root.size = Vector2i(960, 540)
 	app = Hud.new()
@@ -131,10 +183,12 @@ func run():
 	await button("chat_send")
 	check(chat._messages.size() == 2 and chat._field.text.is_empty(), "Mouse sends")
 	await key(KEY_ESCAPE)
-	check(not chat.opened and not chat._field.visible and app.commands.is_empty(), "Esc closes only chat")
+	check(closed() and app.commands.is_empty(), "Esc closes only chat")
 	app.net._seats = {1: 0, 12: 1, 13: 2, 14: 3}
 	app.game.set_teams(app.Game.TWO_TEAMS, 4)
 	chat.clear()
+	await frame()
+	await channel_drafts()
 	for scale in [[65, 90], [110, 115]]:
 		app.options.text = scale[1]
 		root.content_scale_size = Vector2i((Vector2(1440, 840) * 100. / scale[0]).round())
@@ -159,18 +213,18 @@ func run():
 		check(chat._messages.size() == 2, "Unmute")
 		await button("chat_players")
 		await button("chat_close")
-		check(not chat.opened and not chat._field.visible, "Close button")
+		check(closed(), "Close button")
 		chat.clear()
 	await key(KEY_ENTER)
 	chat._field.text = "x"
 	app.net._seats.erase(13)
 	await frame()
-	check(not chat.opened and chat._field.text.is_empty(), "Discard team draft after last ally leaves")
+	check(closed(), "Discard team draft after last ally leaves")
 	await key(KEY_ENTER)
 	check(not visible("chat_team") and chat._field.text.is_empty(), "No stale draft in public channel")
 	app.page = "result"
 	await frame()
-	check(not chat.opened and not chat._field.visible, "Hide editor on defeat")
+	check(closed(), "Hide editor on defeat")
 	app.page = ""
 	app.net._seats[13] = 2
 	chat.clear()

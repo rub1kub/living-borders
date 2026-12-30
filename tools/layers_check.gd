@@ -60,6 +60,76 @@ func snap(label: String):
 	check(img.save_png(path) == OK, "Saved " + label)
 
 
+func check_arcs(target: int, expected: bool):
+	if DisplayServer.get_name() == "headless":
+		return
+	await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	var transform: Transform2D = app.get_viewport_transform()
+	var center: Vector2 = transform * (app.sea.screen(app.game.positions[target]) - Vector2.DOWN * 8. * app.sea.factor)
+	var radius := maxf(19., 22. * app.sea.factor * transform.get_scale().x)
+	var corners := 0
+	for k in 4:
+		var at := center + Vector2.from_angle((k + .5) * PI * .5) * radius
+		var gold := false
+		for y in range(-2, 3):
+			for x in range(-2, 3):
+				var c := img.get_pixelv(Vector2i(at) + Vector2i(x, y))
+				if c.r > .88 and c.g > .78 and c.b < .65:
+					gold = true
+		corners += int(gold)
+	check((corners == 4) == expected, "Four gold arcs visible at target: " + str(expected))
+
+
+func march_on_front():
+	var g = app.game
+	var me: int = app.me
+	var layers = app.layers
+	var p: Dictionary = g.s.f[me]
+	# At 02:44 the neighbouring enemies may already be under attack. Find
+	# a free neutral town via the simulation, independently of the overlay.
+	p.u = g.cap(me)
+	var target := -1
+	for i in g.reach(me):
+		var owner: int = g.s.who[i]
+		if owner >= 0 and owner != me and g.can_declare(me, owner) and not g.job_at(i):
+			if not g.rate(me, i, Game.ATTACK).err:
+				target = i
+				break
+	if not check(target >= 0, "Supplied, affordable front town in a neutral country"):
+		return
+	var other: int = g.s.who[target]
+	var source: int = g.route(me, target)
+	print("Front at ", g.s.t, "s: ", me, " vs ", other, " via ", source, " -> ", target)
+	check(source in g.connected(me) and g.front_access.allows(g, me, source, target), "March reaches the border")
+	app.sea.zoom = 5.4
+	app.sea.focus = g.positions[target]
+	app.layout()
+	await snap("close")
+	check(not layers._targets(g, me).has(target) and not g.act(me, Game.ATTACK, target),
+		"A full reserve does not allow a march against a neutral neighbour")
+	if not check(g.act(me, Game.TREATY, other, g.treaties.WAR) and g.at_war(me, other), "Declare war on the frontier"):
+		return
+	p.u = 0
+	await snap("depleted")
+	check(layers._available == 0 and not layers._targets(g, me).has(target), "No targets without reserves")
+	await check_arcs(target, false)
+	p.u = g.cap(me)
+	await snap("available")
+	await check_arcs(target, true)
+	var offer: Dictionary = g.rate(me, target, Game.ATTACK)
+	check(layers._available > 0 and layers._targets(g, me).get(target, -1) == source,
+		"Replenished reserve marks the exact route")
+	if not check(g.act(me, Game.ATTACK, target, 0, g.march_terms(target, offer)), "Send the displayed march"):
+		return
+	await snap("sent")
+	await check_arcs(target, false)
+	var job: Dictionary = g.job_at(target)
+	check(job.get("a") == source and job.get("f") == me and job.get("kind") == Game.ATTACK
+		and not layers._targets(g, me).has(target) and layers._available == layers._targets(g, me).size(),
+		"Order replaces the target and updates the count")
+
+
 func run():
 	var clean := OS.get_environment("TIDE_QA_USER").replace("\\", "/")
 	var location := ProjectSettings.globalize_path("user://").replace("\\", "/")
@@ -145,13 +215,7 @@ func run():
 	check(app.game.capital(app.me) in app.overview.targets, "Home label survives simultaneous marches")
 	for rect in app.overview.boxes:
 		check(not app.overview._overlaps(layers.reserved, rect), "No country label obscures a front")
-	app.sea.zoom = 5.4
-	app.sea.focus = app.game.positions[407]
-	app.layout()
-	await snap("close")
-	app.game.s.f[app.me].u = app.game.cap(app.me)
-	await snap("available")
-	check(layers._available > 0, "Replenished reserve enables legal targets")
+	await march_on_front()
 	await button("layers")
 	await button("layer_4")
 	await snap("pacts")

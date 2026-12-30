@@ -4,6 +4,20 @@ extends RefCounted
 const L = preload("res://i18n/catalog.gd")
 var boxes: Array[Rect2] = []
 var targets := []
+var hint_area := Rect2()
+
+
+# Measure the same face and physical size that will be drawn, so tap targets
+# follow the visible names even when the rest of the HUD has been shrunk.
+func caption(app, title: String, nominal: int, col: Color) -> Dictionary:
+	var scale: float = app.get_viewport_transform().get_scale().y
+	var size := maxi(nominal, ceili(12. / (scale * app.options.text * .01)))
+	var pixels: int = app.font_pixels(size, scale)
+	var face: Font = app.bold if pixels < 16 else app.head
+	var ink := col.lerp(app.BONE, .29 if pixels < 16 else .12)
+	var span := face.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels)
+	return {"size": size, "font": face, "color": ink,
+		"width": ceilf(span.x / scale), "height": pixels / scale}
 
 
 func draw(app):
@@ -45,6 +59,13 @@ func draw(app):
 		taken.append(Rect2(pt - Vector2(11, 11), Vector2(22, 22)))
 		if game.capital(game.s.who[i]) == i:
 			taken.append(sea.marker_flag(pt))
+	# A tip is optional. Never bury a southern capital or its flag under it.
+	hint_area = Rect2()
+	if app.options.hints and not game.s.f[app.me].settled and game.s.t < (18 if app.options.compact else 60):
+		var tip := Rect2(app.size.x * .5 - 309, app.size.y - 142, 618, 45)
+		if not _overlaps(taken, tip):
+			hint_area = tip
+			taken.append(tip)
 	for i in order:
 		var f = game.s.who[i]
 		var forced = sea.hover == i or i == app.selected
@@ -61,19 +82,15 @@ func draw(app):
 		if i == mark and f >= 0:
 			title += "  " + str(game.HOLD - game.s.held) + L.t("hud.s")
 		var important = i == own or i == mark or forced
-		var font_size := 20 if important else 17
-		var width: float = (
-			ceilf(
-				app.head.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, app.font_pixels(font_size)).x
-			)
-			+ 16.
-		)
-		var height: float = app.font_pixels(font_size) + 8.
+		var style := caption(app, title, 20 if important else 17, app.BONE if f < 0 else app.C[f])
+		var width: float = style.width + 16.
+		var height := ceilf(style.height) + 10.
+		var gap := maxf(14., 10. / app.get_viewport_transform().get_scale().y) if i == own else 14.
 		var offsets = [
-			Vector2(0, -height * .5 - 14),
-			Vector2(0, height * .5 + 14),
-			Vector2(width * .5 + 15, 0),
-			Vector2(-width * .5 - 15, 0)
+			Vector2(0, -height * .5 - gap),
+			Vector2(0, height * .5 + gap),
+			Vector2(width * .5 + gap + 1, 0),
+			Vector2(-width * .5 - gap - 1, 0)
 		]
 		if i == mark:
 			offsets.reverse()
@@ -82,7 +99,7 @@ func draw(app):
 				offsets[3].x -= 14
 			else:
 				offsets[2].x += 14
-		if important and app.layers.mode == app.layers.FRONTS:
+		if important:
 			for distance in [28., 51.]:
 				for k in 4:
 					offsets.append(offsets[k] + offsets[k].normalized() * distance)
@@ -95,19 +112,18 @@ func draw(app):
 			taken.append(rect.grow(2))
 			boxes.append(rect)
 			targets.append(i)
-			var color = app.BONE if f < 0 else app.C[f]
 			var p = rect.get_center().round()
 			if important:
-				app.panel(rect, Color("0c2028dd"), Color(color, .65), 4, false)
+				app.panel(rect, Color("0c2028dd"), Color(style.color, .65), 4, false)
 			app.center(
 				p.x,
-				p.y + font_size * .33,
+				p.y + style.height * .33,
 				title,
-				font_size,
-				color,
-				app.head,
+				style.size,
+				style.color,
+				style.font,
 				width - 8,
-				0 if important else 5
+				0 if important else 4
 			)
 			break
 
