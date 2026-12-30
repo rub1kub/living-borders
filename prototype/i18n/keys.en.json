@@ -87,7 +87,7 @@
   "keys.action.muster_add": "Add to queue",
   "keys.action.muster_auto": "Automatic production",
   "keys.action.muster_cancel": "Remove from queue",
-  "keys.action.muster_build": "Build required facility",
+  "keys.action.muster_build": "Find facility or choose location",
   "keys.action.army_plant": "Recruit at selected building",
   "keys.action.navy_0": "Fleet · escort",
   "keys.action.navy_1": "Fleet · patrol",

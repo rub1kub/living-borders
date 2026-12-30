@@ -87,7 +87,7 @@
   "keys.action.muster_add": "Добавить в очередь",
   "keys.action.muster_auto": "Автовыпуск",
   "keys.action.muster_cancel": "Убрать из очереди",
-  "keys.action.muster_build": "Построить нужное здание",
+  "keys.action.muster_build": "Найти здание или выбрать место",
   "keys.action.army_plant": "Выпуск в выбранном здании",
   "keys.action.navy_0": "Флот · сопровождение",
   "keys.action.navy_1": "Флот · патруль",

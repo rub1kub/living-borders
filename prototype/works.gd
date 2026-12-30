@@ -218,6 +218,11 @@ static func _site_error(g, f: int, kind: int, q: Dictionary) -> String:
 	return ""
 
 
+static func duration(g, f: int, kind: int) -> int:
+	var speed: int = maxi(0, g.perk(f, "build")) if g.has_method("perk") else 0
+	return maxi(2, ceili(TIME[kind] * 100. / (100. + speed)))
+
+
 static func quote(g, f: int, kind: int, point: Vector2) -> Dictionary:
 	var s = g.s
 	var grid = g.frontier.grid
@@ -226,8 +231,7 @@ static func quote(g, f: int, kind: int, point: Vector2) -> Dictionary:
 	if not g.alive(f) or s.winner >= 0 or kind < MILL or kind >= NAMES.size():
 		q.err = L.t("rules.unavailable")
 		return q
-	var speed: int = maxi(0, g.perk(f, "build")) if g.has_method("perk") else 0
-	q.time = maxi(2, ceili(TIME[kind] * 100. / (100. + speed)))
+	q.time = duration(g, f, kind)
 	q.w = COST[kind]
 	q.gold = GOLD[kind]
 	if idx < 0 or grid.site(idx) < 0:

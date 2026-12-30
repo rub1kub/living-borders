@@ -100,8 +100,44 @@ func run():
 	await snap("facilities")
 	check(visible_button("muster_build_0"), "Barracks offered on an empty production line")
 	var barracks := {"kind":Game.Works.BARRACKS,"pos":g.positions[0]+Vector2(4,0),"home":0,"f":0,"start":0,"end":1,"launch":g.positions[0]}
+	var wallet := [p.gold, p.w, p.g]
+	await key(KEY_B)
+	check(app.builder.active and app.builder.kind == Game.Works.BARRACKS and [p.gold, p.w, p.g] == wallet, "Opening the plan does not buy a barracks")
+	await key(KEY_ESCAPE)
+	await key(KEY_A)
+	await key(KEY_W)
+	var old_focus: Vector2 = app.sea.focus
+	var old_zoom: float = app.sea.zoom
+	var offline := barracks.duplicate()
+	offline.home = -1
+	offline.pos += Vector2(29, 9)
+	g.s.works.append(offline)
+	await frame()
+	await snap("isolated")
+	barracks.end = g.s.t + 7
 	g.s.works.append(barracks)
 	await frame()
+	await snap("underway")
+	await key(KEY_B)
+	check(app.popup == "" and app.builder.picked == g.s.works.size() - 1 and not app.builder.active,
+			"Focus the supplied construction site before the disconnected one")
+	check([p.gold, p.w, p.g] == wallet, "Locating production never charges for a duplicate")
+	await key(KEY_ESCAPE)
+	g.s.works.pop_back()
+	await button("army")
+	await button("army_produce")
+	await button("muster_build_0")
+	check(app.builder.picked == g.s.works.size() - 1 and not app.builder.active, "Show the isolated site")
+	await key(KEY_ESCAPE)
+	g.s.works.pop_back()
+	app.sea.focus = old_focus
+	app.sea.zoom = old_zoom
+	app.sea.change()
+	barracks.end = 1
+	g.s.works.append(barracks)
+	await frame()
+	await key(KEY_A)
+	await key(KEY_W)
 	var gold: int = p.gold
 	await button("muster_add_0")
 	check(p.production[0].quantity == 1 and p.gold == gold - 1, "Manual order charged once")
@@ -111,9 +147,12 @@ func run():
 	await button("muster_cancel_0")
 	check(not p.production[0].repeat and p.gold == gold, "Cancel stops repeat and refunds the order")
 	g.s.works.pop_back()
+	# Simulate clicking the previous frame's line as a supplied building is lost.
 	await button("muster_line_1")
+	check(app.army.line == 1 and visible_button("muster_build_1"), "The clicked artillery row stays put when a building disappears")
 	await snap("artillery")
 	await button("muster_line_2")
+	check(app.army.line == 2 and visible_button("muster_build_2"), "Shipyard placement follows the selected line")
 	await snap("ship")
 	await button("close")
 	app.look_at_site(3)

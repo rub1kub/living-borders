@@ -137,11 +137,15 @@ func pick(app, p: Vector2) -> bool:
 		var delta: Vector2 = q - app.game.positions[town]
 		if absf(delta.x) <= 11. and delta.y >= -17. and delta.y <= 5.:
 			return false
+	select_work(app, found)
+	return true
+
+
+func select_work(app, index: int):
 	app.clear_claim()
 	app.close_panel()
-	picked = found
-	_picked_pos = works[found].pos
-	return true
+	picked = index
+	_picked_pos = app.game.s.works[index].pos
 
 
 func _selected(works: Array) -> Dictionary:

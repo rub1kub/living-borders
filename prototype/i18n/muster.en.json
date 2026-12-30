@@ -19,19 +19,18 @@
   "muster.count": "Ready %d of %d",
   "muster.full": "Full",
   "muster.how0": "Adds a squad alongside regular recruitment.",
-  "muster.how1": "Adds +2 to your next selected siege. Single use.",
+  "muster.how1": "Artillery adds +2 to one siege.",
   "muster.how2": "One extra ship per yard. Follows fleet orders.",
   "muster.link": "Reconnect to the capital",
   "muster.loop_off": "Repeat off",
   "muster.loop_on": "Repeat on",
   "muster.missing": "Need resources",
-  "muster.need": "Requires",
   "muster.pause": "Repeat paused until supplies or space are available",
-  "muster.place": "Build",
+  "muster.place": "Choose location",
   "muster.primary": "Extra ships %d of %d",
   "muster.queue": "Queued %d  ·  ready in %d s",
   "muster.repeat_tip": "Repeat leaves a small reserve untouched.",
   "muster.ship": "Warship",
   "muster.squad": "Squad",
-  "muster.underway": "Under construction"
+  "muster.underway": "Ready in %d s"
 }

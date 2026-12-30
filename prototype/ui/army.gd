@@ -46,8 +46,16 @@ func handle(a, key: String) -> bool:
 		if args[1] == "line":
 			return true
 		if args[1] == "build":
+			var plant: int = Muster.PLANTS[slot]
+			if Muster.Works.count(a.game, a.me, plant):
+				return true
+			var existing := _inactive_plant(a.game, a.me, plant)
 			a.builder.close()
-			a.builder.handle(a, "plan_tool_" + str(Muster.PLANTS[slot]), a.pointer)
+			if existing >= 0:
+				a.zoom_to(a.game.s.works[existing].pos)
+				a.builder.select_work(a, existing)
+			else:
+				a.builder.handle(a, "plan_tool_" + str(plant), a.pointer)
 			return true
 		var operation := Muster.ADD
 		if args[1] == "cancel":
@@ -246,15 +254,46 @@ func _history(reports: Array):
 		y += 54
 
 
+# Prefer a site that will actually start producing, then a broken supply line.
+func _inactive_plant(g, f: int, kind: int) -> int:
+	var found := -1
+	var deadline := 2147483647
+	for i in g.s.works.size():
+		var b: Dictionary = g.s.works[i]
+		if b.f != f or b.kind != kind:
+			continue
+		if found < 0:
+			found = i
+		if b.end > g.s.t and b.end < deadline and Muster.Works.supplied(g, b, f):
+			deadline = b.end
+			found = i
+	return found
+
+
+func _price(x: float, y: float, width: float, gold: int, material: int, food: bool, seconds: int):
+	var player: Dictionary = app.game.s.f[app.me]
+	var stock: int = player.g if food else player.w
+	text_at(x + width, y + 7, L.t("muster.cost") % seconds, 18, app.BONE, app.body, 2, 132)
+	if gold:
+		icon("gold", x + 14, y, 27)
+		text_at(x + 33, y + 7, str(gold), 19, app.GOLD if player.gold >= gold else app.RED, app.bold)
+		x += 90
+	icon("food" if food else "wood", x + 14, y, 27)
+	text_at(x + 33, y + 7, str(material), 19, app.BONE if stock >= material else app.RED, app.bold)
+
+
 func _production():
 	var g = app.game
 	var f: int = app.me
 	var player: Dictionary = g.s.f[f]
-	var facilities := Muster.Works.count(g, f, Muster.PLANTS[line])
+	var plant: int = Muster.PLANTS[line]
+	var facilities := Muster.Works.count(g, f, plant)
 	var queue: Dictionary = player.production[line]
 	var ready := Muster.ready(g, f, line)
 	var limit := Muster.limit_of(g, f, line, facilities)
-	var b := popup(app, "", WIDTH, 397)
+	# A building may finish between mouse-down and release. Keep all three
+	# lines in place, regardless of whether a queue is available.
+	var b := popup(app, "", WIDTH, 354)
 	_header(b)
 	var x := b.position.x + 21.
 	var y := b.position.y + 83.
@@ -266,39 +305,41 @@ func _production():
 		app.sea.structures.icon(app, Muster.PLANTS[i], point(r.position + Vector2(27, 32)), 39. * scale)
 		var q: Dictionary = player.production[i]
 		var item := L.t(LINES[i])
-		text_at(x + 53, r.position.y + (28 if q.quantity else 40), item, 18, app.GOLD if line == i else app.BONE, app.bold, 0, 145)
-		if q.quantity:
-			text_at(x + 53, r.position.y + 52, app.fmt(maxi(0, q.end - g.s.t)), 16, app.MINT, app.body, 0, 140)
+		var clock: bool = i != line and q.quantity > 0 and q.end > g.s.t
+		text_at(x + 53, r.position.y + (28 if clock else 40), item, 18, app.GOLD if line == i else app.BONE, app.bold, 0, 145)
+		if clock:
+			text_at(x + 53, r.position.y + 52, app.fmt(q.end - g.s.t), 16, app.MINT, app.body, 0, 140)
 	x += 226.
 	var width := WIDTH - 270.
 	var id := str(line)
 	var title := L.t("muster.primary" if line == Muster.SHIP else "muster.count") % [ready, limit]
 	if not facilities:
-		title = L.t(Muster.Works.NAMES[Muster.PLANTS[line]])
+		title = L.t(Muster.Works.NAMES[plant])
 	text_at(x, y + 27, title, 21, app.BONE, app.bold, 0, width)
 	wrap_text(x, y + 57, L.t("muster.how" + id), width, 17, app.LOW, 23)
 	if not facilities:
-		var status := "muster.need"
-		for work in g.s.works:
-			if work.f == f and work.kind == Muster.PLANTS[line]:
-				status = "muster.underway" if work.end > g.s.t else "muster.link"
-				break
-		text_at(x, y + 145, L.t(status), 17, app.LOW, app.body, 0, width)
-		btn(Rect2(x, y + 167, width, 51), "muster_build_" + id, L.t("muster.place"), true, 18)
+		var existing := _inactive_plant(g, f, plant)
+		if existing < 0:
+			_price(x, y + 134, width, Muster.Works.GOLD[plant], Muster.Works.COST[plant],
+					false, Muster.Works.duration(g, f, plant))
+		else:
+			var work: Dictionary = g.s.works[existing]
+			var left: int = work.end - g.s.t
+			var linked := Muster.Works.supplied(g, work, f)
+			var status := L.t("muster.underway") % left if linked and left > 0 else L.t("muster.link")
+			text_at(x, y + 141, status, 17, app.MINT if linked else app.GOLD, app.body, 0, width)
+		var action := L.t("muster.place" if existing < 0 else "army.on_map")
+		btn(Rect2(x, y + 167, width, 51), "muster_build_" + id, action, true, 18)
 		return
 	var material: int = Muster.FOOD[line] if Muster.FOOD[line] else Muster.WOOD[line]
-	icon("gold", x + 14, y + 115, 27)
-	text_at(x + 33, y + 122, str(Muster.GOLD[line]), 19, app.GOLD, app.bold)
-	icon("food" if Muster.FOOD[line] else "wood", x + 104, y + 115, 27)
-	text_at(x + 123, y + 122, str(material), 19, app.BONE, app.bold)
-	text_at(x + width, y + 122, L.t("muster.cost") % Muster.SECONDS[line], 18, app.BONE, app.body, 2, 132)
+	_price(x, y + 115, width, Muster.GOLD[line], material, Muster.FOOD[line] > 0, Muster.SECONDS[line])
 	var full: bool = queue.quantity >= mini(limit - ready, Muster.MAX_QUEUE)
 	var poor := not Muster.affordable(player, line)
 	var label := L.t("muster.full" if full else "muster.missing" if poor else "muster.add")
 	btn(Rect2(x, y + 146, 192, 50), "muster_add_" + id, label, not full and not poor, 18, full or poor)
 	var auto_label := L.t("muster.loop_on" if queue.repeat else "muster.loop_off")
 	btn(Rect2(x + 203, y + 146, width - 203, 50), "muster_auto_" + id, auto_label, queue.repeat, 16)
-	y = b.end.y - 64.
+	y = b.end.y - 58.
 	if queue.quantity:
 		var time: int = queue.end - g.s.t
 		var status := L.t("muster.queue") % [queue.quantity, time] if time > 0 else L.t("muster.await") % queue.quantity
