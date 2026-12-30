@@ -10,6 +10,10 @@
     # directory. Only the guest receives the private invitation.
     ./tools/check_export.ps1 -Game ./build/Priliv.exe -Relay
 .EXAMPLE
+    # Join a private test host from a second computer or OS. Supply its
+    # TIDE_ROOM_CODE in the process environment, never on the command line.
+    ./tools/check_export.ps1 -Game ./build/Priliv.exe -Relay -Role Guest
+.EXAMPLE
     ./tools/check_export.ps1 -Role Host
     # After READY export, start -Role Guest on the same loopback transport.
     ./tools/check_export.ps1 -Game ./build/Priliv.x86_64 -Role Guest
@@ -54,8 +58,11 @@ $source = (Get-Item -LiteralPath $Game).FullName
 $scriptFile = Join-Path $PSScriptRoot 'export_check.gd'
 $scenario = if ($Coop) { 'coop' } else { 'duel' }
 
-if ($Relay -and $Role -ne 'Both') {
-    throw 'The relay check starts both clients together. Omit -Role.'
+if ($Relay -and $Role -eq 'Host') {
+    throw 'Use -Relay with both clients or join a test host with -Role Guest.'
+}
+if ($Relay -and $Role -eq 'Guest' -and $env:TIDE_ROOM_CODE -cnotmatch '\A[A-Z0-9]{8}\z') {
+    throw 'A relay guest requires TIDE_ROOM_CODE from the private test host.'
 }
 if (!$Relay -and $Role -ne 'Guest') {
     $socket = [Net.Sockets.UdpClient]::new()
@@ -189,7 +196,10 @@ try {
         while (!$peers[0].Ready) { Update-ExportPeer $peers[0] }
     }
     if ($Role -ne 'Host') {
-        $code = if ($Relay) { $peers[0].Invitation } else { '' }
+        $code = ''
+        if ($Relay) {
+            $code = if ($Role -eq 'Guest') { $env:TIDE_ROOM_CODE } else { $peers[0].Invitation }
+        }
         $peers += Start-ExportPeer 'guest' $code
     }
     while ($peers.Done -contains $false) {

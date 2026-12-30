@@ -158,6 +158,7 @@ func run():
 	check(c.incoming == [[1, 1], [1, 1]], "sender assigned by host")
 	check(not b._limits.has(1) and not host.incoming and not a.incoming, "enemy receives no packet, no echo")
 	check(c.active_speakers() == [1] and a.active_speakers() == [1], "local and remote indicators")
+	check(c.team_channel(1), "team indicator for a private speaker")
 	check(c._voices[1].player.playing and c._voices[1].queue.is_empty(), "generator primed")
 	check(not host._route(id, packet), "stale frame")
 	check(host.send_frame(pcm, true), "host team")
@@ -177,6 +178,7 @@ func run():
 	host.send_frame(pcm, false)
 	check(await until(func(): return 0 in c.active_speakers() and 0 in a.active_speakers()), "host global")
 	check(await until(func(): return b._voices.has(0) and b._voices[0].player != null), "single frame drains")
+	check(not c.team_channel(0) and not b.team_channel(0), "public indicator for both teams")
 	check(is_equal_approx(b._voices[0].player.volume_linear, .5), "receive gain")
 	await create_timer(.45).timeout
 	check(not b.active_speakers() and not b._voices and not b.is_physics_processing(), "silence releases output")

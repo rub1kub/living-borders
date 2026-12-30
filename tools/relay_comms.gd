@@ -162,6 +162,9 @@ func simultaneous():
 		var frames: Array = p.net.voice.frames
 		check((frames[1] >= 45 and frames[1] <= 50) if p.me == 3 else frames[1] == 0, "private stream %d" % p.me)
 		check((frames[2] >= 45 and frames[2] <= 50) if p.me != 2 else frames[2] == 0, "public stream %d" % p.me)
+	var listener = peers[3].net.voice
+	check(listener.team_channel(1) and not listener.team_channel(2)
+		and 2 in listener.active_speakers(), "concurrent public and team indicators")
 	print("Relay synthetic frames by seat: ", peers.map(func(p): return p.net.voice.frames),
 		", maximum poll lag: ", max_lag, " ms")
 

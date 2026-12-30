@@ -133,6 +133,68 @@ func live_rally():
 	await key(KEY_ESCAPE)
 
 
+func order_shortcuts():
+	var g = await fixture()
+	var keys = app.hotkeys
+	var p: Dictionary = g.s.f[0]
+	var home: int = g.capital(0)
+	var guards: int = g.defence(home)
+	var reserve: int = p.u
+	if not check(g.act(3, Game.ATTACK, 1, 1), "Attack can be stopped by militia or town guards"):
+		return
+	await frame()
+	await button("alert1")
+	if not check(visible_button("dispatch1") and visible_button("defend"), "Town offers both sources"):
+		return
+	for b in app.buttons:
+		if b[1] == "dispatch1":
+			app.pointer = b[0].get_center()
+	check(keys._hint_id(app, "dispatch1") == "" and keys._hint_id(app, "defend") == "defend",
+		"Only the button using reserves advertises R when both orders are available")
+	for b in app.buttons:
+		if b[1] == "defend":
+			app.pointer = b[0].get_center()
+	var hint: Rect2 = keys._hint_box(app, "defend", Vector2(80, 38))
+	check(hint.has_area() and hint.end.y <= app.inspector.top(app), "R does not cover the donor town or travel time")
+	app.pointer = Vector2.ZERO
+	await key(KEY_R)
+	check(p.u == reserve - 2 and g.defence(home) == guards and g.job_at(1).get("militia", false)
+		and not g.job_at(1).has("relief"), "Keyboard militia spends only the two reserve squads")
+	if app.selected >= 0:
+		await key(KEY_ESCAPE)
+	g = await fixture()
+	p = g.s.f[0]
+	p.u = 0
+	if not check(g.act(3, Game.ATTACK, 1, 1), "Same attack without spare squads"):
+		return
+	await frame()
+	await button("alert1")
+	check(keys.assign("defend", KEY_F9), "Rebind the defence order in the test profile")
+	check(visible_button("dispatch1") and not visible_button("defend")
+		and keys._hint_id(app, "dispatch1") == "defend", "A lone dispatch receives the defence shortcut")
+	app.pointer = Vector2.ZERO
+	await key(KEY_R)
+	check(not g.job_at(1).has("relief"), "The unbound key sends no troops")
+	await key(KEY_F9)
+	check(g.job_at(1).has("relief") and g.defence(home) == guards - 2 and p.u == 0,
+		"The rebound key borrows only the advertised town's guards")
+	check(keys.assign("defend", KEY_R), "Restore the original shortcut")
+	if app.selected >= 0:
+		await key(KEY_ESCAPE)
+	check(g.act(1, Game.ATTACK, 2), "Another town takes priority in the warning")
+	await frame()
+	await button("army")
+	var other := 1 if app.combat.current == 2 else 2
+	for row in rows():
+		if row[1] == "alert" + str(other):
+			app.pointer = row[0].get_center()
+	if check(app.hit(app.pointer) == "alert" + str(other), "Hover a different battle in the army list"):
+		await key(KEY_J)
+		check(app.selected == other and not app.popup and p.u == 0 and g.defence(home) == guards - 2,
+			"J follows that row without sending a second order")
+	await key(KEY_ESCAPE)
+
+
 func repeated_warning():
 	var g = await fixture()
 	if not check(g.act(3, Game.ATTACK, 1) and g.act(1, Game.ATTACK, 2), "Two simultaneous calls for militia"):
@@ -1160,6 +1222,7 @@ func run():
 		app.set_option("language", "en")
 	await frame()
 	await live_rally()
+	await order_shortcuts()
 	await repeated_warning()
 	await delayed_warning()
 	await partial_help()

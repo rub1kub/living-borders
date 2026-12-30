@@ -18,8 +18,7 @@ var _floor := 0.
 
 func _available(app) -> bool:
 	return (
-		app.net.mode != app.net.SOLO and app.net._active and app.running
-		and app.page == "" and app.game.s.winner < 0 and not app.net.comms.opened
+		app.net.voice.has_listeners() and app.page == "" and not app.net.comms.opened
 		and not app.hidden_hud and not app.popup and not app.quote and not app.builder.active
 		and not app.sketching
 	)
@@ -182,13 +181,6 @@ func draw(app):
 				continue
 			var label = app.hotkeys.prefix(k) + L.t("voice.public" if k == COMMON else "voice.allies")
 			if channel == k:
-				label = L.t("voice.on_air")
+				label = L.t("voice.on_air_all" if k == COMMON else "voice.on_air_team")
 			app.btn(Rect2(x, 130, 152, 40), k, label, channel == k, 16)
 			x += 160.
-	var names := PackedStringArray()
-	for f in app.net.voice.active_speakers():
-		if f != app.me:
-			names.append(app.game.country(f))
-	if not names.is_empty():
-		app.panel(Rect2(22, 87, 378, 36), app.INK, app.MINT, 6)
-		app.text_at(32, 112, L.t("voice.speaking") % ", ".join(names), 16, app.MINT, app.bold, 0, 355)

@@ -65,6 +65,16 @@ static func upkeep(g, f: int, v: Array) -> Array:
 	return [maxi(2, v[0] - food_due), maxi(2, v[1] - timber_due)]
 
 
+# A paid squad takes its slot on completion. Two queued orders can finish
+# before the next harvest. An overdue order can resume on the next tick.
+static func _ready_squads(g, f: int, p: Dictionary, at: int) -> int:
+	var line: Dictionary = p.production[g.Muster.SQUAD]
+	if not line.quantity or line.end > at or not g.Works.count(g, f, g.Works.BARRACKS, at):
+		return 0
+	var first := maxi(line.end, g.s.t + int(at > g.s.t))
+	return mini(line.quantity, 1 + (at - first) / g.Muster.SECONDS[g.Muster.SQUAD])
+
+
 # Quote and settle the same collection in the same order. A preview owns
 # its inventory, fractional carry and timers. It never advances the world,
 # presumes a future capture, or counts a caravan that has not arrived.
@@ -93,7 +103,13 @@ static func collect(g, f: int, preview := false) -> Dictionary:
 	deposit(p, limits, crops[0], crops[1])
 	for k in 2:
 		p.harvest[k] = (p.harvest[k] + g.s.area[f][k]) % g.frontier.harvest_threshold
-	var recruit: bool = p.u < g.cap(f, at, p) and p.g >= 4
+	# Muster.tick delivers prepaid orders. Leave the slots they need,
+	# apply free recruits, then buy a squad only if there is still room.
+	var cap: int = g.cap(f, at, p)
+	var room := maxi(0, cap - p.u)
+	var ready := mini(room, _ready_squads(g, f, p, at))
+	p.u += mini(room - ready, g.free_recruits(f, p, at))
+	var recruit: bool = p.u + ready < cap and p.g >= 4
 	if recruit:
 		p.g -= 2
 		p.u += 1
@@ -102,7 +118,9 @@ static func collect(g, f: int, preview := false) -> Dictionary:
 		info.net = Vector3i(p.g, p.w, p.gold) - before
 		info.kept = info.net - info.exchange + Vector3i(info.hire, 0, 0)
 		info.after = Vector3i(p.g, p.w, p.gold)
-		info.after_units = p.u + g.free_recruits(f, p, at)
-		info.cap = g.cap(f, at, p)
-		info.full = p.u >= info.cap
+		info.queued = ready
+		info.free = p.u - g.s.f[f].u - int(recruit)
+		info.after_units = p.u + ready
+		info.cap = cap
+		info.full = info.after_units >= cap
 	return info

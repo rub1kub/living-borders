@@ -440,13 +440,20 @@ func _resolve(app, id: String) -> String:
 	if id == "army_plant":
 		return _target(app, "army_plant_", true)
 	if id == "alert" and app.combat.current >= 0:
-		# The warning above the map has priority over a marker under the cursor.
+		# A row in the army list is an explicit destination. A map marker
+		# passing under the pointer must not redirect the urgent shortcut.
+		if app.popup == "army":
+			var over: String = app.hit(app.pointer)
+			if over and _target(app, "alert", true) == over:
+				return over
 		var site: int = app.combat.current
 		var advance: bool = app.selected == site and app.combat.next >= 0
 		var target_id := ("front_next" + str(app.combat.next)) if advance else ("alert" + str(site))
 		if _target(app, target_id):
 			return target_id
 	if id == "defend" and _target(app, id):
+		# Calling reserves and borrowing town guards spend different troops.
+		# Keep this order independent of a shifting panel under the pointer.
 		return id
 	if id in ["defend", "rally"]:
 		var help := _target(app, "dispatch" if id == "defend" else "relief", true)
@@ -725,13 +732,14 @@ func _hint_id(app, key: String) -> String:
 		return "confirm"
 	if key in ["watch_pause", "watch_speed", "watch_fit"]:
 		return {"watch_pause": "pause", "watch_speed": "speed", "watch_fit": "normal"}[key]
-	if key.begins_with("dispatch"):
-		return "defend"
-	if key.begins_with("front_next"):
-		return "alert"
-	if key.begins_with("relief"):
-		return "rally"
-	for prefix_id in ["talk", "alert", "rally", "record_"]:
+	# Only advertise an order on the button this binding actually invokes.
+	if key.begins_with("dispatch") or key == "defend":
+		return "defend" if _resolve(app, "defend") == key else ""
+	if key.begins_with("front_next") or key.begins_with("alert"):
+		return "alert" if _resolve(app, "alert") == key else ""
+	if key.begins_with("relief") or key.begins_with("rally"):
+		return "rally" if _resolve(app, "rally") == key else ""
+	for prefix_id in ["talk", "record_"]:
 		if key.begins_with(prefix_id) and key.trim_prefix(prefix_id).is_valid_int():
 			return "diplomacy" if prefix_id == "talk" else prefix_id.trim_suffix("_")
 	if key.begins_with("army_plant_"):
@@ -815,12 +823,16 @@ func _hint_box(app, key: String, size: Vector2) -> Rect2:
 	elif key in ["pause", "speed"] and app.paused:
 		occupied = Rect2(app.size.x - 245, 78, 165, 44)
 		positions.append(Vector2(offset.x, occupied.end.y + 6))
-	if app.popup:
+	if app.popup or key.begins_with("dispatch") or key in ["defend", "reinforce"]:
 		for item in app.buttons:
 			var rect: Rect2 = item[0]
 			if item[1] != "block" or not rect.encloses(source) or rect.size == app.size:
 				continue
-			if source.position.y - rect.position.y < 85:
+			if not app.popup:
+				# The city above the buttons names the donors and travel time.
+				occupied = rect
+				positions.append(Vector2(offset.x, rect.position.y - size.y - 8))
+			elif source.position.y - rect.position.y < 85:
 				positions.append(Vector2(offset.x, rect.position.y - size.y - 8))
 			elif rect.end.y - source.end.y < 85:
 				positions.append(Vector2(offset.x, rect.end.y + 8))

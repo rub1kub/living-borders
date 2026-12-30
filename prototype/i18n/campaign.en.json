@@ -128,7 +128,7 @@
   "view.weather_on": "Weather on",
   "view.world": "World",
   "view.world_tip": "Terrain and borders",
-  "army.gain_in": "In %d s  +%d",
+  "army.gain_in": "Next %d s  +%d",
   "army.no_food": "Low food",
   "army.food_need": "Expected food %d. You need 4."
 }

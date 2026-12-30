@@ -123,6 +123,17 @@ static func flow_hint(bill: Dictionary, row: int) -> String:
 	return "   ".join(parts)
 
 
+static func recruits_hint(bill: Dictionary) -> String:
+	var parts := PackedStringArray()
+	if bill.queued:
+		parts.append(L.t("dev.hire_queued") % bill.queued)
+	if bill.free:
+		parts.append(L.t("dev.hire_free") % bill.free)
+	if bill.hire:
+		parts.append(L.t("dev.hire_food") % bill.hire)
+	return " · ".join(parts)
+
+
 static func storage_hint(g, f: int, bill: Dictionary) -> String:
 	# Name the largest loss, never recommend a second market at the same town.
 	var lost: Vector3i = bill.gross - bill.kept
@@ -190,12 +201,14 @@ func details(a, full := true):
 			dialog.text_at(x + 40, y + 25, flow_hint(bill, k), 18, a.LOW, a.body, 0, w - 40)
 	var gain: int = bill.after_units - p.u
 	var hire := L.t("dev.full" if bill.full else "dev.low_food")
+	var tip := L.t("dev.hire_full" if bill.full else "dev.hire_need")
 	if gain:
-		hire = L.t("dev.hire" if bill.hire else "dev.hire_free") % gain
+		hire = L.t("dev.hire") % gain
+		tip = recruits_hint(bill)
 	var science := L.t("dev.research_surplus") % bill.science if bill.science else L.t("dev.surplus")
 	if full:
 		_note(a, x, b.position.y + 304, w, "science", science, storage_hint(g, f, bill))
-		_note(a, x, b.position.y + 366, w, "army", hire, L.t("dev.hire_full" if bill.full and not bill.hire else "dev.hire_need"))
+		_note(a, x, b.position.y + 366, w, "army", hire, tip)
 		dialog.btn(Rect2(x, b.end.y - 63, w, 48), "home", L.t("reserve.town"), false, 20)
 	else:
 		var summary := L.t("dev.barter_count") % bill.barter if bill.barter else science

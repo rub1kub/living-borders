@@ -85,6 +85,42 @@ static func _draw_lines(app, chat, x: float, y: float):
 		for line in msg.lines:
 			app.text_at(x + TEXT_INSET, y + 19, line, 16, app.MINT if msg.team else app.BONE, app.body, 0, LINE_WIDTH)
 			y += 25
+	if not chat.opened:
+		# Keep the speaker below clickable pins, away from combat notices.
+		_draw_speakers(app, x - 10, y + 10 if visible else y - 5)
+
+
+static func _draw_speakers(app, x: float, y: float):
+	var voice = app.net.voice
+	var speakers: Array = voice.active_speakers()
+	speakers.erase(app.me)
+	if speakers.is_empty():
+		return
+	var groups := [[], []]
+	for seat in speakers:
+		groups[int(voice.team_channel(seat))].append(seat)
+	var scale: float = maxf(.1, app.get_viewport_transform().get_scale().x)
+	var split: bool = not groups[0].is_empty() and not groups[1].is_empty()
+	var width := maxf((WIDTH - 6.) * .5, 133. / scale) if split else float(WIDTH)
+	for channel in 2:
+		var seats: Array = groups[channel]
+		if not seats:
+			continue
+		var tint: Color = app.MINT if channel else app.GOLD
+		var name: String = app.game.country(seats[0])
+		if split and name.length() > 10:
+			name = name.left(9).strip_edges() + "…"
+		var caption := "%s · %s" % [L.t("chat.team" if channel else "chat.all"), name]
+		if seats.size() > 1:
+			caption += " +%d" % (seats.size() - 1)
+		var px := maxi(10, app.font_pixels(16, scale))
+		var measured: float = app.bold.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+		var box := Rect2(x, y, minf(width, measured / scale + 54.), 36)
+		app.panel(box, app.INK, tint, 5)
+		app.target(box, "block")
+		app.sea.draw_banner(app, seats[0], Rect2(x + 10, y + 11, 24, 14))
+		app.text_at(x + 42, y + 24, caption, 16, tint, app.bold, 0, box.size.x - 52)
+		x += box.size.x + 6.
 
 
 # Reuse the map rectangle instead of covering the guest list or Start.

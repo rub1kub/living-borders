@@ -128,7 +128,7 @@
   "view.weather_on": "Погода вкл.",
   "view.world": "Мир",
   "view.world_tip": "Рельеф и границы",
-  "army.gain_in": "Через %d с  +%d",
+  "army.gain_in": "За %d с  +%d",
   "army.no_food": "Мало еды",
   "army.food_need": "После сбора будет %d еды. Нужно 4."
 }

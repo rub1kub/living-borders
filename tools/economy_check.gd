@@ -163,8 +163,38 @@ func forecasts():
 		check(g.cap(0) == bill.cap and g.Economy.capacity(g, 0) == bill.limits, scenario + " future limits")
 
 
+func reserve_slots():
+	# A barracks at the opening leaves one vacancy just before 01:00.
+	# A queued order due then, or the free recruit otherwise, fills it.
+	for orders in [0, 1, 2]:
+		var g := Game.new(79)
+		g.s.beacon = false
+		var p: Dictionary = g.s.f[0]
+		var point: Vector2 = g.Works.suggest(g, 0, g.capital(0), g.Works.BARRACKS)
+		check(g.work(0, g.Works.BARRACKS, point), "opening barracks")
+		var due := 30 if orders == 2 else 60
+		for tick in due - maxi(1, Game.Muster.SECONDS[Game.Muster.SQUAD] * orders):
+			g.tick([])
+		for i in orders:
+			check(g.act(0, Game.MUSTER, Game.Muster.SQUAD), "pay for a squad")
+		if orders == 2:
+			g.tick([]) # At 00:15 both paid arrivals (00:22 and 00:30) are known.
+		var before: Dictionary = g.s.duplicate(true)
+		var bill := Game.Economy.collect(g, 0, true)
+		check(g.s == before, "forecast does not advance the queue")
+		check(bill.full and bill.after_units == 8 and bill.queued == orders, "all prepaid arrivals counted")
+		check(bill.free == int(orders != 1) and bill.hire == (2 if orders == 2 else 0),
+			"prepaid, free, then paid only for a remaining slot")
+		for tick in due - g.s.t:
+			g.tick([])
+		var line: Dictionary = p.production[Game.Muster.SQUAD]
+		check(p.u == bill.after_units and not line.quantity and (not orders or line.finished == due),
+			"prepaid squad delivered on time")
+
+
 func _initialize():
 	forecasts()
+	reserve_slots()
 	split_shipments()
 	milestones()
 	changed_land()

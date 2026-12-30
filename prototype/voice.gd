@@ -96,11 +96,17 @@ static func _decode(data: PackedByteArray) -> PackedVector2Array:
 	return out
 
 
-func _live() -> bool:
+func has_listeners() -> bool:
 	return (
 		link != null and link._active and link.mode != link.SOLO and link.app != null
-		and link.app.running and link.app.game.s.winner < 0 and link._peer != null
+		and link.app.running and link.app.game.s.winner < 0
 		and (link.mode != link.HOST or link._seats.size() > 1)
+	)
+
+
+func _live() -> bool:
+	return (
+		has_listeners() and link._peer != null
 		and link._peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
 	)
 
@@ -187,6 +193,7 @@ func _receive(sender: int, packet: PackedByteArray):
 		set_physics_process(true)
 	_heard[sender] = now
 	var voice = _voices[sender]
+	voice.team = packet[0] == 1
 	if voice.queue.size() >= BURST:
 		voice.queue.pop_front()
 	voice.queue.append(packet)
@@ -252,6 +259,10 @@ func active_speakers() -> Array[int]:
 			if now - _heard[seat] < HOLD_MS:
 				result.append(seat)
 	return result
+
+
+func team_channel(seat: int) -> bool:
+	return _voices.has(seat) and _voices[seat].team
 
 
 func is_muted(seat: int) -> bool:

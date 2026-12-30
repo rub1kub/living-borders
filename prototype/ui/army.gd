@@ -217,7 +217,9 @@ func _reserve(x: float, y: float):
 	var extra := cap - 5 - linked
 	var capacity: String = L.t("army.capacity") % [linked, extra] if extra else L.t("army.route")
 	var tip := L.t("army.recruit") % g.INCOME
-	if not bill.hire:
+	if bill.queued or bill.free:
+		tip = app.ledger.recruits_hint(bill)
+	elif not bill.hire:
 		if bill.full:
 			tip = L.t("muster.free0")
 		else:

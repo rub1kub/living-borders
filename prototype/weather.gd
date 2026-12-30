@@ -182,7 +182,7 @@ func _fall(sea, view: Rect2, t: float, offset: int, side: float, strength: float
 	var end := Vector2i(((view.end + Vector2(13, 26)) / grid).floor())
 	var detail := smoothstep(1., 2.8, sea.detail)
 	var contact := smoothstep(1.4, 2.5, sea.detail)
-	var bounds := Rect2(Vector2.ZERO, sea.world_size).grow(96.)
+	var bounds := view.grow(6.).intersection(Rect2(Vector2.ZERO, sea.world_size).grow(96.))
 	for y in range(start.y, end.y + 1):
 		for x in range(start.x, end.x + 1):
 			var base := Vector2(x, y) * grid

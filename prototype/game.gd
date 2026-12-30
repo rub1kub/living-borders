@@ -1342,7 +1342,6 @@ func tick(bots):
 		var previous_era: int = p.era
 		if s.t % INCOME == 0:
 			Economy.collect(self, f)
-		p.u += free_recruits(f, p, s.t)
 		if s.t % 90 == 0:
 			p.move += p.cards[7]
 		if p.choices:

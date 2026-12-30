@@ -16,7 +16,7 @@
   "dev.quick_limit": "Limit",
   "dev.surplus": "Surplus funds research",
   "dev.keep": "Stored resources stay with you.",
-  "dev.hire": "Squads +%d for 2 food",
+  "dev.hire": "Reserve gain  +%d",
   "dev.hire_need": "You need at least 4 food and room in reserve.",
   "dev.cover": "+1 defence in fort range",
   "dev.trade": "+1 gold per trade voyage",
@@ -138,6 +138,8 @@
   "dev.research_surplus": "Surplus will add +%d research",
   "dev.hire_full": "Barracks expand your reserve.",
   "dev.pending": "Buying…",
-  "dev.hire_free": "Squads +%d without spending food",
+  "dev.hire_free": "Free +%d",
+  "dev.hire_queued": "From queue +%d",
+  "dev.hire_food": "For %d food +1",
   "dev.barter_count": "Wood for food ×%d"
 }
