@@ -61,6 +61,7 @@ var until = 0.
 var battle_until := 0.
 var last_battle := {}
 var pointer = Vector2(-1, -1)
+var _placement_pointer := false
 var down = Vector2.ZERO
 var drag = false
 var pressed = false
@@ -844,8 +845,14 @@ func _draw():
 		return
 	buttons = []
 	if net.placement.active:
+		_placement_pointer = true
 		net.placement.draw(self)
 		return
+	if _placement_pointer:
+		# The confirm button can sit directly over a building on the new
+		# HUD. Forget this hover once, including after a network wait.
+		pointer = Vector2(-1, -1)
+		_placement_pointer = false
 	if hidden_hud and page == "":
 		if DisplayServer.get_name() != "headless":
 			Input.set_default_cursor_shape(Input.CURSOR_DRAG if drag else Input.CURSOR_ARROW)
@@ -911,14 +918,7 @@ func _draw():
 			layers.legend(self)
 		elif sea.overview and options.hints and not quote and game.s.t < (18 if options.compact else 60) and not game.s.f[me].settled:
 			hint(L.t("hud.zoom_here"))
-		elif (
-			options.hints
-			and game.s.t < (18 if options.compact else 45)
-			and not game.s.f[me].settled
-			and game.count(me) == 1
-			and game.s.jobs.all(func(j): return j.f != me)
-			and not game.s.claims
-		):
+		elif _first_border_hint():
 			hint(L.t("hud.hold_lmb_and_circle_land_along"))
 		if popup == "" and not spectating and march.source < 0:
 			orders.draw(self)
@@ -1173,6 +1173,17 @@ func observer_hud():
 	for n in 3:
 		btn(Rect2(size.x - 226 + n * 68, size.y - 72, 60, 52), ["minus", "normal", "plus"][n],
 			["−", L.t("hud.map"), "+"][n], false, 17 if n == 1 else 24)
+
+
+func _first_border_hint() -> bool:
+	return (
+		options.hints
+		and game.s.t < (18 if options.compact else 45)
+		and not game.s.f[me].settled
+		and game.count(me) == 1
+		and game.s.jobs.all(func(j): return j.f != me)
+		and game.s.claims.all(func(claim): return claim.f != me)
+	)
 
 
 func hint(msg):
@@ -1738,6 +1749,7 @@ func context_at(p: Vector2):
 
 
 func start_input(p, button = 0, outline := false):
+	_placement_pointer = net.placement.active
 	_outline_drag = outline
 	orders.pressed = {}
 	if not march.choosing:
@@ -1769,6 +1781,7 @@ func start_input(p, button = 0, outline := false):
 
 
 func move_input(p):
+	_placement_pointer = net.placement.active
 	if page == "profile":
 		profile.paint(p)
 	if page == "atlas":

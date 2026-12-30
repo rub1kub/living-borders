@@ -142,6 +142,12 @@ func create_room() -> bool:
 	await button("room_lock")
 	if not check(not app.net.entry_locked and not has_button("deploy_1"), "Reopened room has no start picker"):
 		return false
+	await button("chat_open")
+	if not check(app.net.comms.opened and not has_button("chat_send") and has_button("begin"), "Alone, unsent chat never blocks launch"):
+		return false
+	await key(KEY_ESCAPE)
+	if not check(not app.net.comms.opened and app.page == "lobby", "Escape closes chat first"):
+		return false
 	print("READY lobby")
 	if not await start_at_quorum():
 		return false
@@ -177,6 +183,20 @@ func create_room() -> bool:
 
 
 func start_at_quorum() -> bool:
+	var chat = app.net.comms
+	if not await expect(func(): return chat.unread == 1, "Unopened lobby chat shows the incoming message"):
+		return false
+	if not check(not chat.opened and chat._messages.size() == 1 and chat._messages[0].text == "Ready?" and chat._messages[0].seat == 1,
+		"Guest message never takes focus"):
+		return false
+	await button("chat_open")
+	if not check(chat.opened and not chat.unread and not has_button("chat_team"), "All-player room chat"):
+		return false
+	chat._field.text = "Да, начинаем!"
+	await frame()
+	await button("chat_send")
+	if not check(chat._messages.size() == 2 and chat._field.text.is_empty() and has_button("begin"), "Answer from host, Start stays visible"):
+		return false
 	if not await expect(func(): return receipts.reviewer > 1, "Guest has reviewed the lobby"):
 		return false
 	controls_fit("host lobby")
@@ -188,6 +208,7 @@ func start_at_quorum() -> bool:
 	return check(
 		(
 			app.net.preparing
+			and chat._messages.is_empty() and not chat.opened and chat._editors.is_empty()
 			and not app.running
 			and app.game.s.t == 0
 			and not has_button("begin")
@@ -258,6 +279,19 @@ func enter_lobby() -> bool:
 		return false
 	if not check(not has_button("deploy_1") and not app.net.placement.active, "No guest pick before launch"):
 		return false
+	var chat = app.net.comms
+	if not check(chat._messages.is_empty() and not chat.opened, "Join without earlier conversations"):
+		return false
+	await key(KEY_ENTER)
+	if not check(chat.opened and chat._field.has_focus(), "Room shortcut opens input without a focused menu action"):
+		return false
+	chat._field.text = "Ready?"
+	await key(KEY_ENTER)
+	if not await expect(func(): return chat._messages.size() == 2, "Guest receives the host's reply"):
+		return false
+	if not check(chat._messages[0].text == "Да, начинаем!" and chat._messages[0].seat == 0, "Host identity and Unicode survive the round trip"):
+		return false
+	chat._field.text = "Unsent room draft"
 	receipts.lobby_seen.rpc_id(1)
 	return true
 
@@ -307,6 +341,12 @@ func draw_border(home: Vector2) -> bool:
 
 func inspect_match() -> bool:
 	if not await expect(func(): return app.page == "" and app.running, "Started through the host button"):
+		return false
+	var chat = app.net.comms
+	if not check(chat._messages.is_empty() and not chat.unread and not chat.opened and chat._editors.is_empty(),
+		"Neither messages nor drafts cross the start barrier"):
+		return false
+	if hosting and not check(not chat._route(1, chat.ROOM, "Late"), "Reject delayed lobby message"):
 		return false
 	var game = app.game
 	var capital: int = game.capital(app.me)

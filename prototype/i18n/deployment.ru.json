@@ -34,6 +34,8 @@
   "placement.land": "Нажми на сушу",
   "placement.leave": "Выйти из матча?",
   "placement.near": "Рядом чужая столица",
+  "placement.offscreen": "Выбранное место не видно",
+  "placement.return": "Показать место",
   "placement.stranded": "Отсюда некуда расширяться",
   "placement.title": "Выбери место для столицы",
   "placement.wait": "Ждём остальных"

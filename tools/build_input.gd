@@ -41,6 +41,56 @@ func hover_tool(id: String):
 	check(app.hit(app.pointer) == id and not app.builder.active, "Hover does not place " + id)
 
 
+func _placement_hint():
+	# Exercise the transition even in unattended runs that skip capital selection.
+	app.reset()
+	app.running = true
+	app.close_menu()
+	app.net.placement.begin(app)
+	await frame()
+	await button("place_auto")
+	await button("place_confirm")
+	app.paused = true
+	await frame()
+	check(not app.net.placement.active and not app.hit(app.pointer) and app._first_border_hint(),
+		"После выбора столицы подсказку о границе не закрывает описание постройки")
+	await capture_frame("first_hint")
+	var g = app.game
+	# Probe past the starting disc (37 world units on the classic board).
+	var distance := maxf(42., g.frontier.tile_step * 9.)
+	var other := 1
+	var origin: Vector2 = g.positions[g.capital(other)]
+	for i in 24:
+		var probe: Vector2 = origin + Vector2.from_angle(TAU * i / 24.) * distance
+		if g.frontier.order(g, other, g.frontier.sector(probe)):
+			break
+	check(g.s.claims.any(func(c): return c.f == other) and app._first_border_hint(),
+		"Расширение соседа не убирает подсказку игрока")
+	await hover_tool("plan_tool_4")
+	await capture_frame("first_hover")
+	await button("plan_tool_4")
+	check(app.builder.active and app.builder.kind == Works.SHIPYARD, "Первый клик выбирает верфь")
+	await key(KEY_ESCAPE)
+	await key(KEY_5)
+	check(app.builder.active and app.builder.kind == Works.SHIPYARD, "Верфь доступна с клавиатуры")
+	await key(KEY_ESCAPE)
+	await touch(control("plan_tool_4").get_center())
+	check(app.builder.active and app.builder.kind == Works.SHIPYARD, "Верфь доступна касанием")
+	await touch(control("plan_cancel").get_center())
+	origin = g.positions[g.capital(app.me)]
+	for i in 24:
+		var p: Vector2 = app.sea.screen(origin + Vector2.from_angle(TAU * i / 24.) * distance)
+		var preview: Dictionary = app.orders._read(app, p)
+		if preview.has("points") and not preview.q.err:
+			await touch(p)
+			break
+	check(g.s.claims.any(func(c): return c.f == app.me) and not app._first_border_hint(),
+		"Первый приказ касанием занимает землю и убирает подсказку")
+	app.home()
+	app.last_touch = 0.
+	await frame()
+
+
 func _shelf_input():
 	var original = app.options.duplicate()
 	var before := wallet()
@@ -863,6 +913,7 @@ func run():
 		await RenderingServer.frame_post_draw
 		await frame()
 		check(root.size == Vector2i(960, 540), "Окно минимального размера")
+	await _placement_hint()
 	if not await start_classic():
 		return finish()
 	await key(KEY_SPACE)

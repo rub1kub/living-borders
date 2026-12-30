@@ -36,8 +36,12 @@ var failed := 0
 
 
 func _initialize():
-	var profile := "server_menu_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
-	ProjectSettings.set_setting("application/config/name", profile)
+	# Retain the engine's shader cache in an already isolated test directory.
+	var temp := OS.get_environment("TEMP").replace("\\", "/").trim_suffix("/")
+	var prefs := ProjectSettings.globalize_path("user://interface.cfg")
+	if temp.is_empty() or not prefs.begins_with(temp + "/") or FileAccess.file_exists(prefs):
+		var profile := "server_menu_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+		ProjectSettings.set_setting("application/config/name", profile)
 	run.call_deferred()
 
 
@@ -115,6 +119,40 @@ func browser():
 	check(app.menu.servers.offset == 0 and has("server_join_ABCD0000"), "refresh with fewer rooms")
 
 
+func room_chat():
+	var chat = app.net.comms
+	check(has("chat_open") and not chat.opened, "room chat starts folded")
+	chat._receive(2, false, "W".repeat(80))
+	check(chat.unread == 1 and not chat.opened, "badge does not open the map panel")
+	app.tap("chat_open", Vector2.ZERO)
+	if not chat.opened:
+		check(false, "room chat opens from the lobby")
+		return
+	chat._field.text = "Привет!"
+	await frame()
+	check(has("chat_close") and has("chat_send") and has("begin") and not has("chat_team"),
+		"start and roster stay available, no team before the match")
+	check(chat._messages[0].lines.size() >= 2 and not chat.unread, "long message wraps")
+	var area: Rect2 = chat._field.get_rect()
+	check(Rect2(Vector2.ZERO, app.size).encloses(area) and app.hit(area.get_center()) == "block" and
+		app.buttons.all(func(row): return row[1] == "block" or not row[0].intersects(area)),
+		"native editor stays in the preview and never covers any action")
+	var original: String = chat._messages[0].author
+	app.net.member_names[2] = "New"
+	check(chat._messages[0].author == original and original != "New", "vacated seat never rewrites an author")
+	chat._receive(0, false, "Сначала на север?" if L.current == "ru" else "Shall we head north?")
+	await frame()
+	if "--shots" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		var folder := OS.get_environment("TEMP").path_join("Godot_Isles")
+		DirAccess.make_dir_recursive_absolute(folder)
+		var label := "lobby_chat_%s_%d.png" % [L.current, app.options.ui]
+		check(root.get_texture().get_image().save_png(folder.path_join(label)) == OK, "save chat layout")
+	app.tap("chat_close", Vector2.ZERO)
+	chat.clear()
+	await frame()
+
+
 func lobby():
 	var net = app.net
 	var d = app.directory
@@ -173,6 +211,7 @@ func lobby():
 		net._seats[i + 1] = i
 	await frame()
 	check(has("roster_next") and not has("roster_prev"), "first six players")
+	await room_chat()
 	app.menu.handle("roster_next")
 	app.menu.handle("roster_next")
 	await frame()
@@ -208,6 +247,10 @@ func lobby():
 
 
 func run():
+	if "--small" in OS.get_cmdline_user_args():
+		root.mode = Window.MODE_WINDOWED
+		root.size = Vector2i(960, 540)
+		await process_frame
 	app = Screen.new()
 	app.process_mode = Node.PROCESS_MODE_DISABLED
 	root.add_child(app)

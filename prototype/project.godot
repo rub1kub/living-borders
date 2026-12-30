@@ -7,7 +7,7 @@ run/main_scene="res://main.tscn"
 boot_splash/bg_color=Color(0.039,0.098,0.121,1)
 boot_splash/show_image=false
 config/description="Стратегия о живых поселениях и меняющихся границах"
-config/version="0.8.3"
+config/version="0.8.4"
 
 [steam]
 initialization/processes/initialize_on_startup=false

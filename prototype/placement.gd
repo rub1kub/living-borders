@@ -184,7 +184,43 @@ func update(a, dt: float):
 	if direction != Vector2.ZERO:
 		a.sea.focus += direction * dt * 330. / a.sea.factor
 		a.sea.change()
+	if a.sea.zoom == 1.:
+		# The placement map is drawn separately from the hidden world. Fit
+		# its outermost land cells between the title and confirmation bar.
+		a.sea.factor = minf(a.sea.factor, (a.size.y - 208.) / a.sea.world_size.y)
 	a.queue_redraw()
+
+
+func _visible(a) -> bool:
+	if candidate == NONE:
+		return false
+	var marker := Rect2(a.sea.screen(candidate), Vector2.ZERO).grow(23.)
+	if not Rect2(Vector2.ZERO, a.size).encloses(marker):
+		return false
+	for item in a.buttons:
+		if marker.intersects(item[0]):
+			return false
+	return true
+
+
+# Only explicit navigation follows the chosen site. Mouse wheel, pinch and
+# dragging keep using the cursor and never snap back to the selection.
+func _show_site(a, zoom: float):
+	var sea = a.sea
+	var site: Vector2 = homes[a.me] if homes[a.me] != NONE else candidate
+	if zoom <= 1.:
+		sea.reset_camera()
+	elif site == NONE:
+		sea.rescale(a.size * .5, zoom)
+	else:
+		sea.zoom = zoom
+		sea.focus = site
+		sea.change()
+		# The ordinary camera stops at the map edge. Keep a small gutter on
+		# the placement canvas so even a coastal site clears the controls.
+		var p: Vector2 = sea.screen(site)
+		var inset := p.clamp(Vector2(25, 92), a.size - Vector2(25, 103))
+		sea.focus += (p - inset) / sea.factor
 
 
 func action(a, key: String, p: Vector2):
@@ -197,7 +233,10 @@ func action(a, key: String, p: Vector2):
 			leaving = not leaving
 			return
 		"place_out", "place_in":
-			sea.rescale(a.size * .5, sea.zoom * (1.4 if key == "place_in" else 1. / 1.4))
+			_show_site(a, sea.zoom * (1.4 if key == "place_in" else 1. / 1.4))
+			return
+		"place_return":
+			_show_site(a, sea.zoom)
 			return
 		"place_view":
 			sea.reset_camera()
@@ -208,10 +247,12 @@ func action(a, key: String, p: Vector2):
 		"place_auto":
 			candidate = suggest(a.game, a.me)
 			message = ""
-			sea.focus = candidate
-			sea.change()
+			_show_site(a, sea.zoom)
 		"place_confirm":
 			if candidate != NONE and reason(a.game, candidate, homes).is_empty():
+				if not _visible(a):
+					_show_site(a, sea.zoom)
+					return
 				pending = true
 				if not a.net.request_home(candidate):
 					pending = false
@@ -234,6 +275,8 @@ func key_input(a, event: InputEventKey):
 			action(a, "place_back", Vector2.ZERO)
 		KEY_ENTER, KEY_KP_ENTER:
 			action(a, "place_confirm", Vector2.ZERO)
+		KEY_HOME:
+			action(a, "place_return", Vector2.ZERO)
 		KEY_PLUS, KEY_EQUAL, KEY_KP_ADD:
 			action(a, "place_in", Vector2.ZERO)
 		KEY_MINUS, KEY_KP_SUBTRACT:
@@ -263,7 +306,7 @@ func _flag(a, seat: int, point: Vector2):
 	a.draw_circle(p, 21. if mine else 16., a.DARK)
 	a.draw_circle(p, 19. if mine else 14., a.GOLD if mine else color, false, 2., true)
 	var size := Vector2.ONE * (30 if mine else 22)
-	a.draw_texture_rect(a.sea.markers[seat][1], Rect2(p - size * .5, size), false)
+	a.draw_texture_rect(a.sea.markers[a.sea.color_order[seat]][1], Rect2(p - size * .5, size), false)
 
 
 func draw(a):
@@ -307,7 +350,14 @@ func draw(a):
 	elif mine or pending:
 		a.center(x, y + 31, L.t("placement.accepted" if mine else "placement.check"), 19, a.BONE, a.bold, 588)
 	else:
+		var away := candidate != NONE and not _visible(a)
 		var tip := message if message else "placement.adjust" if candidate != NONE else "placement.hint"
+		if away:
+			tip = "placement.offscreen"
 		a.text_at(x - 295, y + 31, L.t(tip), 19, a.RED if message else a.BONE, a.bold, 0, 274)
 		a.btn(Rect2(x - 10, y, 133, 48), "place_auto", L.t("deployment.auto"), false, 17)
-		a.btn(Rect2(x + 132, y, 172, 48), "place_confirm", L.t("placement.confirm"), candidate != NONE, 18, candidate == NONE)
+		var confirm := Rect2(x + 132, y, 172, 48)
+		if away:
+			a.btn(confirm, "place_return", L.t("placement.return"), true, 18)
+		else:
+			a.btn(confirm, "place_confirm", L.t("placement.confirm"), candidate != NONE, 18, candidate == NONE)

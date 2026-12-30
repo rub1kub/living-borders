@@ -642,6 +642,13 @@ func input(app, e: InputEventKey) -> bool:
 			_spent_at = now
 		return false
 	var id := action(app, e)
+	# In a room the chat shortcut is safe without menu focus. Tab + Enter
+	# must still activate the selected menu item, including Start.
+	if app.page == "lobby" and not _focus and not app.pressed and id in ["", "menu_use"]:
+		if chord(e) in [bindings.chat_open, bindings.chat_all_open] and chord(e) and _target(app, "chat_open"):
+			if not e.echo:
+				app.tap("chat_open", app.pointer)
+			return true
 	if not id:
 		return false
 	if e.echo:

@@ -1,6 +1,7 @@
 extends "defence_input.gd"
 ## godot --headless --fixed-fps 30 --path prototype --script ../tools/target_input.gd -- --silent
 ## Add --small --english or --shots for the compact layout and visual checks.
+## --huge tests the opening capital and its first border order on the 540-site map.
 ## Town 2 borders enemy town 3, but automatic routing would send troops from 0.
 const ORIGIN := 2
 const TARGET := 3
@@ -203,6 +204,83 @@ func old_gestures():
 	dispatched(g, offer, before)
 
 
+func selected_ground():
+	var g = app.game
+	var home: int = g.capital(0)
+	var before := funds(g.s.f[0])
+	await click(town(home))
+	if not check(app.selected == home and visible_button("march_choose"), "Inspect our capital on the map"):
+		return
+	var ground := Vector2.INF
+	var offer: Dictionary
+	var grid = g.frontier.grid
+	for i in 32:
+		var pos: Vector2 = g.positions[home] + Vector2.from_angle(TAU * i / 32.) * maxf(42., 7. * g.frontier.tile_step)
+		var point: Vector2 = app.sea.screen(grid.center(grid.index_of(pos)))
+		if not Rect2(Vector2.ZERO, app.size).has_point(point) or app.hit(point) or app.site_at(point) >= 0:
+			continue
+		offer = g.frontier.preview(g, 0, g.frontier.sector(pos))
+		if not offer.err and grid.index_of(pos) in offer.cells:
+			ground = point
+			break
+	if not check(ground.is_finite(), "Claimable free ground near the selected capital"):
+		return
+	await click(ground)
+	if not check(app.selected < 0 and app.claim_preview == offer.cells and visible_button("claim_ok")
+			and visible_button("claim_cancel") and not visible_button("march_choose")
+			and g.frontier.terms(app.quote) == g.frontier.terms(offer) and not g.s.claims
+			and not g.s.jobs and funds(g.s.f[0]) == before, "A ground click replaces the inspector with an unpaid quote"):
+		return
+	await capture_frame("target_border")
+	await button("claim_cancel")
+	check(not app.quote and not app.claim_preview and not g.s.claims and funds(g.s.f[0]) == before,
+		"On-screen cancel spends nothing")
+	await click(town(home))
+	await click(ground)
+	await click(ground)
+	check(not app.quote and not g.s.claims and not g.s.jobs and funds(g.s.f[0]) == before,
+		"A repeated click on the sector cannot confirm a purchase")
+	await click(town(home))
+	await _finger(0, ground, true)
+	await key(KEY_ESCAPE)
+	await _finger(0, ground, false)
+	check(app.selected < 0 and not app.quote and not g.s.claims and funds(g.s.f[0]) == before,
+		"Dismissing the inspector mid-touch never converts a preview into a quick order")
+	await _finger(0, town(home), true)
+	await _finger(0, town(home), false)
+	var cell: int = grid.index_of(app.sea.world(ground))
+	await _finger(0, ground, true)
+	check(app.orders.pressed.has("points"), "Touch records the intended ground while a town is selected")
+	g.s.land[cell] = 2
+	await _finger(0, ground, false)
+	check(not app.quote and app.selected == home and not g.s.claims and not g.s.jobs and funds(g.s.f[0]) == before,
+		"Ground taken before finger release never redirects to battle")
+	g.s.land[cell] = 0
+	if g.s.who[ORIGIN] == 0 and ORIGIN != home:
+		await _finger(0, town(ORIGIN), true)
+		await _finger(0, town(ORIGIN), false)
+		await _finger(0, ground, true)
+		check(app.selected == ORIGIN and app.orders.pressed.has("points"), "Inspect a second town before its capture")
+		g.s.who[ORIGIN] = 1
+		await _finger(0, ground, false)
+		check(not app.quote and not g.s.claims and not g.s.jobs and funds(g.s.f[0]) == before,
+			"Losing the selected town invalidates the pending tap")
+		g.s.who[ORIGIN] = 0
+	await _finger(0, ground, true)
+	await _finger(0, ground + Vector2(2, 1), false)
+	check(app.claim_preview == offer.cells and not g.s.claims and funds(g.s.f[0]) == before,
+		"Finger jitter keeps the original free sector without paying")
+	for b in app.buttons:
+		if b[1] == "claim_ok":
+			var confirm: Vector2 = b[0].get_center()
+			await _finger(0, confirm, true)
+			await _finger(0, confirm, false)
+			break
+	check(not app.quote and g.s.claims.size() == 1 and g.s.claims[0].cells == offer.cells
+		and funds(g.s.f[0]) == before - funds(offer), "Only explicit confirmation pays for the displayed patrol")
+	await create_timer(.6).timeout
+
+
 func quick_orders():
 	await button("normal")
 	app.close_panel()
@@ -285,7 +363,11 @@ func run():
 	if not check(ProjectSettings.globalize_path(app.PREFS) == profile.path_join("interface.cfg"),
 			"Target selection uses an isolated profile"):
 		return finish()
-	if not await start_classic():
+	if "--huge" in args:
+		await button("solo")
+		if not await launch_match("play_solo"):
+			return finish()
+	elif not await start_classic():
 		return finish()
 	if not app.paused:
 		await key(KEY_SPACE)
@@ -293,7 +375,13 @@ func run():
 	if "--small" in args:
 		app.set_option("text", 115)
 	await frame()
+	if "--huge" in args:
+		check(app.game.map_data.scale == 9, "The opening uses the huge map")
+		await selected_ground()
+		return finish()
 	await empty_front()
+	await fixture()
+	await selected_ground()
 	await quick_orders()
 	await regular_clicks()
 	await shortcuts()

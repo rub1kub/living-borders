@@ -1,5 +1,101 @@
 extends "first_input.gd"
 ## godot --headless --fixed-fps 30 --path prototype --script ../tools/placement_input.gd -- --silent --placement
+## Add --small --huge for the 960x540 continent regression, --shots for GPU captures.
+
+
+func site_visible(point: Vector2) -> bool:
+	var marker := Rect2(app.sea.screen(point), Vector2.ZERO).grow(22.)
+	return (app.net.placement.candidate == point and Rect2(Vector2.ZERO, app.size).encloses(marker)
+		and not app.buttons.any(func(row): return marker.intersects(row[0]))
+		and app.buttons.any(func(row): return row[1] == "place_confirm"))
+
+
+func zoom_input(pos: Vector2, gesture: bool):
+	var before: Vector2 = app.sea.world(pos)
+	var zoom: float = app.sea.zoom
+	var screen: Vector2 = app.get_viewport_transform() * pos
+	if gesture:
+		var pinch := InputEventMagnifyGesture.new()
+		pinch.position = screen
+		pinch.factor = 1.13
+		Input.parse_input_event(pinch)
+	else:
+		var wheel := InputEventMouseButton.new()
+		wheel.position = screen
+		wheel.global_position = screen
+		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+		wheel.pressed = true
+		Input.parse_input_event(wheel)
+	await frame()
+	check(app.sea.zoom > zoom and app.sea.screen(before).distance_to(pos) < 2.,
+		"Gesture retains anchor" if gesture else "Wheel retains cursor")
+
+
+func navigation():
+	var phase = app.net.placement
+	var first: Vector2 = phase.candidate
+	await capture_frame("placement-auto")
+	for step in 2:
+		await button("place_in")
+		check(site_visible(first), "Button zoom keeps suggested site visible at %s" % app.sea.screen(first))
+	await capture_frame("placement-zoom")
+	await key(KEY_PLUS)
+	var center: Vector2 = app.size * .5
+	await zoom_input(center + Vector2(64, -40), false)
+	await zoom_input(center - Vector2(42, 31), true)
+	var dir := -1. if first.x < app.sea.world_size.x * .5 else 1.
+	var offset := Vector2(center.x * .72 * dir, 0.)
+	for command in ["place_return", KEY_ENTER, KEY_HOME]:
+		await drag_path(PackedVector2Array([center - offset, center + offset]))
+		check(not Rect2(Vector2.ZERO, app.size).has_point(app.sea.screen(first))
+			and app.buttons.any(func(row): return row[1] == "place_return")
+			and not app.buttons.any(func(row): return row[1] == "place_confirm"), "Hidden site cannot be confirmed")
+		var zoom: float = app.sea.zoom
+		if command is String:
+			await capture_frame("placement-away")
+			await button(command)
+		else:
+			await key(command)
+		if not check(phase.active and not phase.pending and site_visible(first) and app.sea.zoom == zoom
+				and not app.game.s.plots, "Return preserves preview and zoom without founding"):
+			return
+	var under_title := Vector2(center.x, 40.)
+	await drag_path(PackedVector2Array([center, center + under_title - app.sea.screen(first)]))
+	check(app.hit(app.sea.screen(first)) == "block" and not site_visible(first),
+		"Title covering the chosen cell also blocks confirmation")
+	await key(KEY_ENTER)
+	if not check(phase.active and site_visible(first) and not app.game.s.plots,
+			"Enter reveals a covered marker before accepting"):
+		return
+	await button("place_out")
+	check(site_visible(first), "Zooming out keeps the suggestion")
+	await button("place_view")
+	check(site_visible(first), "Map overview keeps the suggestion")
+
+
+func shores():
+	var phase = app.net.placement
+	var g = app.game
+	for sign_y in [-1, 1]:
+		var best := Vector2.INF
+		for anchor in g.map_data.sites:
+			var p: Vector2 = app.sea.screen(anchor)
+			if best.is_finite() and p.y * sign_y <= best.y * sign_y:
+				continue
+			if not app.hit(p) and phase.reason(g, app.sea.world(p), phase.homes).is_empty():
+				best = p
+		if not check(best.is_finite(), "Reachable shore on full map"):
+			continue
+		await click(best)
+		var chosen: Vector2 = phase.candidate
+		check(chosen != phase.NONE and site_visible(chosen), "Pick at map edge")
+		for keycode in [KEY_KP_ADD, KEY_KP_ADD, KEY_KP_SUBTRACT]:
+			await key(keycode)
+			check(site_visible(chosen), "Manual site stays clear of controls at both edges")
+		await capture_frame("placement-north" if sign_y < 0 else "placement-south")
+		await button("place_view")
+		check(site_visible(chosen), "Full map preserves manual selection")
+
 
 func run():
 	if not isolate_profile():
@@ -49,6 +145,10 @@ func run():
 	check(phase.candidate == phase.NONE and phase.message, "Reject water and beacon")
 	await button("place_auto")
 	check(phase.candidate != phase.NONE and phase.active, "Automatic suggestion can still be moved")
+	await navigation()
+	if not phase.active:
+		return finish()
+	await shores()
 	await key(KEY_ESCAPE)
 	check(phase.leaving and phase.active, "Escape asks before leaving")
 	await key(KEY_ESCAPE)

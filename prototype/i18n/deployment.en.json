@@ -34,6 +34,8 @@
   "placement.land": "Choose a spot on land",
   "placement.leave": "Leave the match?",
   "placement.near": "Too close to another capital",
+  "placement.offscreen": "The chosen site is out of view",
+  "placement.return": "Show site",
   "placement.stranded": "No room to expand here",
   "placement.title": "Choose your capital site",
   "placement.wait": "Waiting for players"

@@ -233,13 +233,27 @@ func draw_lobby(app):
 	var subtitle := L.t(Rules.NAMES[net.map_scale]) + "  ·  " + goal
 	_ui.text_at(x + 560, y + 139, subtitle, 17, app.LOW, app.body, 2, 264)
 	var preview := Rect2(x, y + 160, 560, 320)
-	net.deployment.draw_map(_ui, preview, net.beacon)
-	_roster(app, end - 400, y, host)
-	if net.map_kind in app.room.World.LANDFORMS:
-		_ui.text_at(x, y + 508, L.t("terrain." + net.map_kind).replace("\n", " "), 18, app.BONE, app.body, 0, 555)
-		_ui.text_at(x, y + 533, L.t("deployment.online_hint"), 17, app.LOW, app.body, 0, 555)
+	var chat = net.comms
+	if chat and chat.opened and not net.preparing:
+		chat.draw_room(app, _ui, preview)
 	else:
-		_ui.text_at(x, y + 526, L.t("deployment.online_hint"), 18, app.LOW, app.body, 0, 555)
+		net.deployment.draw_map(_ui, preview, net.beacon)
+	_roster(app, end - 400, y, host)
+	var label_width := 555
+	if chat and not net.preparing:
+		label_width = 400
+		var unread: int = chat.unread
+		var caption := L.t("chat.map" if chat.opened else "chat.open")
+		if unread:
+			caption += "  " + str(unread)
+		_ui.btn(Rect2(x + 416, y + 494, 144, 44), "chat_close" if chat.opened else "chat_open", caption, unread > 0, 18)
+	if chat and chat.opened:
+		_ui.text_at(x, y + 523, L.t("chat.room_scope"), 17, app.LOW, app.body, 0, label_width)
+	elif net.map_kind in app.room.World.LANDFORMS:
+		_ui.text_at(x, y + 508, L.t("terrain." + net.map_kind).replace("\n", " "), 18, app.BONE, app.body, 0, label_width)
+		_ui.text_at(x, y + 533, L.t("deployment.online_hint"), 17, app.LOW, app.body, 0, label_width)
+	else:
+		_ui.text_at(x, y + 526, L.t("deployment.online_hint"), 18, app.LOW, app.body, 0, label_width)
 	_footer(app, x, y, end, host)
 
 

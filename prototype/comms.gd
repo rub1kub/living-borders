@@ -1,6 +1,7 @@
 extends Node
-## Match-local text only. Never put chat in the public simulation or its snapshots.
+## Room and match chat use disjoint lifetimes. Never put chat in the public simulation or its snapshots.
 const L = preload("res://i18n/catalog.gd")
+const ROOM := "room"
 const LIMIT := 80
 const INTERVAL := 1000
 const WIDTH := 452
@@ -12,6 +13,7 @@ const ORIGIN := Vector2(22, 130)
 
 var link
 var opened := false
+var unread := 0
 var _field: LineEdit
 # Keep each draft, selection and native undo history in its own channel.
 var _editors := {}
@@ -43,7 +45,8 @@ func _process(_delta):
 			_discard_editor(true)
 
 
-func _departure(_id: int):
+func _departure(peer_id: int):
+	_next.erase(peer_id)
 	if link.mode != link.HOST or not link._active:
 		return
 	var mask := 0
@@ -69,7 +72,14 @@ func _others() -> Array:
 	return people
 
 
+func in_room() -> bool:
+	return (link.mode != link.SOLO and not link._active and not link.preparing
+		and link.player_limit >= 2 and link.app.get("page") == "lobby")
+
+
 func has_team() -> bool:
+	if not link._active:
+		return false
 	var app = link.app
 	return app.game.s.teams and _others().any(func(o): return app.game.allied(app.me, o))
 
@@ -85,14 +95,22 @@ func _request(team: Variant, raw: Variant):
 	_route(multiplayer.get_remote_sender_id(), team, raw)
 
 
-func _route(id: int, team: Variant, raw: Variant) -> bool:
-	if link.mode != link.HOST or not link._active or id not in link._seats:
+func _route(id: int, channel: Variant, raw: Variant) -> bool:
+	if link.mode != link.HOST or id not in link._seats:
 		return false
+	# A delayed room message must never be accepted as match chat.
+	var room: bool = channel is String and channel == ROOM
+	if room:
+		if not in_room() or link.humans < 2:
+			return false
+	elif not channel is bool or not link._active:
+		return false
+	var team: bool = false if room else channel
 	var now := Time.get_ticks_msec()
 	if now < _next.get(id, 0):
 		return false
 	_next[id] = now + INTERVAL
-	if not team is bool or not raw is String or (team and not link.app.game.s.teams):
+	if not raw is String or (team and not link.app.game.s.teams):
 		return false
 	var text := _clean(raw)
 	if text.is_empty():
@@ -114,7 +132,9 @@ func _route(id: int, team: Variant, raw: Variant) -> bool:
 
 @rpc("authority", "call_remote", "reliable")
 func _deliver(sender: int, team: bool, text: String):
-	if link.mode == link.CLIENT and link._active:
+	# Deliveries share the reliable ordered stream with the lobby roster
+	# and world start. Only the host can send them.
+	if link.mode == link.CLIENT and (link._active or (not team and in_room())):
 		_receive(sender, team, text)
 
 
@@ -129,7 +149,16 @@ func _receive(sender: int, team: bool, text: String):
 	var now := Time.get_ticks_msec()
 	if sender == app.me:
 		_send_after = now + INTERVAL
-	_messages.push_front({"seat": sender, "team": team, "text": text, "time": now})
+	var msg := {"seat": sender, "team": team, "text": text, "time": now}
+	if in_room():
+		if sender >= link.member_names.size():
+			return
+		# Players can leave and vacated seats can be reassigned before start.
+		# Preserve the author displayed when this message was delivered.
+		msg.author = link.member_names[sender]
+		if not opened:
+			unread = mini(99, unread + 1)
+	_messages.push_front(msg)
 	if _messages.size() > ROWS:
 		_messages.pop_back()
 
@@ -137,6 +166,7 @@ func _receive(sender: int, team: bool, text: String):
 func clear():
 	close()
 	_messages.clear()
+	unread = 0
 	_muted.clear()
 	_next.clear()
 	_present = -1
@@ -162,7 +192,7 @@ func _discard_editor(team: bool):
 
 
 func _available(app) -> bool:
-	return (
+	return in_room() or (
 		link.mode != link.SOLO and link._active and app.running and app.page == ""
 		and not app.hidden_hud and not app.popup and not app.builder.active
 		and not app.sketching and not app.quote and app.game.s.winner < 0
@@ -170,6 +200,7 @@ func _available(app) -> bool:
 
 
 func _open(app):
+	unread = 0
 	if _team and not has_team():
 		if opened:
 			close()  # Never reuse an ally draft when the last ally leaves.
@@ -212,10 +243,14 @@ func _submit(raw: String, editor: LineEdit = null):
 	var now := Time.get_ticks_msec()
 	if now < _send_after:
 		return
+	var room := in_room()
+	if room and link.humans < 2:
+		return
+	var channel: Variant = ROOM if room else _team
 	if link.mode == link.HOST:
-		if not _route(1, _team, text):
+		if not _route(1, channel, text):
 			return
-	elif rpc_id(1, &"_request", _team, text) != OK:
+	elif rpc_id(1, &"_request", channel, text) != OK:
 		return
 	_send_after = now + INTERVAL
 	_field.clear()
@@ -306,20 +341,26 @@ func _name(app, seat: int) -> String:
 	return "%d · %s" % [seat + 1, app.game.country(seat)]
 
 
-func _wrap(app, msg: Dictionary):
-	var px: int = app.font_pixels(16)
-	if msg.get("px") == px and msg.locale == L.current:
+func _wrap(app, msg: Dictionary, width: float = LINE_WIDTH, size := 16.):
+	var px: int = app.font_pixels(size)
+	if msg.get("px") == px and msg.locale == L.current and msg.width == width:
 		return
-	var channel := L.t("chat.team") if msg.team else L.t("chat.all")
-	var value := "%s · %s — %s" % [channel, _name(app, msg.seat), msg.text]
+	var value: String
+	if msg.has("author"):
+		var nick: String = msg.author if msg.author else L.t("room.player")
+		value = "%d · %s — %s" % [msg.seat + 1, nick, msg.text]
+	else:
+		var channel := L.t("chat.team") if msg.team else L.t("chat.all")
+		value = "%s · %s — %s" % [channel, _name(app, msg.seat), msg.text]
+	msg.width = width
 	var paragraph := TextParagraph.new()
-	paragraph.width = LINE_WIDTH
+	paragraph.width = width
 	paragraph.break_flags = TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 	paragraph.add_string(value, app.body, px)
 	msg.px = px
 	msg.locale = L.current
 	msg.lines = []
-	var count := mini(ROWS, paragraph.get_line_count())
+	var count := mini(7 if msg.has("author") else ROWS, paragraph.get_line_count())
 	for i in count:
 		var bounds := paragraph.get_line_range(i)
 		msg.lines.append(value.substr(bounds.x, -1 if i == count - 1 else bounds.y - bounds.x))
@@ -348,6 +389,39 @@ func _draw_lines(app, x: float, y: float):
 		for line in msg.lines:
 			app.text_at(x + TEXT_INSET, y + 19, line, 16, app.MINT if msg.team else app.BONE, app.body, 0, LINE_WIDTH)
 			y += 25
+
+
+# Reuse the map rectangle instead of covering the guest list or Start.
+func draw_room(app, ui, rect: Rect2):
+	if not opened or not _field or not in_room():
+		return
+	var x := rect.position.x
+	var bottom := rect.end.y
+	ui.panel(rect, app.DARK, app.LINE, 5, false)
+	ui.target(Rect2(rect.position, Vector2(rect.size.x - 146, rect.size.y)), "block")
+	var input_box: Rect2 = ui.box(Rect2(x + 12, bottom - 58, rect.size.x - 166, 46))
+	_field.position = input_box.position
+	_field.add_theme_font_size_override("font_size", app.font_pixels(18. * ui.scale))
+	_field.size = input_box.size
+	var alone: bool = link.humans < 2
+	var disabled: bool = alone or Time.get_ticks_msec() < _send_after or _clean(_field.text).is_empty()
+	ui.btn(Rect2(rect.end.x - 142, bottom - 58, 130, 46), "chat_send", L.t("chat.send"), false, 18, disabled)
+	var width := rect.size.x - 36
+	var y := bottom - 81
+	if not _messages or alone:
+		var key := "chat.wait" if alone else "chat.room_hint"
+		ui.center(rect.get_center().x, y, L.t(key), 18, app.LOW, app.body, width)
+		y -= 32
+	for msg in _messages:
+		_wrap(app, msg, width * ui.scale, 18. * ui.scale)
+		var height: int = msg.lines.size() * 27
+		if y - height < rect.position.y:
+			break
+		var row_y := y - height + 27
+		for line in msg.lines:
+			ui.text_at(x + 18, row_y, line, 18, app.MINT if msg.seat == app.me else app.BONE, app.body, 0, width)
+			row_y += 27
+		y -= height + 8
 
 
 func draw(app):

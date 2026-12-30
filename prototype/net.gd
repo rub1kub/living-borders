@@ -474,6 +474,8 @@ func start_game() -> bool:
 	# roster on the reliable channel before sending the map.
 	_broadcast_lobby()
 	preparing = true
+	if comms:
+		comms.clear()
 	load_id += 1
 	_ready_peers = {1: _local_nick()}
 	_deadline = Time.get_ticks_msec() + LOAD_TIMEOUT_MS
@@ -641,6 +643,8 @@ func _world(payload: Variant, ticket: int):
 		_reject_world()
 		return
 	preparing = true
+	if comms:
+		comms.clear()
 	load_id += 1
 	var current := load_id
 	_deadline = Time.get_ticks_msec() + LOAD_TIMEOUT_MS + CONNECT_TIMEOUT_MS

@@ -13,7 +13,7 @@ func _free(a) -> bool:
 		a.running and not a.net.placement.active and not a.spectating and not a.hidden_hud and not a.drag and not a.pinch
 		and not a.page and not a.popup and not a.net.comms.opened and not a.builder.active
 		and a.builder.picked < 0 and not a.quote and not a.sketching and a.moving < 0
-		and a.selected < 0 and not a.march.choosing and a.march.source < 0
+		and not a.march.choosing and a.march.source < 0
 		and a.game.s.winner < 0 and a.game.alive(a.me)
 	)
 
@@ -45,8 +45,13 @@ func _read(a, p: Vector2, refresh := false) -> Dictionary:
 	var f: int = g.s.who[site] if site >= 0 else g.s.land[idx] - 1
 	if f == a.me:
 		return {}
+	# Only free ground may replace our town inspector. Leave other towns
+	# to the manual route picker, which remembers the chosen origin.
+	if a.selected >= 0 and (f >= 0 or site >= 0 or a.selected == g.BEACON
+			or a.selected >= g.s.who.size() or g.s.who[a.selected] != a.me or a.inspector._choice):
+		return {}
 	var player = g.s.f[a.me]
-	var key := [g.get_instance_id(), idx, site, f, g.s.t, g.s.land_rev, player.g, player.w, player.u,
+	var key := [g.get_instance_id(), idx, site, f, a.selected, g.s.t, g.s.land_rev, player.g, player.w, player.u,
 		g.s.jobs.size(), g.s.claims.size(), g.s.wars.size(), g.plot_revision, player.get("artillery", 0),
 		player.get("skills", []), player.get("charters", PackedByteArray()), player.get("draft", 0)]
 	if not refresh and key == _key:
@@ -79,7 +84,7 @@ func _read(a, p: Vector2, refresh := false) -> Dictionary:
 		var points: PackedVector2Array = g.frontier.sector(pos)
 		var q: Dictionary = g.frontier.preview(g, a.me, points)
 		if idx in q.cells:
-			_cached = {"site": -1, "owner": -1, "points": points, "q": q, "terms": g.frontier.terms(q)}
+			_cached = {"site": -1, "owner": -1, "origin": a.selected, "points": points, "q": q, "terms": g.frontier.terms(q)}
 	return _cached
 
 
@@ -102,7 +107,7 @@ func send(a, p: Vector2) -> bool:
 	# changes must not accept a quote for a different part of the map.
 	var actual := _read(a, a.down if plan.site < 0 else p, true)
 	if (not actual or plan.site != actual.site or plan.owner != actual.owner or plan.terms != actual.terms
-		or (plan.site < 0 and plan.points != actual.points)):
+		or (plan.site < 0 and (plan.origin != actual.origin or plan.points != actual.points))):
 		a.toast(L.t("battle.recheck"))
 		return true
 	if plan.site >= 0:
@@ -114,7 +119,13 @@ func send(a, p: Vector2) -> bool:
 		else:
 			a.play_fx("march")
 		return true
-	if plan.q.err:
+	# A tap that also dismisses an inspector is never a purchase. Reuse
+	# the drawn border's confirmation and its release-time price check.
+	if plan.origin >= 0:
+		a.close_panel()
+		a.line_points = plan.points
+		a.refresh_claim()
+	elif plan.q.err:
 		a.toast(plan.q.err)
 	elif not a.net.play_claim(plan.points, plan.terms):
 		a.toast(L.t("hud.the_border_has_shifted_check_your"))
@@ -124,7 +135,7 @@ func send(a, p: Vector2) -> bool:
 
 
 func draw(a):
-	if not hover or not hover.has("q") or not _free(a) or a.hit(a.pointer):
+	if not hover or not hover.has("q") or a.selected >= 0 or not _free(a) or a.hit(a.pointer):
 		return
 	var q: Dictionary = hover.q
 	var fight: bool = hover.site >= 0
