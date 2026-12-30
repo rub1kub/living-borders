@@ -380,6 +380,14 @@ func check_pins(home: Vector2) -> bool:
 		if not check(chat.opened and not chat.marking, "Cancel without submitting"):
 			return false
 		await button("chat_pin")
+		await button("chat_guard")
+		var path := PackedVector2Array([app.sea.screen(point), app.sea.screen(point) + Vector2(47, 0)])
+		await drag_path(path)
+		if not check(chat.marking and not app.quote and not app.sketching and app.march.source < 0,
+			"Shift drag while aiming pans without a march or a claim"):
+			return false
+		if not check(chat.marking and chat.mark_kind == "guard", "Request defence on the next tap"):
+			return false
 		await capture_frame("host_aim")
 		var tap: Vector2 = root.get_final_transform() * app.get_global_transform_with_canvas() * app.sea.screen(point)
 		for down in [true, false]:
@@ -401,8 +409,9 @@ func check_pins(home: Vector2) -> bool:
 	if not await expect(func(): return chat._messages.size() == 2, "Both players see the reply"):
 		return false
 	await capture_frame("guest_reply")
-	return check(chat._messages[0].has("pin") and chat._messages[0].seat == 0 and app.sea.focus == before,
-		"Reply reached the right seat, no unwanted camera move")
+	return check(chat._messages[0].get("kind") == "guard" and chat._messages[0].get("site") == app.game.capital(1)
+		and chat._messages[0].seat == 0 and app.sea.focus == before,
+		"Defence request for my capital, no unwanted camera move")
 
 
 func inspect_match() -> bool:

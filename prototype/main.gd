@@ -1188,6 +1188,8 @@ func _first_border_hint() -> bool:
 
 
 func hint(msg):
+	if net.comms.marking:
+		return
 	var hovered: String = hit(pointer)
 	if hovered == "construct" or hovered.begins_with("plan_tool_"):
 		return
@@ -1429,7 +1431,7 @@ func tap(key, p):
 		drag = false
 		return
 	soundscape.button(self, key)
-	if key == "voice_setup":
+	if key == "voice_setup" and not net.comms.marking:
 		open_menu("settings")
 		menu.preferences.open("pause", true)
 		return
@@ -1807,6 +1809,7 @@ func move_input(p):
 				and not hidden_hud
 				and pan_button == 0
 				and _outline_drag
+				and not net.comms.opened
 				and not net.placement.active
 				and not march.choosing
 				and not builder.active

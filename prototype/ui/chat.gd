@@ -36,7 +36,11 @@ static func _wrap(app, msg: Dictionary, width: float = LINE_WIDTH, size := 16.):
 		return
 	var value: String
 	if msg.has("pin"):
-		value = "%s  ·  %s" % [_name(app, msg.seat), L.t("chat.show")]
+		var intent := L.t("chat." + msg.kind) if msg.kind else L.t("chat.show")
+		var place: String = app.game.title(msg.site) if msg.site >= 0 else ""
+		value = "%s  ·  %s" % [_name(app, msg.seat), intent]
+		if place:
+			value += " · " + place
 	elif msg.has("author"):
 		var nick: String = msg.author if msg.author else L.t("room.player")
 		value = "%d · %s — %s" % [msg.seat + 1, nick, msg.text]
@@ -182,10 +186,10 @@ static func draw_marks(app, messages: Array):
 			posts[group].seats.append(msg.seat)
 			posts[group].flash = maxi(posts[group].flash, msg.flash)
 	for post in posts:
-		_post(app, post.point, post.seats, (now - post.flash) * .001, unit)
+		_post(app, post.point, post.seats, signal_by_seat, (now - post.flash) * .001, unit)
 
 
-static func _post(app, center: Vector2, seats: Array, age: float, unit: float):
+static func _post(app, center: Vector2, seats: Array, signals: Dictionary, age: float, unit: float):
 	var k := fmod(age, 1.4) / 1.4
 	var fade := minf(1., PREVIEW_MS * .001 - age)
 	var r := (8. + k * 18.) * unit
@@ -197,6 +201,11 @@ static func _post(app, center: Vector2, seats: Array, age: float, unit: float):
 	for i in seats.size():
 		var offset := Vector2(2 if i % 2 == 0 else -22, 15 * (i / 2))
 		app.sea.draw_banner(app, seats[i], Rect2(pole + offset * unit, Vector2(20, 12) * unit))
+		var kind: String = signals[seats[i]].kind
+		if kind:
+			var badge := pole + Vector2(31 if i % 2 == 0 else -31, offset.y + 6) * unit
+			app.draw_rect(Rect2(badge - Vector2.ONE * 8 * unit, Vector2.ONE * 16 * unit), app.INK)
+			app.icon(kind, badge.x, badge.y, 14 * unit)
 
 
 static func draw(app, chat):
@@ -209,11 +218,16 @@ static func draw(app, chat):
 		_draw_lines(app, chat, x + 10, y + 52)
 		return
 	if chat.marking:
-		var strip := Rect2(x, y, WIDTH, 52)
+		var strip := Rect2(x, y, WIDTH, 101)
 		app.panel(strip)
 		app.target(strip, "block")
 		app.text_at(x + 12, y + 33, L.t("chat.point"), 18, app.MINT, app.bold, 0, WIDTH - 138)
 		app.btn(Rect2(x + WIDTH - 112, y + 6, 104, 40), "chat_back", L.t("chat.back"), false, 16)
+		for key in chat.SIGNALS:
+			var kind: String = chat.SIGNALS[key]
+			var label := L.t("chat." + (kind if kind else "pin"))
+			app.btn(Rect2(x + 8, y + 52, 141, 41), key, label, chat.mark_kind == kind, 17)
+			x += 147
 		return
 	var box := Rect2(x, y, WIDTH, 216)
 	app.panel(box)

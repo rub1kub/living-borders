@@ -534,6 +534,8 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 	var key := "dispatch" + str(i)
 	var plan := _help(a, j, key) if a.me == j.f or a.me == g.s.who[i] else {}
 	var journey := _journey(j, g.s.t)
+	if j.f == a.me and j.has("counter_recalled"):
+		journey = L.t("war.recalled")
 	if j.f == a.me and plan:
 		d.text_at(x, top + 68, L.t("war.counter_hint") % [plan.strength, plan.eta], 17, a.GOLD, a.body, 0, 475)
 		d.btn(Rect2(x, top + 94, 480, 50), key, L.t("war.counter") % plan.strength, true, 18)
@@ -623,7 +625,7 @@ func reason(a, record: Dictionary) -> String:
 		"truce":
 			return L.t("rules.truce_in_effect")
 		"target":
-			return L.t("battle.unavailable")
+			return L.t("combat.lost_route" if record.get("blocked", false) else "battle.unavailable")
 	var initial: int = record.get("initial_defence", record.defence)
 	var attack := str(record.power)
 	var defence := str(initial)
@@ -655,6 +657,8 @@ func losses(a, record: Dictionary) -> String:
 
 
 func report(a, record: Dictionary) -> String:
+	if record.get("blocked", false):
+		return L.t("war.cut_off") % a.game.title(record.target)
 	if record.get("cause", "") == "source":
 		return L.t("combat.cut") % [a.game.title(record.source), a.game.title(record.target)]
 	return result(a, record)

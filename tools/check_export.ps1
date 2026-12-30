@@ -170,7 +170,7 @@ function Update-ExportPeer($Peer) {
         }
         return
     }
-    $lines -match '^(BOOT export|STATE |PASS declared|PASS placement|PASS custom|PASS export)' | ForEach-Object { Write-Host "[$side] $_" }
+    $lines -match '^(BOOT export|STATE |PASS declared|PASS placement|PASS custom|PASS team signals|PASS export)' | ForEach-Object { Write-Host "[$side] $_" }
     $ticks = @($lines -match '^STATE ' | ForEach-Object { $_.Split(' ')[1] })
     if (
         $Peer.Process.ExitCode -ne 0 -or ($side -eq 'host' -and !$Peer.Ready) -or

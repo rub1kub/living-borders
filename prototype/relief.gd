@@ -82,7 +82,7 @@ static func offer(g, f: int, site: int) -> Dictionary:
 	var order := PackedInt64Array([site, job.a, job.f, job.start, job.end, g.s.who[site]])
 	if job.f == f:
 		# The attacker can answer a reversal once, before the last clash.
-		if job.has("counter") or state.wins or remaining < COUNTER_TIME or g.s.who[job.a] != f:
+		if job.has("counter") or job.has("counter_recalled") or state.wins or remaining < COUNTER_TIME or not g.march_supplied(job):
 			return {}
 		var amount := mini(2, 1 - state.gap)
 		if g.s.f[f].u < amount or state.gap + amount <= 0:
@@ -132,7 +132,15 @@ static func advance(g, job: Dictionary):
 				if g.s.who[road[j]] != troop.f or g.front_access.open_ground(g, troop.f, road[j], g.positions[road[j+1]]) < 0:
 					job.relief.erase(troop)
 					break
-	if job.has("counter") and job.counter.arrival == g.s.t:
-		job.counter.joined = true
-		job.units += job.counter.strength
-		job.power += job.counter.strength
+	if job.has("counter") and not job.counter.get("joined", false):
+		# The second wave must use the original departure town and road.
+		# A recall spends the one response but returns the uncommitted squads.
+		if not g.march_supplied(job):
+			var p: Dictionary = g.s.f[job.f]
+			p.u = maxi(p.u, mini(g.cap(job.f), p.u + job.counter.strength))
+			job.erase("counter")
+			job.counter_recalled = true
+		elif job.counter.arrival == g.s.t:
+			job.counter.joined = true
+			job.units += job.counter.strength
+			job.power += job.counter.strength

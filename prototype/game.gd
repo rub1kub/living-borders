@@ -693,7 +693,7 @@ func forecast(i: int, power: int, end_at: int) -> Dictionary:
 	var raised: bool = job.get("militia", false)
 	var fort := Works.fort_bonus(self, i, end_at)
 	var resistance := _defence(i, fort, raised) + _guards(i, job, end_at)
-	if job.has("counter") and s.t < job.counter.arrival and job.counter.arrival <= end_at:
+	if job.has("counter") and s.t < job.counter.arrival and job.counter.arrival <= end_at and march_supplied(job):
 		power += job.counter.strength
 	var gap := power - resistance
 	return {
@@ -764,6 +764,10 @@ func can_declare(f: int, other: int) -> bool:
 func can_march(f: int, target: int) -> bool:
 	var defender: int = s.who[target]
 	return (target == BEACON and defender < 0 and s.beacon) or at_war(f, defender)
+
+
+func march_supplied(job: Dictionary) -> bool:
+	return _network(job.f).linked[job.a] and front_access.allows(self, job.f, job.a, job.b)
 
 
 func rate(f, i, kind, opt = 0, source := -1):
@@ -1081,7 +1085,10 @@ func _remember(f: int, report: Dictionary):
 func cancel(j, truce := false):
 	if j.kind == ATTACK and alive(j.f):
 		var cause := "truce" if truce else "source" if s.who[j.a] != j.f else "target"
-		_remember(j.f, {"time": s.t, "target": j.b, "source": j.a, "cause": cause})
+		var record := {"time": s.t, "target": j.b, "source": j.a, "cause": cause}
+		if cause == "target" and s.who[j.b] != j.f and (j.b == BEACON or s.who[j.b] >= 0) and not march_supplied(j):
+			record.blocked = true
+		_remember(j.f, record)
 		if cause == "source":
 			note("event.lost_origin", [j.b, j.a])
 	var p = s.f[j.f]
@@ -1148,7 +1155,7 @@ func finish(j):
 			p.plot_return = {"at": s.t, "moved": j.kind == MOVE}
 			cancel(j)
 			return
-	if j.kind == ATTACK and (not _network(f).linked[j.a] or not front_access.allows(self, f, j.a, i)):
+	if j.kind == ATTACK and not march_supplied(j):
 		cancel(j)
 		return
 	if j.kind == ATTACK and old >= 0 and not at_war(f, old):

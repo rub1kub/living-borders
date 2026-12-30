@@ -193,6 +193,25 @@ func run():
 	await type_keys("Восток")
 	await touch("chat_pin")
 	check(chat.marking and not chat._field.visible, "Tap to aim at the map")
+	await touch("chat_guard")
+	check(chat.marking and chat.mark_kind == "guard", "Choose defence without sending a map order")
+	await touch("chat_attack")
+	check(chat.marking and chat.mark_kind == "attack", "Change the signal before sending")
+	app.tap("confirm", Vector2.ZERO)
+	await frame()
+	check(chat.opened and not chat.marking and not app.commands and chat._field.text == "Восток",
+		"Conflicting tap returns to chat without spending troops")
+	await touch("chat_pin")
+	check(chat.marking and chat.mark_kind == "", "Fresh signal defaults to a regular ping")
+	await key(KEY_ESCAPE)
+	var repeat := InputEventKey.new()
+	repeat.pressed = true
+	repeat.echo = true
+	repeat.keycode = KEY_ESCAPE
+	Input.parse_input_event(repeat)
+	await frame()
+	check(chat.opened and chat._field.text == "Восток", "Escape repeat preserves the draft")
+	await touch("chat_pin")
 	await touch("chat_back")
 	check(not chat.marking and chat._field.text == "Восток", "Return without losing a team draft")
 	await touch("chat_pin")

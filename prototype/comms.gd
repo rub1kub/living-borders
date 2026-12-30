@@ -2,6 +2,7 @@ extends Node
 ## Room and match chat use disjoint lifetimes. Never put chat in the public simulation or its snapshots.
 const L = preload("res://i18n/catalog.gd")
 const ROOM := "room"
+const SIGNALS := {"chat_pin": "", "chat_guard": "guard", "chat_attack": "attack"}
 const LIMIT := 80
 const INTERVAL := 1000
 const View = preload("res://ui/chat.gd")
@@ -11,6 +12,7 @@ var link
 var opened := false
 var unread := 0
 var marking := false
+var mark_kind := ""
 var _field: LineEdit
 # Keep each draft, selection and native undo history in its own channel.
 var _editors := {}
@@ -148,9 +150,9 @@ func _receive(sender: int, team: bool, text: String):
 		_send_after = now + INTERVAL
 	var msg := {"seat": sender, "team": team, "text": text, "time": now}
 	if team and text.begins_with("/pin "):
-		var point := _parse_point(app.game, text)
-		if point != Vector2i(-1, -1):
-			msg.pin = point
+		var signal_data := _parse_signal(app.game, text)
+		if signal_data:
+			msg.merge(signal_data)
 			msg.action = "chat_show_%d_%d" % [sender, now]
 			msg.flash = now
 	if in_room():
@@ -269,20 +271,31 @@ func _submit(raw: String, editor: LineEdit = null):
 
 # Keep existing team routing, rate limits and mutes. Older clients get
 # plain coordinates. Only map points in the team channel are actionable.
-static func _parse_point(g, text: String) -> Vector2i:
-	var none := Vector2i(-1, -1)
+static func _parse_signal(g, text: String) -> Dictionary:
 	var parts := text.split(" ")
-	if parts.size() != 3 or parts[0] != "/pin":
-		return none
+	if parts.size() not in [3, 4] or parts[0] != "/pin":
+		return {}
+	var kind := parts[3] if parts.size() == 4 else ""
+	if kind not in SIGNALS.values():
+		return {}
 	for i in [1, 2]:
 		if parts[i].length() > 5 or not parts[i].is_valid_int():
-			return none
+			return {}
 	var point := Vector2i(int(parts[1]), int(parts[2]))
 	var size: Vector2i = Vector2i(g.World.W, g.World.H) * (3 * g.map_data.scale)
-	return point if Rect2i(Vector2i.ZERO, size).has_point(point) else none
+	if not Rect2i(Vector2i.ZERO, size).has_point(point):
+		return {}
+	# Only trust local map data for town names, not a sender-supplied id.
+	var cell: int = g.frontier.grid.index_of(Vector2(point))
+	var site: int = g.frontier.centres.get(cell, -1)
+	if site >= 0 and g.s.who[site] < 0:
+		site = -1
+	if g.s.beacon and Vector2i(g.positions[g.BEACON]) == point:
+		site = g.BEACON
+	return {"pin": point, "kind": kind, "site": site}
 
 
-func _pin(app):
+func _pin(app, kind: String):
 	if not has_team():
 		app.toast(L.t("voice.no_team"))
 		return
@@ -290,7 +303,14 @@ func _pin(app):
 	if app.hit(app.pointer) or not Rect2(Vector2.ZERO, app.size).has_point(app.pointer) or not Rect2(Vector2.ZERO, app.sea.world_size).has_point(pos):
 		app.toast(L.t("chat.off_map"))
 		return
-	if _send(true, "/pin %d %d" % [floori(pos.x), floori(pos.y)]) and marking:
+	# Explicit attack/defence requests on a banner point to the town centre.
+	# A plain ping always preserves the exact place under the finger.
+	if kind:
+		var site: int = app.site_at(app.pointer)
+		if site >= 0 and (app.game.s.who[site] >= 0 or (site == app.Game.BEACON and app.game.s.beacon)):
+			pos = app.game.positions[site]
+	var text := "/pin %d %d" % [floori(pos.x), floori(pos.y)]
+	if _send(true, text + (" " + kind if kind else "")) and marking:
 		if _editors.values().any(func(field): return not field.text.is_empty()):
 			_open(app)
 		else:
@@ -308,6 +328,8 @@ func _jump(app, key: String):
 func input(app, e: InputEventKey, action := "") -> bool:
 	if opened:
 		if app.hotkeys.physical(e) == KEY_ESCAPE:
+			if e.echo:
+				return true
 			if marking:
 				_open(app)
 			else:
@@ -323,8 +345,8 @@ func input(app, e: InputEventKey, action := "") -> bool:
 		return e.echo and app.hotkeys.physical(e) == KEY_ENTER
 	if not _available(app) or app.pressed or e.echo:
 		return false
-	if action == "chat_pin":
-		_pin(app)
+	if action in SIGNALS:
+		_pin(app, SIGNALS[action])
 		return true
 	if action == "chat_team_open" and not has_team():
 		app.toast(L.t("voice.no_team"))
@@ -340,13 +362,13 @@ func handle(app, key: String) -> bool:
 	if marking:
 		if not _available(app) or not has_team():
 			close()
+		elif key in SIGNALS:
+			mark_kind = SIGNALS[key]
 		elif key == "":
-			_pin(app)
-		elif key in ["esc", "chat_back"]:
-			_open(app)
+			_pin(app, mark_kind)
 		elif key != "block":
-			close()
-			return false
+			# A moving battle button under the finger must not issue an order.
+			_open(app)
 		return true
 	if not key.begins_with("chat_"):
 		if opened and key != "block":
@@ -369,6 +391,7 @@ func handle(app, key: String) -> bool:
 					_open(app)
 			"chat_pin":
 				if _team and has_team() and not _players:
+					mark_kind = ""
 					marking = true
 					_field.hide()
 			"chat_send":

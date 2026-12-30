@@ -130,14 +130,20 @@ func run():
 	a._request.rpc_id(1, true, "/pin 420 210")
 	if check(await until(func(): return c._messages[0].has("pin") and a._messages[0].has("pin")), "ally and sender receive pin"):
 		check(c._messages[0].pin == Vector2i(420, 210) and c._messages[0].seat == 1, "authenticated point and author")
+	for kind in ["guard", "attack"]:
+		host._next.clear()
+		a._request.rpc_id(1, true, "/pin 420 210 " + kind)
+		check(await until(func(): return a._messages[0].get("kind") == kind and c._messages[0].get("kind") == kind),
+			"private tactical signal " + kind)
+		check(c._messages[0].pin == Vector2i(420, 210), "same location")
 	check(enemies == [host.incoming.size(), b.incoming.size()], "other team including host gets no pin delivery")
-	for bad in ["/pin 840 2", "/pin -1 6", "/pin 5 480", "/pin 1e5 0", "/pin 2 3 4", "/pin 999999999999999999 2"]:
+	for bad in ["/pin 840 2", "/pin -1 6", "/pin 5 480", "/pin 1e5 0", "/pin 2 3 4", "/pin 2 3 guard extra", "/pin 2 3 unknown", "/pin 999999999999999999 2"]:
 		a._receive(3, true, bad)
 		check(not a._messages[0].has("pin"), "reject invalid map position")
-	a._receive(0, false, "/pin 1 1")
+	a._receive(0, false, "/pin 1 1 attack")
 	check(not a._messages[0].has("pin"), "public text cannot create a signal")
 	a._muted[3] = true
-	a._receive(3, true, "/pin 1 1")
+	a._receive(3, true, "/pin 1 1 guard")
 	check(not a._messages[0].has("pin"), "mute applies to map signals")
 	c.link._peer.disconnect_peer(1)
 	check(await until(func(): return not a.has_team()), "lost last ally")

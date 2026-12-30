@@ -138,8 +138,12 @@ const GROUPS := {
 		["chat_all_open", KEY_MASK_SHIFT | KEY_ENTER, FIELD],
 		["chat_team_open", KEY_MASK_CTRL | KEY_T, FIELD],
 		["chat_pin", KEY_H, FIELD],
+		["chat_guard", KEY_MASK_SHIFT | KEY_H, FIELD],
+		["chat_attack", KEY_MASK_CTRL | KEY_H, FIELD],
 		["voice_all", KEY_V, FIELD],
-		["voice_team", KEY_G, FIELD],
+		["voice_team", KEY_G, FIELD]
+	],
+	"envoys": [
 		["diplomacy", KEY_D, FIELD | COUNTRY],
 		["envoy_inspect", KEY_I, DIP],
 		["envoy_previous", KEY_BRACKETLEFT, DIP],

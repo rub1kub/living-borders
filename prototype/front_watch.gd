@@ -111,6 +111,15 @@ func reinforcements(sea, battle, job: Dictionary, frame, stage: Dictionary, prog
 		_column(sea, battle, job, job.counter, frame, stage, progress, push, -1)
 
 
+# A road arriving from the front requires a half turn. Keep the ranks
+# spaced and turn on the same side even if the last bend crosses 180°.
+func _wheel(axis: Vector2, face: Vector2, approach: Vector2, join: float) -> Vector2:
+	if axis.is_zero_approx():
+		return face.normalized()
+	var turn := approach.angle_to(face)
+	return axis.rotated((turn + axis.angle_to(approach)) * join)
+
+
 # Join the rear from a flank. During a long approach, early-arriving
 # defenders wait at their own gate and the second wave follows the first.
 func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dictionary,
@@ -136,7 +145,7 @@ func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dict
 	var rank: Vector2 = frame.contact + (offset - face * distance) * scale
 	var dest := (rear + (offset * .5 - face * 9.) * scale).lerp(rank, engage)
 	dest = dest.lerp(rear, lost)
-	var axis := face
+	var axis := face.normalized()
 	var pos := dest
 	var ice: bool = frame.ice
 	var join := 1.
@@ -164,10 +173,15 @@ func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dict
 			if opacity > .03:
 				_link(sea, battle, job, troop, stage, sample, progress, opacity, elapsed)
 		pos = pos.lerp(dest, join)
-		# A guard arriving from behind passes the town's yard, not the roof.
-		if guard and axis.dot(face) > .0:
-			pos.y += 17. * sin(PI * join) * minf(1.4, scale)
-		axis = axis.lerp(face, join).normalized()
+		if join > 0.:
+			var approach := face
+			if guard:
+				var path: PackedInt32Array = troop.path
+				approach = sea.sites[path[-2]].direction_to(sea.sites[path[-1]])
+				# Use the same side of the yard through the entire turn.
+				if approach.dot(face) > .0:
+					pos.y += 17. * sin(PI * join) * minf(1.4, scale)
+			axis = _wheel(axis, face, approach, join)
 	if not sea.visible_world.grow(30. * scale).has_point(pos):
 		return
 	var facing := -1. if axis.x < 0. else 1.
@@ -182,6 +196,8 @@ func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dict
 		# The ferry can be miles from the battlefield. Its wake must not
 		# turn a land engagement's dust into spray or suppress side clashes.
 		frame.units.append([pos + Vector2(0, .25)])
+	# Keep the small standard visible through the first push.
+	var furl := .08 if frame.tiny else .38
 	for n in count:
 		var gait := now * 3.1 + n * .37 + index
 		var stagger := Vector2(-(n * 7.), 4. if n == 1 else -3. if n else 0.)
@@ -199,9 +215,10 @@ func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dict
 			if marching:
 				foot.y -= maxf(0., sin(gait * TAU)) * scale
 		var pose := floori(gait * 2.) % 2 if marching else 2 if attack.y > .4 else 3 if attack.z > .45 else 0
-		if n == count - 1 and age < .28 and lost < .1:
-			var fold := smoothstep(-.20, .28, age)
-			frame.flags.append([foot, team, facing, fold, guard, .51, true])
+		if n == count - 1 and age < furl + .48 and lost < .1:
+			var fold := smoothstep(furl, furl + .48, age)
+			var lift := .51 if frame.tiny else .51 + .23 * _impulse(age)
+			frame.flags.append([foot, team, facing, fold, guard, lift, true])
 			pose = 4
 		frame.units.append([foot, team, pose, false, (facing < 0.) != (lost > .5), guard, opacity])
 

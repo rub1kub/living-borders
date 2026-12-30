@@ -40,6 +40,8 @@
   "war.behind_lines": "Behind the front line",
   "war.front_hint": "Take a town on the approach first.",
   "war.front_go": "Show %s",
+  "war.recalled": "Route blocked. Reinforcements recalled.",
+  "war.cut_off": "%s · march cancelled, route blocked",
   "war.blocked": "The road for reinforcements is blocked",
   "war.alone": "Relief requires a second supplied town",
   "war.occupied_guards": "Nearby guards are committed",

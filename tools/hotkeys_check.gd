@@ -405,6 +405,13 @@ func social():
 	await combo(KEY_MASK_CTRL | KEY_T)
 	check(app.net.comms.opened and app.net.comms._team, "Explicit team chat")
 	await key(KEY_ESCAPE)
+	for pair in [[KEY_H, "chat_pin"], [KEY_MASK_SHIFT | KEY_H, "chat_guard"], [KEY_MASK_CTRL | KEY_H, "chat_attack"]]:
+		var shortcut := InputEventKey.new()
+		shortcut.physical_keycode = pair[0] & KEY_CODE_MASK
+		shortcut.ctrl_pressed = bool(pair[0] & KEY_MASK_CTRL)
+		shortcut.shift_pressed = bool(pair[0] & KEY_MASK_SHIFT)
+		check(app.hotkeys.action(app, shortcut) == pair[1] and pair[1] in app.net.comms.SIGNALS,
+			"Team map shortcut " + pair[1])
 	app.muted = true
 	app.net._active = false
 	app.net.mode = app.net.SOLO

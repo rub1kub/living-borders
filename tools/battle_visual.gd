@@ -193,6 +193,15 @@ func continuity():
 
 
 func reinforcement():
+	var turn := Vector2.LEFT
+	for step in 21:
+		var amount := step * .05
+		var bend := Vector2.LEFT.rotated((amount - .5) * .16)
+		var axis: Vector2 = painter._watch._wheel(bend, Vector2.RIGHT, Vector2.LEFT, amount)
+		check(is_equal_approx(axis.length(), 1.) and axis.distance_to(turn) < .20,
+			"guard turning back along a road keeps formation")
+		turn = axis
+	check(turn.is_equal_approx(Vector2.RIGHT), "column faces the front at arrival")
 	var j := battle(3, 0, 0)
 	game.s.who[8] = 1
 	game.s.who[1] = 0
@@ -225,6 +234,7 @@ func reinforcement():
 	game.s.t = squad.arrival
 	Game.Relief.advance(game, j)
 	await frame(.0)
+	await frame(.30, "help_join")
 	await frame(.54, "help_defend")
 	check(painter._fields[j.b].lead < 0. and painter._watch.surge(j, tick) < 0.,
 		"guard turns the front on arrival")

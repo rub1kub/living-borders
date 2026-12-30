@@ -99,8 +99,9 @@ func draw(owner, keys):
 			18, app.GOLD if n == section else app.BONE, app.bold, 0, 200)
 	draw_line(Vector2(x + 258, y + 92), Vector2(x + 258, y + 546), app.LINE)
 	var rows: Array = keys.GROUPS[names[section]]
+	var pitch := minf(38., 456. / rows.size())
 	for j in rows.size():
-		_row(keys, x + 275, y + 92 + j * 38, rows[j][0])
+		_row(keys, x + 275, y + 92 + j * pitch, rows[j][0], pitch)
 	draw_line(Vector2(x + 28, y + 559), Vector2(x + 926, y + 559), app.LINE)
 	btn(Rect2(x + 24, y + 577, 219, 47), "key_reset", L.t("keys.reset"), false, 17)
 	var info := "keys.error" if _error else "keys.click"
@@ -111,14 +112,14 @@ func draw(owner, keys):
 		_prompt(keys, box.get_center())
 
 
-func _row(keys, x: float, y: float, id: String):
+func _row(keys, x: float, y: float, id: String, pitch: float):
 	var code: int = keys.bindings[id]
 	var key := "key_bind_" + id
-	var hover := target(Rect2(x, y, 437, 36), key)
+	var hover := target(Rect2(x, y, 437, pitch - 2.), key)
 	var color: Color = app.GOLD if hover else app.BONE
-	text_at(x, y + 24, L.t("keys.action." + id), 18, color, app.body, 0, 427)
+	text_at(x, y + pitch * .5 + 5, L.t("keys.action." + id), 18, color, app.body, 0, 427)
 	var caption: String = keys.label(code) if code else L.t("keys.empty")
-	btn(Rect2(x + 440, y + 1, 212, 34), key, caption, false, 17)
+	btn(Rect2(x + 440, y + 1, 212, pitch - 4.), key, caption, false, 17)
 
 
 func _prompt(keys, mid: Vector2):

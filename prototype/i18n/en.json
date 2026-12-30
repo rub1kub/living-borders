@@ -115,6 +115,8 @@
   "chat.room_hint": "Discuss the map and victory rules",
   "chat.wait": "You can send a message when another player joins",
   "chat.pin": "Ping",
+  "chat.guard": "Defend",
+  "chat.attack": "Attack",
   "chat.point": "Pick a spot for your team",
   "chat.show": "Show on map",
   "chat.back": "Back",

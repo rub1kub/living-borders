@@ -226,6 +226,44 @@ func advance_to(tick: int) -> bool:
 	return true
 
 
+# Two real keyboard signals, including the reply from a different OS.
+# No tactical signal may move its recipient's camera or start a march.
+func team_signals() -> bool:
+	var chat = app.net.comms
+	var g = app.game
+	var jobs: int = g.s.jobs.size()
+	for sender in [0, 1]:
+		var site: int = g.capital(0 if sender == 0 else 2)
+		var kind := "guard" if sender == 0 else "attack"
+		if app.me == sender:
+			if not await wait_for(func(): return Time.get_ticks_msec() >= chat._send_after):
+				return false
+			app.zoom_to(g.positions[site])
+			await frame()
+			var motion := InputEventMouseMotion.new()
+			motion.position = get_tree().root.get_final_transform() * app.get_global_transform_with_canvas() * app.sea.screen(g.positions[site])
+			motion.global_position = motion.position
+			Input.parse_input_event(motion)
+			await frame()
+			for pressed in [true, false]:
+				var e := InputEventKey.new()
+				e.keycode = KEY_H
+				e.physical_keycode = KEY_H
+				e.shift_pressed = sender == 0
+				e.ctrl_pressed = sender == 1
+				e.pressed = pressed
+				Input.parse_input_event(e)
+		var camera: Vector2 = app.sea.focus
+		if not await wait_for(func(): return chat._messages.size() >= sender + 2):
+			return false
+		var message: Dictionary = chat._messages[chat._messages.size() - sender - 2]
+		if (message.get("site") != site or message.get("kind") != kind or message.seat != sender
+				or not message.team or app.sea.focus != camera or g.s.jobs.size() != jobs):
+			return false
+	print("PASS team signals and stationary camera")
+	return true
+
+
 # Exercise a paid guest order in the shipped UI. Both peers see the finished
 # building, but the guest must never receive the host's order book.
 func production() -> bool:
@@ -433,6 +471,9 @@ func run():
 			return failed("pin receipt")
 	elif not await wait_for(func(): return g.s.f[1].pin == card):
 		return failed("host did not receive pin")
+	if coop and app.hotkeys.bindings.has("chat_guard") and "--mixed-patch" not in OS.get_cmdline_user_args():
+		if not await team_signals():
+			return failed("team signal exchange")
 	if not await production():
 		return
 	# Older hosts do not publish declarations, and their guests cannot

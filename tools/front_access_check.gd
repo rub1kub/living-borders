@@ -272,12 +272,56 @@ func simultaneous_defence(reverse: bool):
 	check(not g._resolving and not Game.Relief.lent(g, 2, g.s.t), "The loan expires after resolution")
 
 
+func second_wave(reopen: bool):
+	var g = lane()
+	var s: Dictionary = g.s
+	var seam: int = g.frontier.grid.W * 40 + 63
+	s.t = 81
+	s.who[4] = 1
+	s.f[0].u = 6
+	s.f[1].guard = false
+	if not check(g.act(0, Game.TREATY, 1, g.treaties.WAR) and g.act(0, Game.ATTACK, 4)
+			and g.act(1, Game.MILITIA, 4), "Militia repels the first wave"):
+		return
+	var job: Dictionary = g.job_at(4)
+	var plan := Game.Relief.offer(g, 0, 4)
+	var reserve: int = s.f[0].u
+	if not check(plan.get("strength") == 2, "An open road allows the deciding second wave"):
+		return
+	g.frontier.place(s, seam, 2)
+	check(not Game.Relief.offer(g, 0, 4) and not g.act(0, Game.RELIEF, 4, 0, plan.terms)
+		and s.f[0].u == reserve, "A newly closed road invalidates the quote before payment")
+	g.frontier.place(s, seam, -1)
+	if not check(g.act(0, Game.RELIEF, 4, 0, plan.terms) and s.f[0].u == reserve - 2
+			and g.forecast(4, job.power, job.end).wins, "A paid wave changes the forecast"):
+		return
+	g.tick([])
+	g.frontier.place(s, seam, 2)
+	check(not g.forecast(4, job.power, job.end).wins, "No forecast through an occupied road")
+	g.tick([])
+	check(not job.has("counter") and s.f[0].u == reserve, "Recall the blocked wave exactly once")
+	if not reopen:
+		while s.t < job.end:
+			g.tick([])
+		check(s.who[4] == 1 and s.f[0].reports[0].get("blocked", false),
+			"A lasting cut cancels the march with a road-specific explanation")
+		return
+	g.frontier.place(s, seam, -1)
+	check(not g.act(0, Game.RELIEF, 4, 0, plan.terms), "Reopening a road cannot buy a third wave")
+	while s.t < job.end:
+		g.tick([])
+	check(s.who[4] == 1 and s.f[0].reports[0].get("counter") == 0,
+		"The original troops fight alone after the road reopens")
+
+
 func _init():
 	for capital in [true, false]:
 		for coastal in [true, false]:
 			conquest_shape(capital, coastal)
 	simultaneous_defence(false)
 	simultaneous_defence(true)
+	second_wave(true)
+	second_wave(false)
 	civilian_area()
 	road()
 	port()
