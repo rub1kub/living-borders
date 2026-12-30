@@ -62,16 +62,17 @@ func changed_land():
 	g.s.t = 50
 	check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "war declared while confirming the strip")
 	var current = g.frontier.preview(g, 0, strip)
-	check(not raw.err and not current.err and current.foreign and current.u == 0
+	check(not raw.err and not current.err and current.foreign and current.u == 1
 		and contested not in current.cells and current.cells.size() < raw.cells.size(),
-		"newly occupied parcel leaves the civilian order even during war")
+		"newly occupied parcel leaves the patrol order even during war")
 	check(not g.claim(0, strip, agreed), "expired land price")
 	check(money == Vector3i(p.g, p.w, p.u) and g.s.claims.is_empty(), "no mutation on rejection")
 	check(g.claim(0, strip, g.frontier.terms(current)), "fresh price accepted")
-	check(Vector3i(p.g, p.w, p.u) == money - Vector3i(current.g, current.w, 0),
+	check(Vector3i(p.g, p.w, p.u) == money - Vector3i(current.g, current.w, current.u),
 		"charge only for the accepted neutral land")
 	for tick in current.time:
 		g.tick([])
+	check(p.u == money.z, "patrol returned after occupation")
 	check(g.s.land[contested] == 2 and g.s.land[current.cells[0]] == 1, "enemy parcel stays occupied")
 
 

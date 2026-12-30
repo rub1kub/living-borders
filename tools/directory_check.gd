@@ -121,23 +121,34 @@ func test_room(host, guest, private_session: bool):
 		return
 	check(host.net.player_limit == 3 and guest.net.bot_count == 1, "one vacancy before start")
 	var homes: Array = host.game.map_data.capitals.duplicate()
-	guest.tap("deploy_3", Vector2.ZERO)
-	host.tap("deploy_2", Vector2.ZERO)
-	var picks := PackedInt32Array([2, 3])
-	if not await until(
-		func(): return guest.net.reservations == picks and host.net.reservations == picks, "relay capital choices"
-	):
-		return
 	host.tap("begin", Vector2.ZERO)
 	if not await until(func(): return host.running and guest.running, "match startup", 45000):
 		return
+	if "--placement" in OS.get_cmdline_user_args():
+		var phase = host.net.placement
+		if not check(phase.active and guest.net.placement.active, "both clients reached placement"):
+			return
+		var first: Vector2 = phase.suggest(host.game, 2)
+		var second: Vector2 = phase.suggest(host.game, 3)
+		if not check(host.net.request_home(first), "host choice"):
+			return
+		if not await until(func(): return guest.net.placement.homes[0] == first, "relay reservation"):
+			return
+		check(host.game.s.t == 0 and guest.game.s.t == 0, "clocks frozen")
+		if not check(guest.net.request_home(second), "guest choice"):
+			return
+		if not await until(func(): return not phase.active and not guest.net.placement.active, "both players ready"):
+			return
+		check(host.game.positions[homes[0]] == first and guest.game.positions[homes[1]] == second,
+			"personal choices survive the first snapshot")
+		check(host.game.positions == guest.game.positions, "identical relocated capitals")
 	host.set_process(false)
 	var h = host.game
 	var g = guest.game
 	check(h.s.team_mode == Game.COOP and g.allied(0, 1), "co-op")
 	check(host.net.bots() == [2, 3] and guest.net.bot_count == 2, "vacancy becomes a bot")
 	check(h.s.sides == [0, 0, 1, 1] and h.s.sides == g.s.sides, "bots join opposing side")
-	check(g.capital(0) == homes[2] and g.capital(1) == homes[3] and g.s.land == h.s.land, "chosen starts")
+	check(g.capital(0) == homes[0] and g.capital(1) == homes[1] and g.s.land == h.s.land, "identical starts")
 	check(g.s.relations.size() == g.seats - 1 and not g.s.relations.has(g.edge(0, 2)), "third-party trust hidden")
 	check(g.s.flags == h.s.flags and g.s.flags[1] == guest.options.flag.hex_decode(), "pixel flags")
 	check(g.s.colors == h.s.colors and g.s.colors[0] == 6 and g.s.colors[1] == 14, "country colours")
@@ -185,8 +196,8 @@ func test_room(host, guest, private_session: bool):
 
 
 func run():
-	check(Directory.PROTOCOL == 7 and Directory.compatible({"v": 7.}), "protocol 7 reply")
-	for reply in [{}, {"v": 6.}, {"v": 7.5}, {"v": "7"}, {"v": true}]:
+	check(Directory.PROTOCOL == 8 and Directory.compatible({"v": 8.}), "protocol 8 reply")
+	for reply in [{}, {"v": 6.}, {"v": 7.}, {"v": 8.5}, {"v": "8"}, {"v": true}]:
 		check(not Directory.compatible(reply), "incompatible room acknowledgement")
 	var host = create_app("Мая")
 	var guest = create_app("River")

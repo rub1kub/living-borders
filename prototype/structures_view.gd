@@ -1,6 +1,8 @@
 extends RefCounted
 ## Free-standing works, drawn in Sea's world transform. Only icon() uses UI units.
 const Works = preload("res://works.gd")
+const Chronicle = preload("res://chronicle.gd")
+const CharterArt = preload("res://charter_art.gd")
 const Muster = preload("res://muster.gd")
 const INK := Color("202b2e")
 const VACANT := Color("9cb0a9")
@@ -358,6 +360,7 @@ var _planks: Array[Texture2D] = []
 var _post: Texture2D
 var _skiff: Texture2D
 var _mill_body: Texture2D
+var _charters := {}
 var _keep: Texture2D
 var _spire: Texture2D
 
@@ -406,10 +409,10 @@ func mill_body() -> Texture2D:
 
 
 # The town annex and the free-standing mill share a single set of sails.
-func mill(sea, p: Vector2, now: float, tint := Color.WHITE, turning := true) -> void:
+func mill(sea, p: Vector2, now: float, tint := Color.WHITE, turning := true, body: Texture2D = null) -> void:
 	if _rotors.is_empty():
 		_prepare_rotors()
-	_stamp(sea, mill_body(), p, tint, 1, 1.)
+	_stamp(sea, body if body else mill_body(), p, tint, 1, 1.)
 	var phase := now + p.x * .047 + p.y * .019
 	var frame := posmod(floori(phase * 12.), ROTOR_STEPS) if turning else ROTOR_STEPS / 2
 	sea.draw_texture(_rotors[frame], p - Vector2(13, 30), tint)
@@ -628,10 +631,13 @@ func preview(sea, kind: int, pos: Vector2, f: int, valid: bool, launch: Vector2)
 	var side := -1 if kind in [Works.SHIPYARD, Works.HARBOR] and launch.round().x < p.x else 1
 	if kind in [Works.SHIPYARD, Works.HARBOR] and launch.is_finite() and pos.distance_squared_to(launch) >= 1.:
 		_dock(sea, p, launch.round(), side, 0., 1., tint, true)
+	var tex := mill_body() if kind == Works.MILL else _buildings[kind]
+	if f >= 0:
+		tex = _charter_body(kind, tex, sea.model.s.f[f])
 	if kind == Works.MILL:
-		mill(sea, p, 0., tint, false)
+		mill(sea, p, 0., tint, false, tex)
 	else:
-		_stamp(sea, _buildings[kind], p, tint, side, 1.)
+		_stamp(sea, tex, p, tint, side, 1.)
 	# Construction draws the exclusion circle. Keep only a small sign at its centre.
 	if ok:
 		var tick := PackedVector2Array([p - Vector2(3, 0), p + Vector2(-1, 2), p + Vector2(3, -2)])
@@ -693,6 +699,15 @@ func _stamp(sea, tex: Texture2D, p: Vector2, tint: Color, side: int, fraction: f
 		sea.draw_texture_rect_region(tex, bounds, src, tint)
 
 
+func _charter_body(kind: int, base: Texture2D, country: Dictionary) -> Texture2D:
+	var option: int = Chronicle.SITES.find(kind)
+	if option < 0 or option not in country.get("charters", []):
+		return base
+	if not _charters.has(kind):
+		_charters[kind] = CharterArt.remodel(self, kind, base)
+	return _charters[kind]
+
+
 func _draw_work(
 	sea, kind: int, p: Vector2, f: int, launch: Vector2, now: float, progress: float, tower: float,
 	standard: bool
@@ -715,6 +730,8 @@ func _draw_work(
 		if f >= 0 and sea.detail >= 1.1:
 			_worker(sea, p, phase)
 		return
+	if f >= 0:
+		tex = _charter_body(kind, tex, sea.model.s.f[f])
 	if tower > 0.:
 		_stamp(sea, _keep, p - Vector2(0, 14), tint, 1, minf(tower, 1.))
 		if tower > 1.:
@@ -723,12 +740,13 @@ func _draw_work(
 		if (tower < 1. or (tower > 1. and tower < 2.)) and detailed:
 			sea.parish.img(sea, "scaff", p + Vector2(13, -7), false, tint)
 	if standard:
-		var flag: Vector2 = Vector2(0, -34) if tower >= 1. else FLAGS[kind] * Vector2(side, 1)
+		var post: Vector2 = CharterArt.POSTS.get(kind, FLAGS[kind]) if tex == _charters.get(kind) else FLAGS[kind]
+		var flag: Vector2 = Vector2(0, -34) if tower >= 1. else post * Vector2(side, 1)
 		if kind == Works.ACADEMY:
-			flag.x = sea.Wind.direction(sea.map_data.seed) * 6
+			flag.x = sea.Wind.direction(sea.map_data.seed) * absf(post.x)
 		sea.roof_flag(p + flag, f, 9 if kind == Works.FORT else 7, 4 if kind == Works.MILL else 0)
 	if kind == Works.MILL:
-		mill(sea, p, now, tint, f >= 0)
+		mill(sea, p, now, tint, f >= 0, tex)
 	else:
 		_stamp(sea, tex, p, tint, side, 1.)
 	if not detailed or f < 0:

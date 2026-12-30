@@ -9,9 +9,11 @@ const Routes = preload("res://maps/routes.gd")
 const W = 280
 const H = 160
 const REAL = ["world", "europe", "mediterranean", "japan", "america"]
-const TYPES = [
+const STANDARD = [
 	"classic", "world", "europe", "mediterranean", "japan", "america", "wall", "anthill", "islands", "random"
 ]
+const LANDFORMS = Generator.Landforms.TYPES
+const TYPES = STANDARD + LANDFORMS
 var scale := 1
 var classic = true
 var edges: Array = Basin.EDGES

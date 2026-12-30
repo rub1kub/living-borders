@@ -22,6 +22,7 @@ func mouse_button_at(point: Vector2, pressed: bool):
 	event.position = point
 	event.global_position = point
 	event.button_index = MOUSE_BUTTON_LEFT
+	event.shift_pressed = true
 	event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
 	event.pressed = pressed
 	Input.parse_input_event(event)

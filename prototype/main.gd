@@ -67,6 +67,8 @@ var pressed = false
 var pressed_id = ""
 var _pressed_draft := -1
 var _pressed_claim := PackedInt64Array()
+var orders := preload("res://ui/map_orders.gd").new()
+var _outline_drag := false
 var buttons = []
 var icons = {}
 var almanac = preload("res://ui/cards.gd").new()
@@ -504,6 +506,9 @@ func _process(dt):
 	soundscape.mix(self, dt)
 	mic.mix(self)
 	profile.update(self)
+	if net.placement.active:
+		net.placement.update(self, dt)
+		return
 	if running and not paused and game.s.winner < 0:
 		if net.mode != 2:
 			frac += minf(dt, .25) * speed
@@ -526,7 +531,10 @@ func _process(dt):
 			sea.change()
 	if quote and not sketching and quoted_at != game.s.t:
 		refresh_claim()
+	orders.update(self)
 	sea.active = (march.target if march.source >= 0 else selected) if page == "" else -1
+	if orders.hover.has("q") and orders.hover.site >= 0:
+		sea.active = orders.hover.site
 	sea.hover = (
 		site_at(pointer)
 		if not hidden_hud and page == "" and hit(pointer) == "" and popup == "" and not drag and not quote and not builder.active
@@ -827,6 +835,9 @@ func _draw():
 	if net == null or menu == null:
 		return
 	buttons = []
+	if net.placement.active:
+		net.placement.draw(self)
+		return
 	if hidden_hud and page == "":
 		if DisplayServer.get_name() != "headless":
 			Input.set_default_cursor_shape(Input.CURSOR_DRAG if drag else Input.CURSOR_ARROW)
@@ -902,6 +913,7 @@ func _draw():
 		):
 			hint(L.t("hud.hold_lmb_and_circle_land_along"))
 		if popup == "" and not spectating and march.source < 0:
+			orders.draw(self)
 			warnings()
 			if not quote and not sketching and not march.choosing and builder.source < 0:
 				builder.menu.help(self)
@@ -1260,10 +1272,10 @@ func draw_claim_panel():
 	text_at(b.position.x + 21, y + 35, summary, 20, RED if quote.err else BONE, bold, 0, 417)
 	var tx = x - 308
 	if quote.cells.size() > 0:
-		for key in ["g", "w"]:
+		for key in ["u", "g", "w"]:
 			if quote[key] <= 0:
 				continue
-			icon("food" if key == "g" else "wood", tx, y + 67, 23)
+			icon("guard" if key == "u" else "food" if key == "g" else "wood", tx, y + 67, 23)
 			text_at(tx + 17, y + 74, str(quote[key]), 18, GOLD, bold)
 			tx += 63
 		text_at(tx + 2, y + 73, L.t("hud.s_area") % [quote.time, quote.cells.size()], 16, LOW, body, 0, 192)
@@ -1489,7 +1501,7 @@ func tap(key, p):
 		builder.close()
 		selected = -1
 		return
-	if army.handle(self, key):
+	if army.handle(self, key) or ledger.handle(self, key):
 		return
 	if popup == "book" and almanac.handle(key):
 		return
@@ -1555,6 +1567,7 @@ func tap(key, p):
 		"plus", "minus":
 			sea.rescale(size * .5, sea.zoom * (1.34 if key == "plus" else .75))
 		"stock", "progress":
+			ledger.era_page = 0
 			popup = "" if popup == key else key
 			selected = -1
 			moving = -1
@@ -1602,7 +1615,7 @@ func tap(key, p):
 		"confirm":
 			if selected < 0:
 				return
-			var terms: PackedInt64Array = combat.pressed if pressed_id == "confirm" and pressed else combat.shown
+			var terms: PackedInt64Array = combat.pressed if pressed and pressed_id in ["confirm", ""] else combat.shown
 			if terms.is_empty() or not net.play(Game.ATTACK, selected, assault_extra, terms):
 				toast(L.t("battle.recheck"))
 			else:
@@ -1653,12 +1666,18 @@ func tap(key, p):
 				if builder.picked >= 0:
 					close_panel()
 					return
+				if orders.send(self, p):
+					return
 				var site = site_at(p)
 				if sea.overview and site < 0:
 					selected = -1
 					zoom_to(sea.world(p))
 				elif site >= 0 and site == selected and not sea.overview:
-					selected = -1
+					if (pressed and site_at(down) == site and combat.pressed and game.can_march(me, site)
+						and not game.job_at(site)):
+						tap("confirm", p)
+					else:
+						selected = -1
 				elif site >= 0:
 					look_at_site(site, selected)
 				elif selected >= 0:
@@ -1695,7 +1714,9 @@ func context_at(p: Vector2):
 		close_panel()
 
 
-func start_input(p, button = 0):
+func start_input(p, button = 0, outline := false):
+	_outline_drag = outline
+	orders.pressed = {}
 	if not march.choosing:
 		march.reset()
 	if page == "profile" and profile.press(p, button):
@@ -1713,7 +1734,9 @@ func start_input(p, button = 0):
 	pressed_id = hit(p) if button == 0 else ""
 	_pressed_draft = game.s.f[me].draft if pressed_id.begins_with("take") else -1
 	_pressed_claim = game.frontier.terms(quote) if pressed_id == "claim_ok" else PackedInt64Array()
-	if pressed_id == "confirm":
+	if not button and not pressed_id and not outline:
+		orders.begin(self, p)
+	if pressed_id == "confirm" or (not pressed_id and selected >= 0):
 		combat.pressed = combat.shown
 
 
@@ -1729,6 +1752,8 @@ func move_input(p):
 				page == ""
 				and not hidden_hud
 				and pan_button == 0
+				and _outline_drag
+				and not net.placement.active
 				and not march.choosing
 				and not builder.active
 				and moving < 0
@@ -1758,6 +1783,9 @@ func move_input(p):
 
 
 func end_input(p):
+	if net.placement.active:
+		net.placement.release(self, p)
+		return
 	if page == "profile" and profile.painting:
 		profile.paint(p)
 		profile.release()
@@ -1789,6 +1817,7 @@ func end_input(p):
 			tap(pressed_id, p)
 		elif pressed_id == "confirm" and selected >= 0 and combat.shown != combat.pressed:
 			toast(L.t("battle.recheck"))
+	orders.pressed = {}
 	pressed = false
 	drag = false
 	pan_button = 0
@@ -1798,6 +1827,10 @@ func _input(e):
 	if net == null or not net.comms:
 		return
 	if e is InputEventKey:
+		if net.placement.active:
+			net.placement.key_input(self, e)
+			get_viewport().set_input_as_handled()
+			return
 		if hotkeys.input(self, e):
 			get_viewport().set_input_as_handled()
 		return
@@ -1855,7 +1888,7 @@ func _input(e):
 				MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT:
 					var button = 0 if e.button_index == MOUSE_BUTTON_LEFT else e.button_index
 					if e.pressed and not pressed:
-						start_input(e.position, button)
+						start_input(e.position, button, e.shift_pressed)
 					elif not e.pressed and pan_button == button:
 						end_input(e.position)
 				MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:

@@ -197,6 +197,71 @@ func old_gestures():
 	dispatched(g, offer, before)
 
 
+func quick_orders():
+	await button("normal")
+	app.close_panel()
+	var g = await fixture(false)
+	var player = g.s.f[0]
+	var before := funds(player)
+	await click(town(TARGET))
+	check(app.selected == TARGET and not g.s.wars and not g.s.jobs and funds(player) == before,
+		"A neutral city cannot be attacked with a tap")
+	await button("declare_1")
+	await button("declare_1")
+	check(g.at_war(0, 1) and not g.s.jobs, "The declaration itself never sends an attack")
+	await click(town(TARGET))
+	check(g.job_at(TARGET).get("kind", -1) == Game.ATTACK, "Tap the same town after declaring war to send troops")
+	g = await fixture()
+	player = g.s.f[0]
+	before = funds(player)
+	var expected = g.rate(0, TARGET, Game.ATTACK, g.suggest_attack(0, TARGET))
+	await click(town(TARGET))
+	check(g.job_at(TARGET).get("a",-1) == expected.a and app.selected < 0
+		and player.u == before.z - expected.u, "A single tap sends exactly one expedition at war")
+	await capture_frame("quick_attack")
+	await advance(g, g.job_at(TARGET).get("clash", g.s.t) + 2)
+	await capture_frame("quick_clash")
+	g = await fixture(true)
+	before = funds(g.s.f[0])
+	await _finger(0, town(TARGET), true)
+	check(app.orders.pressed.has("q"), "Touch holds the order for release")
+	g.s.who[TARGET] = 3
+	await _finger(0, town(TARGET), false)
+	check(not g.s.jobs and funds(g.s.f[0]) == before, "Touch never redirects to a new owner")
+	g.s.who[TARGET] = 1
+	await _finger(0, town(TARGET), true)
+	await _finger(0, town(TARGET), false)
+	check(g.job_at(TARGET).get("kind",-1) == Game.ATTACK, "A single tap also sends troops on touch")
+	await create_timer(.6).timeout
+	g = await fixture()
+	var ground := Vector2.INF
+	for place in g.connected(0):
+		for i in 20:
+			var pos: Vector2 = g.positions[place] + Vector2.from_angle(TAU * i / 20.) * 42.
+			var point: Vector2 = app.sea.screen(pos)
+			var plan: Dictionary = app.orders._read(app, point)
+			if plan.has("points") and not plan.q.err:
+				ground = point
+				break
+		if ground.is_finite():
+			break
+	if not check(ground.is_finite(), "Free ground within reach"):
+		return
+	player = g.s.f[0]
+	before = funds(player)
+	var offer: Dictionary = app.orders._read(app, ground)
+	await click(ground)
+	if not check(g.s.claims.size() == 1 and not app.quote and player.u == before.z - offer.q.u,
+			"A patrol leaves immediately on a single click"):
+		return
+	var final_tick: int = g.s.claims[0].end
+	await advance(g, final_tick - 2)
+	await capture_frame("quick_patrol")
+	await advance(g, final_tick)
+	check(g.s.claims.is_empty() and player.u == before.z and g.s.land[g.frontier.grid.index_of(app.sea.world(ground))] == 1,
+		"The selected point is occupied and the patrol returns")
+
+
 func run():
 	if not isolate_profile():
 		quit(1)
@@ -223,6 +288,7 @@ func run():
 		app.set_option("text", 115)
 	await frame()
 	await empty_front()
+	await quick_orders()
 	await regular_clicks()
 	await shortcuts()
 	await from_army()

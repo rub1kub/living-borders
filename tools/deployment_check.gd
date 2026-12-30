@@ -80,18 +80,6 @@ func finish():
 
 
 func pure():
-	check(Deploy.order(PackedInt32Array([2, 0]), 4) == [2, 0, 1, 3], "simultaneous reservations")
-	check(Deploy.order(PackedInt32Array([0, 0]), 4).is_empty(), "no double selection")
-	check(not Deploy.valid(PackedInt32Array([4]), 4), "out-of-range start")
-	check(not Deploy.valid(PackedInt32Array([-2]), 4), "unknown automatic mode")
-	check(not Deploy.valid(PackedInt32Array([-1, -1, -1]), 2), "too many assignments")
-	for seats in range(2, 17):
-		var picks := PackedInt32Array()
-		for i in seats:
-			picks.append(seats - 1 - i if not i % 2 else -1)
-		var positions := Deploy.order(picks, seats)
-		for i in seats:
-			check(positions.count(i) == 1 and (picks[i] < 0 or picks[i] == positions[i]), "balanced permutation")
 	var world := Game.World.new()
 	var source := Deploy.new()
 	source.setup(world.sites, world.capitals, world.scale, world.tiles)
@@ -113,15 +101,21 @@ func flag_pattern(index: int) -> PackedByteArray:
 
 func heraldry():
 	var sample := flag_pattern(11)
+	for i in sample.size():
+		sample[i] = i % Heraldry.TOTAL
+	var extended := PackedInt32Array([143, 79, 15, 0])
+	check(Heraldry.valid(extended, [sample, sample, sample, sample], 4), "Distinct hues with equal low six bits")
+	check(Heraldry.inks(extended)[0] == Heraldry.tone(143), "Highest colour maps to its seat")
+	check(Heraldry.inks(extended).size() == 16, "Shader uniform always contains 16 colours")
 	check(Heraldry.decode(sample.hex_encode().to_upper()) == sample, "hex profile round trip")
 	check(Heraldry.decode("").is_empty() and Heraldry.valid_flag(PackedByteArray()), "default emblem")
 	for invalid in ["ff".repeat(240), "zz".repeat(240), "-0".repeat(240), "0a".repeat(239), "00".repeat(241)]:
 		check(Heraldry.decode(invalid).is_empty(), "reject malformed flags")
 	var bad := sample.duplicate()
-	bad[3] = 16
+	bad[3] = Heraldry.TOTAL
 	check(not Heraldry.valid_flag(bad) and not Heraldry.valid_flag(""), "palette and type")
 	check(not Heraldry.valid(PackedInt32Array([2, 2]), [sample, sample], 2), "no duplicate colours")
-	check(not Heraldry.valid(PackedInt32Array([1, 16]), [sample, sample], 2), "no invalid colours")
+	check(not Heraldry.valid(PackedInt32Array([1, Heraldry.TOTAL]), [sample, sample], 2), "no invalid colours")
 	check(not Heraldry.valid(PackedInt32Array([1, 2]), [sample], 2), "missing identity")
 	for n in range(2, 17):
 		var colors := PackedInt32Array()
@@ -138,7 +132,7 @@ func heraldry():
 	Heraldry.solo(g, {"flag": sample.hex_encode(), "color": 2})
 	check(g.s.colors == PackedInt32Array([2, 1, 0, 3]), "bot yields to solo player")
 	check(g.s.flags[0] == sample and g.s.flags[1].is_empty(), "only the player has a custom flag")
-	Heraldry.solo(g, {"flag": 777, "color": 36})
+	Heraldry.solo(g, {"flag": 777, "color": 200})
 	check(g.s.colors == PackedInt32Array([0, 1, 2, 3]) and g.s.flags[0].is_empty(), "corrupt preferences")
 
 
@@ -154,17 +148,12 @@ func run():
 	check(host.game.set_teams(Game.COOP, 3), "co-op setup")
 	if not check(host.net.host(3, 1, LOOPBACK), "bind loopback"):
 		return finish()
-	check(host.net.choose_capital(3), "host takes a bot's position")
-	check(not host.net.choose_capital(4) and not host.net.remove_guest(1), "invalid host actions")
+	check(not host.net.remove_guest(1), "host cannot remove self")
 	if not check(first.net.join(LOOPBACK), "first join"):
 		return finish()
 	if not await until(func(): return first.net.humans == 2, "first admission"):
 		return finish()
 	check(not first.net.lock_room(true) and not first.net.remove_guest(1), "guest cannot moderate")
-	check(not first.net.choose_capital(3), "reserved start remains protected")
-	check(first.net.choose_capital(0), "first chooses a free start")
-	if not await until(func(): return host.net.reservations[1] == 0, "first choice reaches host"):
-		return finish()
 	check(second.net.join(LOOPBACK), "second join")
 	if not await until(
 		func(): return second.net.humans == 3 and first.net.member_names == PackedStringArray(["Север", "West", "Юг"]),
@@ -190,9 +179,6 @@ func run():
 		"lobby receives profile edits"
 	):
 		return finish()
-	check(second.net.choose_capital(1), "second guest chooses")
-	if not await until(func(): return host.net.reservations[2] == 1, "second choice reaches host"):
-		return finish()
 	var old: int = host.net._seats.find_key(1)
 	check(host.net.lock_room(true), "lock admission")
 	if not await until(func(): return second.net.entry_locked, "guests see the lock"):
@@ -204,11 +190,9 @@ func run():
 	):
 		return finish()
 	check(second.net.member_names == PackedStringArray(["Север", "Юг"]), "departed name removed")
-	check(second.net.reservations == PackedInt32Array([3, 1]), "remaining reservations persisted")
 	check(second.net.color_available(1) and second.net.member_colors == PackedInt32Array([3, 10]), "seat freed")
-	check(host.net.choose_capital(0), "vacated capital can be selected")
 	check(host.net.start_game(), "two of three seats can start")
-	check(not host.net.choose_capital(1) and not host.net.lock_room(false), "freeze configuration")
+	check(not host.net.placement.active and not host.net.lock_room(false), "freeze configuration")
 	if not await until(func(): return second.running and host.running, "early start completed"):
 		return finish()
 	for p in [host, second]:
@@ -229,9 +213,9 @@ func run():
 	host.net.leave()
 	host.game = Game.new(301)
 	check(host.game.set_teams(Game.COOP, 3) and host.net.host(3, 1, LOOPBACK), "another lobby")
-	check(not host.net.entry_locked and host.net.reservations == PackedInt32Array([-1]), "fresh lobby state")
-	check(host.net.choose_capital(2) and host.net.start_game(), "host can launch alone")
-	check(host.running and host.game.capital(0) == 10 and host.game.s.who[10] == 0, "real starting ownership")
+	check(not host.net.entry_locked and not host.net.placement.active, "fresh lobby state")
+	check(host.net.start_game(), "host can launch alone")
+	check(host.running and host.game.capital(0) == 0 and host.game.s.who[0] == 0, "real starting ownership")
 	check(host.net.bots() == [1, 2, 3] and host.game.s.sides == [0, 0, 1, 1], "one ally in a solo co-op")
 	host.net.leave()
 

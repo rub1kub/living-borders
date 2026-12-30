@@ -3,6 +3,7 @@ extends RefCounted
 ## and the planner keeps its current site until another tool is selected.
 const L = preload("res://i18n/catalog.gd")
 const Works = preload("res://works.gd")
+const Ages = preload("res://chronicle.gd")
 const QUICK := [0, Works.MILL, Works.STORE, Works.FORT, Works.SHIPYARD]
 const MORE := [
 	[Works.BARRACKS, Works.BATTERY, Works.ACADEMY],
@@ -19,7 +20,11 @@ static func key(k: int) -> String:
 	return "construct" if k == 0 else "plan_tool_" + str(k)
 
 
-static func title(k: int) -> String:
+static func title(k: int, g = null, f := -1) -> String:
+	if k and g != null and f >= 0 and f < g.seats:
+		var id := Ages.SITES.find(k)
+		if id >= 0 and Ages.rank(g.s.f[f], id):
+			return L.t("dev.name" + str(id))
 	return L.t("plot.city" if not k else "works.fort_short" if k == Works.FORT else Works.NAMES[k])
 
 
@@ -33,7 +38,26 @@ static func where(k: int) -> String:
 	return L.t("plan.site_default")
 
 
-static func effect(g, k: int, town := -1, level := 1) -> String:
+static func effect(g, k: int, town := -1, level := 1, f := -1) -> String:
+	if k and f >= 0 and f < g.seats:
+		var p: Dictionary = g.s.f[f]
+		var interval := g.INCOME as int
+		match k:
+			Works.MILL: return L.t("dev.mill") % [3 + p.cards[3] + g.perk(f, "milling"), interval]
+			Works.STORE: return L.t("dev.store") % [3 + p.cards[4] + g.perk(f, "lumber"), interval]
+			Works.FORT: return L.t("dev.fort") % (1 + level + g.perk(f, "fort"))
+			Works.BARRACKS: return L.t("dev.barracks") % (2 + g.perk(f, "bunks"))
+			Works.HARBOR: return L.t("dev.harbor") % g.perk(f, "trade") if g.perk(f, "trade") else L.t(INFO[k])
+			Works.SHIPYARD: return L.t("dev.shipyard") % g.perk(f, "navy") if g.perk(f, "navy") else L.t(INFO[k])
+			Works.ACADEMY: return L.t("dev.school") % [1 + g.perk(f, "scholar"), interval]
+			Works.MARKET: return L.t("dev.exchange") % [2 + g.perk(f, "exchange"), interval]
+			Works.BATTERY: return L.t("dev.redoubt") % (2 + g.perk(f, "redoubt"))
+			Works.MINE:
+				var gross: int = 3 + g.perk(f, "mine")
+				if town >= 0:
+					return L.t("dev.mine") % [gross + (2 if g.biome(town) == 2 else 0), interval]
+				return L.t("dev.mines") % [gross, interval, gross + 2]
+			Works.GRANARY: return L.t("dev.granary") % [4 + g.perk(f, "grain"), interval]
 	if level > 1:
 		return L.t("works.defence_iii" if level == 3 else "works.defence_ii")
 	if k == Works.MINE and town >= 0 and g.has_method("biome") and g.biome(town) == 2:
@@ -88,18 +112,22 @@ func _tile(app, k: int, tile: Rect2, ratio: float, extra := false):
 	var selected: bool = app.builder.active and app.builder.kind == k
 	if selected or over:
 		app.panel(tile.grow(-1.), Color("2c4443"), app.GOLD if selected else app.LINE, 4., false)
-	var ink: Color = app.GOLD if selected or over else app.BONE
+	var label := title(k, app.game, app.me)
+	var enhanced := label != title(k)
+	var ink: Color = app.GOLD if selected or over else app.MINT if enhanced else app.BONE
 	var x := tile.position.x
 	var y := tile.get_center().y
 	if app.options.compact and not extra:
 		var span := minf(40. * ratio, tile.size.x * .3)
 		_sprite(app, k, Vector2(x + span * .5 + 3., y), span)
+		# Keep the familiar short name in the quick row. The planner and
+		# the building inspector show the full name of its upgraded form.
 		app.text_at(x + span + 6., y + 6 * ratio, title(k), 17 * ratio, ink, app.bold, 0, tile.size.x - span - 10.)
 	else:
 		var mid := tile.get_center().x
 		var span := minf(31. * ratio, tile.size.x * .27)
 		var offset := (39 if not k else 23) * ratio
-		app.center(mid, y - 7 * ratio, title(k), 17 * ratio, ink, app.bold, tile.size.x - 8.)
+		app.center(mid, y - 7 * ratio, label, 17 * ratio, ink, app.bold, tile.size.x - 8.)
 		_sprite(app, k, Vector2(mid - offset, y + 11 * ratio), span)
 		_cost(app, k, mid - offset + span * .6, y + 12 * ratio, ratio)
 
@@ -128,20 +156,21 @@ func _info(app, k: int, b: Rect2, ratio: float):
 	var w := b.size.x - 36 * ratio
 	var seconds: int = Works.duration(app.game, app.me, k) if k else 12
 	var shortcut: String = app.hotkeys.plan_label(app, key(k))
+	var label := title(k, app.game, app.me)
 	var title_width := w - 190 * ratio
 	if shortcut:
 		var px: float = _scale(app)
 		var text_px: int = app.font_pixels(16 * ratio, px)
 		var key_width := clampf(app.bold.get_string_size(shortcut, 0, -1, text_px).x / px + 14 * ratio, 27 * ratio, 116 * ratio)
 		title_width -= key_width + 12 * ratio
-		var width: float = app.bold.get_string_size(title(k), 0, -1, app.font_pixels(20 * ratio, px)).x / px
+		var width: float = app.bold.get_string_size(label, 0, -1, app.font_pixels(20 * ratio, px)).x / px
 		var cap := Rect2(x + minf(width, title_width) + 12 * ratio, y - 20 * ratio, key_width, 25 * ratio)
 		app.panel(cap, Color("1e353c"), app.LINE, 3, false)
 		app.center(cap.get_center().x, y - 2 * ratio, shortcut, 16 * ratio, app.LOW, app.bold, key_width - 6 * ratio)
-	app.text_at(x, y, title(k), 20 * ratio, app.GOLD, app.bold, 0, title_width)
+	app.text_at(x, y, label, 20 * ratio, app.GOLD, app.bold, 0, title_width)
 	_cost(app, k, x + w - 161 * ratio, y - 7 * ratio, ratio)
 	app.text_at(x + w, y, L.t("plan.cost_time") % seconds, 17 * ratio, app.LOW, app.body, 2, 56 * ratio)
-	app.text_at(x, y + 30 * ratio, effect(app.game, k), 18 * ratio, app.BONE, app.body, 0, w)
+	app.text_at(x, y + 30 * ratio, effect(app.game, k, -1, 1, app.me), 18 * ratio, app.BONE, app.body, 0, w)
 	app.text_at(x, y + 57 * ratio, where(k), 17 * ratio, app.LOW, app.body, 0, w)
 
 

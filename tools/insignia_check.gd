@@ -96,6 +96,24 @@ func districts() -> void:
 	p.cards[4] += 2
 	p.choices += 2
 	expect(not style.look_for(sea, 0).winter, "a new lead thaws the land")
+	var mixed := {}
+	for lead in Deck.PATHS.size():
+		for companion in Deck.PATHS.size():
+			if lead == companion:
+				continue
+			p.cards.fill(0)
+			for j in 3:
+				p.cards[lead * 3 + j] = 1
+				p.cards[companion * 3 + j] = 1
+			p.cards[lead * 3] += 1
+			p.choices += 7
+			var blend := style.look_for(sea, 0)
+			expect(blend.theme == lead and blend.support == companion, "Primary and secondary paths")
+			expect((blend.winter > 0) == (lead == 0), "A supporting path cannot change the climate")
+			var face: Image = style._frame(sea, blend, true).face
+			mixed[hash(face.get_data())] = true
+	print("Mixed capital facades ", mixed.size())
+	expect(mixed.size() == Deck.PATHS.size() * (Deck.PATHS.size() - 1), "Every pair has distinct roof edging")
 
 
 func _init():

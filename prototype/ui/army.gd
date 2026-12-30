@@ -212,7 +212,8 @@ func _reserve(x: float, y: float):
 	var linked: int = g._network(app.me).towns.size()
 	var extra := cap - 5 - linked
 	var capacity: String = L.t("army.capacity") % [linked, extra] if extra else L.t("army.route")
-	var fields := [[status, L.t("army.recruit") % g.INCOME], [L.t("army.cap") % cap, capacity]]
+	var tip := L.t("muster.free0") if p.u >= cap else L.t("army.recruit") % g.INCOME
+	var fields := [[status, tip], [L.t("army.cap") % cap, capacity]]
 	var bell: int = g.recruits(app.me)
 	if bell:
 		fields.append([L.t("army.bell_in") % (30 - g.s.t % 30), L.t("army.free") % bell])
@@ -379,11 +380,19 @@ func _production():
 			center(cx, y + 99, app.fmt(q.end - g.s.t), 16, app.MINT, app.body, w - 10)
 	y += 130
 	var id := str(line)
-	var title := L.t("muster.primary" if line == Muster.SHIP else "muster.count") % [ready, limit]
+	var reason := Muster.blocker(queue.quantity, ready, limit) if facilities else Muster.OPEN
+	var title := L.t(["muster.reserve", "muster.count", "muster.primary"][line]) % [ready, limit]
+	var hint := "muster.how" + id
 	if not facilities:
 		title = L.t(Muster.Works.NAMES[plant])
+	elif reason == Muster.AT_LIMIT:
+		hint = "muster.free" + id
+	elif reason == Muster.BOOKED:
+		hint = "muster.booked_tip"
+	elif reason == Muster.QUEUE_FULL:
+		hint = "muster.queue_tip"
 	text_at(x + 4, y + 24, title, 21, app.BONE, app.bold, 0, INNER - 8)
-	_caption(Rect2(x + 4, y + 34, INNER - 8, 56), L.t("muster.how" + id), 18, app.LOW, app.body)
+	_caption(Rect2(x + 4, y + 34, INNER - 8, 56), L.t(hint), 18, app.LOW, app.body)
 	y += 120
 	if not facilities:
 		var existing := _inactive_plant(g, f, plant)
@@ -401,10 +410,10 @@ func _production():
 		return
 	var material: int = Muster.FOOD[line] if Muster.FOOD[line] else Muster.WOOD[line]
 	_price(x + 4, y, INNER - 8, Muster.GOLD[line], material, Muster.FOOD[line] > 0, Muster.SECONDS[line])
-	var full: bool = queue.quantity >= mini(limit - ready, Muster.MAX_QUEUE)
-	var poor := not Muster.affordable(player, line)
-	var label := L.t("muster.full" if full else "muster.missing" if poor else "muster.add")
-	btn(Rect2(x, y + 36, 248, 52), "muster_add_" + id, label, not full and not poor, 18, full or poor)
+	var enabled := reason == Muster.OPEN and Muster.affordable(player, line)
+	var label := L.t(["muster.add" if enabled else "muster.missing", "muster.full" + id,
+			"muster.booked", "muster.queue_full"][reason])
+	btn(Rect2(x, y + 36, 248, 52), "muster_add_" + id, label, enabled, 18, not enabled)
 	var auto_label := L.t("muster.loop_on" if queue.repeat else "muster.loop_off")
 	btn(Rect2(x + 258, y + 36, INNER - 258, 52), "muster_auto_" + id, auto_label, queue.repeat, 18)
 	y += 100
@@ -413,9 +422,11 @@ func _production():
 		var status := L.t("muster.queue") % [queue.quantity, time] if time > 0 else L.t("muster.await") % queue.quantity
 		_caption(Rect2(x + 4, y, INNER - 174, 58), status, 18, app.MINT, app.body)
 		btn(Rect2(x + INNER - 154, y + 5, 154, 48), "muster_cancel_" + id, L.t("muster.cancel"), false, 17)
+	elif reason == Muster.AT_LIMIT and line == Muster.SQUAD:
+		btn(Rect2(x, y + 5, INNER, 48), "progress", L.t("muster.expand"), false, 18)
 	else:
-		var hint := L.t("muster.pause" if queue.repeat else "muster.repeat_tip")
-		center(x + INNER * .5, y + 36, hint, 17, app.LOW, app.body, INNER - 8)
+		var note := L.t("muster.pause" if queue.repeat else "muster.repeat_tip")
+		center(x + INNER * .5, y + 36, note, 17, app.LOW, app.body, INNER - 8)
 
 
 func draw(owner):

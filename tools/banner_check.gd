@@ -45,8 +45,10 @@ func check_cache():
 	check(not sea.banners[2] and auto_sheet != null, "Automatic cloth, ordinary profile icon")
 	sea.sync_identity(g)
 	check(sheet == sea._cloth[0] and auto_sheet == sea._cloth[2], "No new textures on camera frames")
-	g.s.colors[2] = 14
+	g.s.colors[2] = Flag.TOTAL - 1
 	sea.sync_identity(g)
+	check(sea.INKS[2] == Flag.tone(143) and sea.markers.has(143) and sea.sprites.has("town143")
+		and sea.sprites.has("house143") and sea.sprites.has("keep143"), "Custom roof, house, keep and map colours")
 	check(sheet == sea._cloth[0] and auto_sheet != sea._cloth[2], "Only recoloured auto cloth rebuilt")
 	g.s.flags[2] = pattern(0, 0)
 	sea.sync_identity(g)

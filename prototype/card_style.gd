@@ -5,7 +5,7 @@ extends RefCounted
 enum { TRAIL, SHORE, DRIFT, SEED, POST, THICKET, BELL, WAGON, GOLD }
 const ORIGIN := Vector2i(46, 54)
 const SIZE := Vector2i(92, 74)
-const HOUSES := [Vector2i(-23, -6), Vector2i(24, -5), Vector2i(-17, 4), Vector2i(17, 5)]
+const HOUSES := [Vector2i(24, -5), Vector2i(-17, 4), Vector2i(17, 5)]
 const FROST := [
 	Color("375776"), Color("4d809d"), Color("79acc3"),
 	Color("a7d6df"), Color("d5f2ed"), Color("fffdee")
@@ -134,6 +134,16 @@ func look_for(sea, f: int) -> Dictionary:
 				theme = route
 				preferred = priority
 	var level := mini(3, sets[theme]) if theme >= 0 else 0
+	# A second tradition works the market district. A single off-path
+	# choice needn't repaint a mature kingdom, but two are always visible.
+	var support := -1
+	for path in scores.size():
+		if path == theme or scores[path] == 0 or (scores[path] == 1 and best >= 6):
+			continue
+		if support < 0 or scores[path] > scores[support] or (
+			scores[path] == scores[support] and hash([f, path, signature[path]]) > hash([f, support, signature[support]])
+		):
+			support = path
 	var white := theme == 0 and level > 0
 	var hint := n.find(maxi(n[0], maxi(n[1], n[2]))) if theme == 0 else -1
 	for route in 3:
@@ -151,6 +161,7 @@ func look_for(sea, f: int) -> Dictionary:
 	paint.merge({"D": ink.darkened(.62), "C": ink.darkened(.19), "H": ink.lerp(BRASS[5], .3)})
 	var look := {
 		"game_id": game_id, "choices": choices, "era": era, "theme": theme, "level": level,
+		"support": support, "motif": posmod(signature[theme] / 8, 3) if theme >= 0 else 0,
 		"n": n, "hint": hint, "paint": paint, "frames": {}, "active": theme >= 0 or era > 0,
 		"winter": level if white else 0, "grove": level if theme == 1 else 0,
 		"assembly": level if theme == 2 else 0
@@ -285,8 +296,9 @@ func _roofs(sea, home: bool, detailed: bool) -> Array:
 	if _tiles.has(key):
 		return _tiles[key]
 	var img := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
-	if detailed:
-		for foot in HOUSES if home else [Vector2i(-12, 2)]:
+	if detailed and home:
+		# Local halls on the left carry their own crown and card colours.
+		for foot in HOUSES:
 			_place(img, _source(sea, "house0"), foot)
 	_place(img, _source(sea, "keep0" if home else "town0"), Vector2i.ZERO)
 	var tiles := []
@@ -311,12 +323,16 @@ func _facade(sea, look: Dictionary, home: bool, detailed: bool) -> Image:
 	var gold := n[GOLD]
 	var regional: bool = look.theme >= 3
 	var rimed: bool = look.theme == 0 and not look.winter
-	if snow or leaves or gold or regional or rimed:
+	if snow or leaves or gold or regional or rimed or look.support >= 0:
 		for tile: Vector4i in _roofs(sea, home, detailed):
 			var shade := tile.z
 			var capped: bool = tile.w <= n[TRAIL] or shade >= 4 or n[SHORE]
 			var color: Color
-			if rimed and (tile.w < 2 or shade >= 4):
+			if look.support >= 0 and tile.w == 0 and shade >= 2:
+				# A thin second glaze along the sun-facing edges of existing
+				# roof tiles. It never turns the entire country into winter.
+				color = PIGMENTS[look.support][mini(5, shade + 1)]
+			elif rimed and (tile.w < 2 or shade >= 4):
 				color = FROST[clampi(shade, 1, 4)]
 			elif snow and capped and not (gold and shade <= 2 and tile.w > 0):
 				color = FROST[mini(5, shade + int(n[SHORE] >= 2))]

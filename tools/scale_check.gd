@@ -120,6 +120,7 @@ func _run():
 	var home: int = _world(Game.World.new())
 	vp.add_child(light)
 	_dimensions()
+	_architecture()
 	_layout(home)
 	if DisplayServer.get_name() == "headless":
 		folder = ""
@@ -160,12 +161,41 @@ func _run():
 	tick = 47.
 	await _shot("growing", center, 8.)
 	check(sea.parish.spots[home].homes == saved_homes, "Growth keeps the same door positions")
+	if "--trades" in OS.get_cmdline_user_args():
+		await _districts(home)
 	tick = 98.
 	await _shot("night", center, 3.5 * 3.)
 	if DisplayServer.get_name() != "headless":
 		await _pixels()
 	print("scale_check checks=", checks, " failures=", failures)
 	quit(1 if failures else 0)
+
+
+func _districts(home: int):
+	var p: Dictionary = game.s.f[0]
+	var plan: Dictionary = sea.parish.spots[home]
+	var old_crop: int = plan.crop
+	var old_biome: int = plan.biome
+	var old_cards: Array = p.cards.duplicate()
+	var before: PackedVector2Array = plan.homes.duplicate()
+	for primary in 8:
+		var second := (primary + 3) % 8
+		p.cards.fill(0)
+		for i in 3:
+			p.cards[primary * 3 + i] = 1
+			p.cards[second * 3 + i] = 1
+		p.cards[primary * 3] += 1
+		p.choices += 7
+		plan.crop = primary % 7
+		plan.biome = primary % 6
+		tick = 36. + .48 * primary
+		await _shot("craft_%d_%d" % [primary, second], sea.sites[home] + Vector2(0, 1), 12.8)
+		check(plan.theme == primary and plan.support == second, "Distinct leading and supporting traditions")
+		check(plan.homes == before, "Traditions keep all resident paths stable")
+	plan.crop = old_crop
+	plan.biome = old_biome
+	p.cards = old_cards
+	p.choices += 1
 
 
 func _shot(label: String, position: Vector2, zoom: float):
@@ -255,6 +285,44 @@ func _dimensions():
 	check(wild.hare[0].get_height() < people.y and wild.stag0[0].get_height() > people.y, "Herd scale")
 	print("World px: adult ", people, " guard ", sprites.person0.get_size(), " cart ", cart.get_size(),
 		" tower ", sprites.tower.get_size(), " keep ", sprites.keep0.get_size())
+
+
+func _architecture():
+	var streets: Dictionary = {}
+	var homes: Dictionary = {}
+	var halls: Dictionary = {}
+	var borough = sea.parish.borough
+	for pattern in sea.parish.YARDS.size():
+		streets[hash(sea.parish._blocks[pattern])] = true
+		for style in borough.MATERIALS.size():
+			var plan := {"pattern": pattern, "style": style, "sets": 0, "theme": -1}
+			for lot in 10:
+				var home: Texture2D = borough.cottage(plan, lot)
+				check(home.get_width() <= Units.LOT.x * 2 and home.get_height() <= Units.LOT.y * 2,
+					"A local house fits its lot")
+				homes[home] = true
+			for era in 8:
+				var hall: Texture2D = borough.hall(plan, era, 3, true)
+				halls[hall] = true
+				check(hall.get_height() < sea.sprites.keep0.get_height(), "Local hall leaves the keep above it")
+			plan.theme = 0
+			plan.sets = 1
+			check(not homes.has(borough.cottage(plan, 3)), "Winter changes local tiles as well as the keep")
+	check(streets.size() == 4 and homes.size() >= 18 and halls.size() >= 30, "Distinct neighbourhoods")
+	print("Plans ", streets.size(), " cottages ", homes.size(), " civic halls ", halls.size())
+	var view = sea.structures
+	view._prepare(sea)
+	var variants := {}
+	for kind in range(1, Game.Works.NAMES.size()):
+		var tex: Texture2D = view.mill_body() if kind == Game.Works.MILL else view._buildings[kind]
+		var id: int = view.Chronicle.SITES.find(kind)
+		var country := {"charters": PackedByteArray([id])}
+		var changed: Texture2D = view._charter_body(kind, tex, country)
+		check(changed != tex and changed == view._charter_body(kind, tex, country), "Active charter reuses the wing")
+		country.charters[0] = id ^ 1
+		check(view._charter_body(kind, tex, country) == tex, "Rival's choice leaves the building intact")
+		variants[hash(changed.get_image().get_data())] = true
+	check(variants.size() == Game.Works.NAMES.size() - 1, "Every civic specialization has a distinct building")
 
 
 func _layout(home: int):

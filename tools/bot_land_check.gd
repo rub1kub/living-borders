@@ -67,17 +67,17 @@ class Survey:
 		var start := Time.get_ticks_usec()
 		super.turn(g, f)
 		tick_us += Time.get_ticks_usec() - start
-		if s.jobs.size() != jobs or s.land_rev != rev or p.u != u0 or g.rng.state != state:
+		if s.jobs.size() != jobs or s.land_rev != rev or g.rng.state != state:
 			errors += 1
 		if n == s.claims.size():
-			if p.g != g0 or p.w != w0:
+			if p.g != g0 or p.w != w0 or p.u != u0:
 				errors += 1
 			return
 		var order = s.claims.back()
 		if s.t == last_time or s.t < 2 * g.INCOME or order.f != f or s.claims.size() != n + 1:
 			errors += 1
 		var q = g.frontier.quote
-		if g.frontier.quotes != quotes + 1 or q.err or q.foreign or q.u or q.g != q.w or q.g <= 0:
+		if g.frontier.quotes != quotes + 1 or q.err or q.foreign or q.u < 1 or p.u != u0 - q.u or p.u < 2 or q.g != q.w or q.g <= 0:
 			errors += 1
 		if p.g < reserve or p.w < reserve + ferry or g0 - p.g != q.g or w0 - p.w != q.w:
 			errors += 1
@@ -132,7 +132,7 @@ func budget():
 		if foreign:
 			g.frontier.place(g.s, q.cells[0], 1)
 			q = g.frontier.preview(g, 0, path)
-			check(not q.err and q.foreign and q.u == 0 and Array(q.cells).all(func(cell): return g.s.land[cell] == 0), "foreign cells excluded")
+			check(not q.err and q.foreign and q.u >= 1 and Array(q.cells).all(func(cell): return g.s.land[cell] == 0), "foreign cells excluded")
 			limit = q.g
 		var before = g.s.f[0].duplicate(true)
 		check(not g.frontier.order(g, 0, path, PackedInt64Array(), limit), "reject civilian order")

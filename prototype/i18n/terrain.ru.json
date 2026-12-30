@@ -1,0 +1,23 @@
+{
+  "atlas.caldera": "Кальдера",
+  "atlas.crossroads": "Пять земель",
+  "atlas.delta": "Дельта",
+  "atlas.fjords": "Фьорды",
+  "atlas.lakes": "Озёрный край",
+  "atlas.landforms": "Рельеф",
+  "atlas.meander": "Змеиный берег",
+  "atlas.necklace": "Ожерелье",
+  "atlas.passes": "Перевалы",
+  "atlas.rift": "Раскол",
+  "atlas.whirlpool": "Водоворот",
+  "terrain.caldera": "Остров посреди\nзамкнутого моря",
+  "terrain.crossroads": "Четыре берега\nи остров в центре",
+  "terrain.delta": "Река расходится\nна три рукава",
+  "terrain.fjords": "Глубокие заливы\nудлиняют путь по суше",
+  "terrain.lakes": "Легче обойти озёра\nвдоль побережья",
+  "terrain.meander": "Извилистый путь\nмежду заливами",
+  "terrain.necklace": "Кольцо островов\nвокруг открытой воды",
+  "terrain.passes": "Два прохода\nмежду скалами",
+  "terrain.rift": "Узкие проливы\nмежду осколками суши",
+  "terrain.whirlpool": "Две косы сходятся\nв центре моря"
+}

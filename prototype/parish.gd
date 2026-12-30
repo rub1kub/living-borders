@@ -15,6 +15,16 @@ const LAYOUT = [
 	Vector2(-23, 10)
 ]
 const WIDTHS = [8, 6, 6, 9, 4, 4, 5]
+# A broad market square, a long wharf and stepped lanes on the hillside.
+# Each pattern keeps a dry fallback if a freely chosen plot is too narrow.
+const YARDS := [
+	LAYOUT,
+	[Vector2(-37, 36), Vector2(37, 34), Vector2(28, 14), Vector2(-30, 14), Vector2(8, 24), Vector2(-12, 39), Vector2(-9, 22)],
+	[Vector2(-43, 16), Vector2(43, 14), Vector2(-22, 17), Vector2(21, 15), Vector2(-4, 15), Vector2(53, 2), Vector2(8, 16)],
+	[Vector2(-40, 22), Vector2(44, 20), Vector2(22, 31), Vector2(7, 16), Vector2(-14, 30), Vector2(36, 6), Vector2(-18, 14)]
+]
+var borough = preload("res://borough.gd").new()
+var trades := preload("res://trades.gd").new()
 # Reserve the actual bends of the roads and the lanes walked by residents.
 # Each bit is one possible centre of a house, expanded for half its footprint.
 const SIDE := 84
@@ -33,7 +43,7 @@ var _houses_by_texture := {}
 var spots = []
 var _offsets: Array[Vector2] = []
 var _extra: Array[Vector2] = []
-var _blocks: Array[Vector2i] = []
+var _blocks := []
 var _routes := {}
 var _revision := -1
 var _works := 0
@@ -98,12 +108,20 @@ func setup(sea):
 		for y in [12, 24, 36, 48, 0, -12]:
 			for x in [0, -14, 14, -28, 28, -42, 42, -56, 56]:
 				_extra.append(Vector2(x, y))
-		for row in range(-4, 5):
-			for col in range(-4, 5):
-				var q := Vector2i(col * 18 + posmod(row * 7, 13) - 6, row * 18)
-				if q.length_squared() < SIDE * SIDE:
-					_blocks.append(q)
-		_blocks.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+		for pattern in YARDS.size():
+			var blocks: Array[Vector2i] = []
+			for row in range(-4, 5):
+				for col in range(-4, 5):
+					var q := Vector2i(col * 18, row * 18)
+					match pattern:
+						0: q.x += posmod(row * 7, 13) - 6
+						1: q += Vector2i(signi(col) * 2, signi(row) * 2)
+						2: q.y += posmod(col * 5, 11) - 5
+						3: q += Vector2i(posmod(row, 2) * 9, -3 * col)
+					if q.length_squared() < SIDE * SIDE:
+						blocks.append(q)
+			blocks.sort_custom(func(a, b): return a.length_squared() < b.length_squared())
+			_blocks.append(blocks)
 
 
 # A freely placed village can straddle several of the original map regions.
@@ -238,7 +256,7 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 	var mask := _streets(sea, p, plan.roads, occupied)
 	var homes := PackedVector2Array()
 	var paths := PackedVector2Array()
-	for step in _blocks:
+	for step: Vector2i in _blocks[plan.pattern]:
 		var center := step + Vector2i(0, posmod(step.x + i, 3) - 1)
 		for shift in SHIFTS:
 			var index: Vector2i = center + shift + Vector2i(SIDE, SIDE)
@@ -351,7 +369,18 @@ func _place(sea, i):
 	if not solid(sea, i, p):
 		p = sea.sites[i].floor()
 	var home: bool = i in sea.map_data.capitals
-	var mirror := -1 if i % 3 == 2 else 1
+	var biome: int = sea.model.biome(i)
+	var style := biome
+	var salt: int = hash(Vector3i(roundi(p.x), roundi(p.y), sea.map_data.seed))
+	var mirror := -1 if salt & 8 else 1
+	var pattern := posmod(salt, YARDS.size())
+	if style == 2 and salt & 16:
+		pattern = 3
+	elif style == 4 and salt & 16:
+		pattern = 2
+	# Crop towns on the same plain need not all use red tiles.
+	if style == 0 and salt & 32:
+		style = 1 if sea.model.is_crop(i) else 4
 	var borders := _borders(sea, i, p)
 	var gate := p + Vector2.DOWN * (6 if home else 4)
 	while gate.y > p.y and not solid(sea, i, gate):
@@ -367,7 +396,7 @@ func _place(sea, i):
 			var height := 46 if tall else 32
 			occupied.append(Rect2(work.pos - Vector2(17, height), Vector2(34, height + 6)))
 	for j in WORK.size():
-		var offset: Vector2 = LAYOUT[j]
+		var offset: Vector2 = YARDS[pattern][j]
 		offset.x *= mirror
 		if home:
 			offset *= Vector2(1.19, 1.1)
@@ -433,6 +462,9 @@ func _place(sea, i):
 			space.append(roomy)
 	order.sort_custom(func(a, b): return marks[a].y < marks[b].y)
 	var plan := {
+		"pattern": pattern, "style": style,
+		"biome": biome, "crop": trades.harvest(sea, marks[0], biome, salt),
+		"square": _dry(sea, p + Vector2(0, 7), Vector2i(16, 7)),
 		"marks": marks, "roads": roads, "order": order, "space": space, "target": -1, "built": 0, "since": 0.
 	}
 	occupied.append(
@@ -511,6 +543,8 @@ func _stock(sea, v, q: Vector2, k: int):
 func _yard_ground(sea, i, plan, stage, v):
 	var worn: bool = stage >= 2
 	var time: float = floorf(tick) if v.alert >= 0 else tick
+	if plan.square and sea.detail >= .82:
+		sea.draw_texture(borough.square(plan.pattern, worn), sea.sites[i].round() + Vector2(-15, 1))
 	for j in 6:
 		var road: PackedVector2Array = plan.roads[j]
 		if road.is_empty() or j == 4 or not plan.marks[j].is_finite():
@@ -519,7 +553,11 @@ func _yard_ground(sea, i, plan, stage, v):
 			sea.draw_polyline(road, Color("9b723f70"), 3. if worn else 2.)
 			sea.draw_polyline(road, Color("e5c78c9e") if worn else Color("dbad6b80"), 1.)
 		if j == 0 and sea.detail >= 1.05:
-			_field(sea, plan.marks[0], H.phase(v, 0, time))
+			var phase: float = H.phase(v, 0, time)
+			if plan.crop == trades.CORN:
+				_field(sea, plan.marks[0], phase)
+			else:
+				trades.field(sea, plan.marks[0], plan.crop, phase, time)
 
 
 # Mark out the footprint, lift beams, then reveal masonry and roofing from
@@ -609,22 +647,28 @@ func _houses(sea, i, plan, stage, back, elapsed):
 		var building: bool = lot >= plan.built and age < 5.
 		if building and age < 0.:
 			continue
-		sea.line(q + Vector2(-6, 1), q + Vector2(7, 1), Color("bb8c55ab"), 2)
-		sea.line(q + Vector2(-6, 0), q + Vector2(6, 0), Color("2834288a"), 2)
+		sea.draw_texture(borough.doorstep(lot + i), q - Vector2(8, 6))
 		var chimney := Vector2.ZERO
 		var kind := 4
-		if stage >= 2 and (lot % 4 == 0 or (stage == 3 and lot % 4 == 1)):
+		var local: bool = (lot / 2 + plan.pattern) % 4 == 0 or lot % 4 == 1
+		if local:
+			kind = 5
+		elif stage >= 2 and (lot % 4 == 0 or (stage == 3 and lot % 4 == 1)):
 			chimney = Vector2(3, -15)
 		else:
-			kind = (lot * 3 + i + lot / 4) % 4
+			kind = (lot * 3 + i + lot / 4 + plan.pattern) % 4
 			if kind in [0, 2]:
 				chimney = Vector2(3 if kind == 0 else -2, -14)
-		var tex: Texture2D = owner if kind == 4 else art["hut" + str(kind)]
-		if plan.sets:
-			tex = sea.card_style.cottage(sea, plan.sets, kind, tex)
-		if not _houses_by_texture.has(tex):
-			_houses_by_texture[tex] = Units.house(tex, kind == 4)
-		tex = _houses_by_texture[tex]
+		var tex: Texture2D
+		if local:
+			tex = borough.cottage(plan, lot)
+		else:
+			tex = owner if kind == 4 else art["hut" + str(kind)]
+			if plan.sets:
+				tex = sea.card_style.cottage(sea, plan.sets, kind, tex)
+			if not _houses_by_texture.has(tex):
+				_houses_by_texture[tex] = Units.house(tex, kind == 4)
+			tex = _houses_by_texture[tex]
 		var rect := Units.bounds(q, tex.get_size())
 		if building:
 			raise_frame(sea, tex, rect, age / 5.)
@@ -635,7 +679,7 @@ func _houses(sea, i, plan, stage, back, elapsed):
 		if dusk > 0. and plan.lit > 0. and lot % 4 != 2:
 			var glow := smoothstep(.04, .72, dusk - fposmod(lot * .33 + i * .17, .34)) * float(plan.lit)
 			if glow > 0.:
-				var window := q + Vector2([2, 3, -3, 3, -4][kind], -5)
+				var window := q + Vector2([2, 3, -3, 3, -4, -3][kind], -5)
 				sea.day._glow(sea, window, 7, glow * .46)
 				sea.draw_rect(Rect2(window, Vector2(1, 2)), Color(1., .85, .47, glow))
 		if quiet and sea.detail >= 1.6 and chimney != Vector2.ZERO and lot % 5 == 0:
@@ -651,7 +695,12 @@ func yard(sea, i, back):
 	var elapsed: float = (floorf(tick) if v.alert >= 0 else tick) - v.born - v.paused
 	if back:
 		var f: int = sea.model.s.who[i]
-		plan.sets = sea.card_style.look_for(sea, f).sets
+		var look: Dictionary = sea.card_style.look_for(sea, f)
+		plan.sets = look.sets
+		plan.theme = look.theme
+		plan.motif = look.motif
+		plan.support = look.support
+		plan.hall = borough.hall(plan, look.era, stage, i == sea.model.capital(f))
 		plan.lit = 1. - smoothstep(.2, 1.8, tick - v.alert) if v.alert >= 0 else (
 			smoothstep(.2, 2.8, tick - v.safe) if v.safe >= 0 else 1.)
 		_grow(plan, stage, v, elapsed)
@@ -688,7 +737,8 @@ func _mark(sea, i: int, j: int, q: Vector2):
 			art.market, Rect2(q - Vector2(8, 5), Vector2(16, 5)), Rect2(0, 8, 19, 6)
 		)
 	else:
-		img(sea, WORK[j], q)
+		if not trades.worksite(sea, spots[i], j, q, v, tick):
+			img(sea, WORK[j], q)
 		if j == 3 and dusk > 0.:
 			sea.day._glow(sea, q - Vector2(0, 5), 12, .53 * dusk * spots[i].lit)
 	if sea.detail >= 1.5 and j < 2:
@@ -757,6 +807,9 @@ func _residents(sea, i, plan, v):
 		var skin: int = RETURNING[role] if loaded else OUTBOUND[role]
 		var step := int(tick * (8 if alarm or role == 4 else 5) + h) % 2 if moving else 0
 		var action := role if busy else 6 if loaded and role == 5 else -1
+		if loaded and role == 0 and plan.crop != trades.CORN:
+			skin = OUTBOUND[role]
+			action = 7
 		actors.append([pt, skin, step, face_left, i, h, action])
 
 
@@ -765,6 +818,8 @@ func _hands(sea, unit):
 	var side := -1 if unit[3] else 1
 	var beat: float = fposmod(tick * 1.3 + unit[5] * .17, 1.)
 	var hand: Vector2 = unit[0] + Vector2(side * 2, -2)
+	if (action < 4 or action == 7) and trades.hands(sea, spots[unit[4]], action, beat, side, hand):
+		return
 	match action:
 		0, 1, 2, 3:
 			var end := hand + Vector2(side, roundf(sin(beat * TAU)))

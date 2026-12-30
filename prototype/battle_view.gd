@@ -74,6 +74,7 @@ var _wagons := {}
 var _figures := {}
 var _fields := {}
 var _guides := {}
+var _watch := preload("res://front_watch.gd").new()
 var _world := 0
 var _incoming := {}
 var _district_key := []
@@ -86,6 +87,8 @@ var _district := PackedInt32Array()
 func preview(sea) -> PackedInt32Array:
 	var a = sea.app
 	var selection: PackedInt32Array = a.claim_preview
+	if a.get("orders") != null and a.orders.hover.has("points") and not a.drag:
+		return a.orders.hover.q.cells
 	var i: int = sea.active
 	var dragging: bool = i >= 0 and a.get("march") != null and a.march.target == i
 	if dragging:
@@ -350,6 +353,7 @@ func routes(sea) -> void:
 		_world = game.get_instance_id()
 		_incoming.clear()
 		_fields.clear()
+	_watch.draw(sea, self)
 	var mine: int = sea.app.me
 	var focus := []
 	for job in game.s.jobs:
@@ -619,6 +623,16 @@ func _layout(sea, j, home: Vector2, owner: int) -> Dictionary:
 		if score < best:
 			center = p
 			best = score
+	# A dry approach stops on the defending district's edge. Keep the
+	# harbour layout for crossings and the gate for cramped roads.
+	var border := _watch.contact(sea, route, j.a, owner)
+	if border.is_finite() and origin.distance_to(border) > 41. and home.distance_to(border) > edge:
+		var face := border.direction_to(home)
+		var line := Vector2(signf(face.x) if absf(face.x) > .16 else -side, clampf(face.y * .8, -.62, .62))
+		if not sea._water(Vector2i(border - line * 17.)) and not sea._water(Vector2i(border + line * 17.)):
+			center = border
+			axis = line
+			side = -line.x
 	# The gate is on the near side of the building, not at the front line.
 	# End the march upstream of the encounter. Walking all the way to 26px
 	# first made the attackers run *backwards* to reach the first exchange.
@@ -699,11 +713,13 @@ func paint(sea, j) -> void:
 	if marching:
 		if not sea.visible_world.intersects(route.bounds):
 			return
-	elif not sea.visible_world.has_point(home):
+	elif not sea.visible_world.intersects(route.bounds):
 		return
 	var owner: int = sea.model.s.who[j.b]
 	var field := _battlefield(sea, j, home, owner, marching)
 	var stage := _stage(sea, j, field)
+	if not marching and not sea.visible_world.grow(48. * stage.unit).has_point(stage.center) and not sea.visible_world.has_point(home):
+		return
 	var frame := Frame.new()
 	frame.unit = stage.unit
 	frame.tiny = stage.tiny

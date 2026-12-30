@@ -17,7 +17,6 @@ var tiles := PackedByteArray()
 var spots := []
 var capitals := []
 var deployment = Deployment.new()
-var solo_site := -1
 var beacon := false
 var team_choice := 0
 const MODES := ["teams.ffa", "teams.two", "teams.coop"]
@@ -70,8 +69,6 @@ func select(
 	places: Array = [],
 	planned = null
 ):
-	if kind != key or seed_value != map_seed or tiles != canvas:
-		solo_site = -1
 	kind = key
 	seed_value = map_seed
 	density = amount
@@ -82,8 +79,6 @@ func select(
 
 
 func _resize(new_scale: int, places: Array = [], planned = null):
-	if size_scale != new_scale:
-		solo_site = -1
 	size_scale = new_scale
 	var limit := Rules.capacity(size_scale)
 	players = clampi(_preferred_players, 2, limit)
@@ -111,8 +106,6 @@ func team_mode() -> int:
 
 func _starts():
 	capitals = plan.pick(total())
-	if not online and solo_site not in capitals:
-		solo_site = -1
 	var classic := kind == "classic" and size_scale == 1
 	deployment.setup(spots, capitals, size_scale, PackedByteArray() if classic else tiles)
 	_failure = "" if capitals.size() == total() else "atlas.need_land"
@@ -129,14 +122,6 @@ func handle(app, key: String):
 	if key in ["difficulty_easy", "difficulty_normal"]:
 		if not online:
 			app.set_option("gentle_bots", key == "difficulty_easy")
-		return
-	if not online and key.begins_with("deploy_"):
-		if key == "deploy_auto":
-			solo_site = -1
-		elif key.substr(7).is_valid_int():
-			var slot := int(key.substr(7))
-			if slot >= 0 and slot < capitals.size():
-				solo_site = capitals[slot]
 		return
 	if key.begins_with("world_size_"):
 		var value := int(key.trim_prefix("world_size_"))
@@ -281,10 +266,7 @@ func _finish(app, result):
 
 
 func _start(app, world, ready_image):
-	# A cached world may have been deployed differently in its last match.
-	# Restore the balanced order before another host exports it.
-	var slot := capitals.find(solo_site)
-	world.capitals = capitals.duplicate() if online or slot < 0 else Deployment.arranged(capitals, PackedInt32Array([slot]))
+	world.capitals = capitals.duplicate()
 	app.chosen_world = world
 	_last_key = _draft_key
 	_last_world = weakref(world)
@@ -305,6 +287,8 @@ func _start(app, world, ready_image):
 		app.game.planner.gentle = app.options.gentle_bots
 		app.running = true
 		app.close_menu()
+		if app.net.placement.enabled():
+			app.net.placement.begin(app)
 
 
 func _stepper(a, x, y, key, title, count, minimum, maximum):
@@ -339,17 +323,11 @@ func draw(a):
 	a.profile.draw(a, _ui.box(Rect2(end - 364, y + 19, 232, 46)), false, _ui.scale)
 	_ui.btn(Rect2(end - 114, y + 19, 114, 46), "esc", L.t("menu.back"), false, 18)
 	_ui.draw_line(Vector2(x, y + 84), Vector2(end, y + 84), a.LINE)
-	# Map and size stay together. A solo click moves your actual starting
-	# capital. Online players pick their own homeland in the shared lobby.
 	var preview := Rect2(x, y + 171, 490, 280)
 	_ui.text_at(x, y + 137, _ui.fit_name(map_title(), a.head, 25, 296), 25, a.BONE, a.head, 0, 296)
 	_ui.btn(Rect2(x + 306, y + 105, 184, 46), "atlas", L.t("room.change_map"), false, 18)
-	var picks := PackedInt32Array([capitals.find(solo_site)])
-	var color = a.options.get("color", -1)
-	var index: int = color if color is int and color >= 0 and color < Deployment.Heraldry.COUNT else 0
-	deployment.draw_map(_ui, preview, beacon, picks, -1 if online else 0, not online, PackedInt32Array([index]))
-	if online:
-		_ui.target(preview, "atlas")
+	deployment.draw_map(_ui, preview, beacon)
+	_ui.target(preview, "atlas")
 	var selection := L.t("room.sites") % Rules.towns(size_scale)
 	var helper := L.t("deployment.online_hint" if online else "room.size")
 	_ui.text_at(x, y + 484, helper, 17, a.LOW if online else a.BONE, a.body if online else a.bold, 0, 310)
@@ -408,13 +386,7 @@ func draw(a):
 		else:
 			_ui.text_at(x, y + 601, L.t("deployment.lan"), 18, a.LOW, a.body, 0, 490)
 	else:
-		var slot := picks[0]
-		var label_y := y + (586 if slot < 0 else 601)
-		_ui.text_at(x, label_y, L.t("deployment.yours") % (maxi(0, slot) + 1), 19, a.GOLD, a.bold, 0, 317)
-		if slot < 0:
-			_ui.text_at(x, y + 612, L.t("deployment.solo_hint"), 17, a.LOW, a.body, 0, 490)
-		else:
-			_ui.btn(Rect2(x + 331, y + 572, 159, 47), "deploy_auto", L.t("deployment.auto"), false, 17)
+		_ui.text_at(x, y + 602, L.t("deployment.online_hint"), 18, a.LOW, a.body, 0, 490)
 	var finishing := worker != null and (not _cancelled or _draft_key != _key())
 	var caption := L.t("room.cancelling" if finishing else "menu.host_a_lobby" if online else "menu.start_match")
 	_ui.btn(Rect2(rx, y + 570, 436, 51), "host" if online else "play_solo", caption,

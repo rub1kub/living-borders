@@ -179,10 +179,63 @@ const PAINTINGS := [
 	["gate toll", "stall house", "counter gem"],
 	["bench milk", "yard loft", "forge spirit"],
 	["bench gear", "mine pump", "yard lift"],
-	["meadow deer", "meadow road", "tent clan"]
+	["meadow deer", "meadow road", "tent clan"],
+	["drift first", "shore house", "barge craft/market coin"],
+	["garden seed", "fence woven", "grove path"],
+	["gate guard", "tower alarm", "camp flags"],
+	["wharf coin", "wharf flags", "barge craft/hut0 gull"],
+	["desk seal", "counter chest", "yard shed"],
+	["ritual knot", "ritual mirror", "ritual dream"],
+	["bench bowl", "yard bricks", "bench jug"],
+	["campus boundary", "bench sack", "herd horse"],
+	["frost cottage", "sky eclipse", "frost lantern"],
+	["garden apple", "river path", "farm wheat"],
+	["cart ox", "camp army", "rider banner"],
+	["tower fire", "barge beams craft/logs", "river gate"],
+	["counter spices", "stall barrel", "cart cloth"],
+	["ritual hearth", "portal gate", "gate frost"],
+	["bench loom", "wharf cloth", "stall cloth"],
+	["bench rope", "herd deer", "tent fire"],
+	["drift rock", "altar glass", "frost trail"],
+	["meadow wheat", "garden lineage", "grove hive"],
+	["campus yard", "gate oak", "desk science"],
+	["desk chart", "shore flag", "barge craft/stack leaf"],
+	["counter book", "river log", "yard beams"],
+	["bench pendulum", "ritual bridge", "ritual rain"],
+	["mine lift", "river bridge", "gate hall"],
+	["desk map", "tent clan", "campus fair"],
+	["tower frost", "sled cargo", "drift tribute"],
+	["grove cottage", "grove lantern", "bench herbs"],
+	["forge nails", "oven service", "meadow road"],
+	["tower alarm", "barge grain wheat", "barge mail scroll"],
+	["stall grain", "oven bakery", "camp drum"],
+	["garden runes", "altar disc", "mound ember"],
+	["dunes post", "rider mail", "herd relay"],
+	["bench milk", "rider cloth", "stall sack"],
+	["farm winter", "drift melt", "sled wood"],
+	["grove nuts", "grove path", "grove ranger"],
+	["gate tower", "tower stone", "camp line"],
+	["shore stilt", "wharf diver", "ship black"],
+	["counter mint", "desk purse", "forge bowl"],
+	["ritual twins", "altar diplomacy", "desk scroll"],
+	["forge fire", "tower alarm", "camp bell"],
+	["meadow deer", "barge ford ox", "herd ox"],
+	["gate frost", "altar book", "drift seal"],
+	["garden willow", "stall grapes", "river jug"],
+	["grove army", "camp flags", "cart jug"],
+	["river stilt", "wharf crew", "ship ice"],
+	["desk charter", "shore buoy", "wharf chest"],
+	["altar loaf", "altar fire", "ritual circle"],
+	["mill water", "river trough", "bench millstone"],
+	["desk map", "mound stone", "tent snow"]
 ]
 
 const MOTIFS := {
+	"loaf": [
+		".....#######.....", "...##lllllgg##...", "..#wweelgggggo#..", ".#weolggooggggo#.",
+		"#wlolggoggggoogo#", "#goggogggggoggoo#", "#ggggggoggggoooo#", ".#ooooooobboobb#.",
+		"..#############.."
+	],
 	"shell": [
 		".....##..##.....", "..###iw##wi###..", ".#licewllwlecl#.", "#wiiawlewlewciw#",
 		"#iawcawewwacwia#", "#cacciwllwiccac#", ".##avvsddsvva##.", "...##o####o##...",
@@ -917,6 +970,10 @@ static func _table(img: Image, x: int, scene: String, obj: String, p: Array, rng
 		_prop(img, "craft" if obj != "herbs" else "sack", 17, 47)
 		_prop(img, "craft/logs", 101, 47, 2)
 	match obj:
+		"purse":
+			_prop(img, "sack", x - 8, 40, 2)
+			for i in 3:
+				_prop(img, "coin", x + 6 + 8 * i, 44 - i * 4)
 		"millstone":
 			_circle(img, x, 30, 16, PAINT.k)
 			_circle(img, x - 2, 30, 15, PAINT.a)
@@ -1318,6 +1375,13 @@ static func _woods(img: Image, x: int, scene: String, obj: String, p: Array, rng
 		_tree(img, 27, 43, p, rng)
 		_tree(img, 94, 43, p, rng)
 		_bridge(img, 60, 24)
+	elif obj in ["lineage","runes"]:
+		_tree(img, x, 43, p, rng, false, true)
+		if obj == "runes":
+			_prop(img,"rune", x, 39)
+		else:
+			_prop(img,"craft/villager0_0", x + 15, 46, 2)
+			_prop(img,"craft/villager4_0", x + 23, 47)
 	elif obj in ["apple", "willow", "moon", "gate"]:
 		_tree(img, x, 43, p, rng, obj == "willow", obj == "apple")
 		if obj == "moon":
@@ -1357,6 +1421,16 @@ static func _harbor(img: Image, x: int, obj: String, p: Array) -> void:
 			_prop(img, "craft/villager0_0", x, 37)
 	elif obj == "mill":
 		_mill(img, x, obj, true)
+	elif obj == "trough":
+		for j in 7:
+			_bar(img, x - 35 + j * 11, 22 + j * 2, 3, 24 - j * 2, PAINT.t)
+		for j in 72:
+			_bar(img, x - 38 + j, 17 + j / 6, 1, 8, PAINT.b)
+			_bar(img, x - 38 + j, 18 + j / 6, 1, 3, PAINT.i)
+		for j in 5:
+			_bar(img, x + 33 + j, 30 + j, 1, 13, PAINT.c if j % 2 else PAINT.i)
+		_circle(img, x + 36, 44, 10, PAINT.w, .23)
+		_wheel(img, x - 14, 35, 12)
 	elif obj == "cave":
 		for j in range(-36, 70):
 			var y := maxi(5, 10 + int(absf(j + 1) * .42) + j % 4)
@@ -1471,6 +1545,142 @@ static func _prairie(img: Image, x: int, scene: String, obj: String, p: Array, r
 			_prop(img, tool, x, 45, 2)
 
 
+# Shallows and winter leads use flat-bottomed craft. The cargo changes
+# the silhouette above the deck instead of replacing a sail with an emblem.
+static func _shallows(img: Image, scene: String, obj: String, cargo: String, x: int) -> void:
+	if scene == "drift":
+		for j in [Vector3i(-28, 45, 10), Vector3i(27, 36, 9), Vector3i(0, 40, 23)]:
+			var xx: int = x + j.x
+			for k in 6:
+				_circle(img, xx, j.y - k, j.z + k / 2, PAINT.a if k < 2 else PAINT.c, .2)
+			_circle(img, xx, j.y - 6, j.z + 2, PAINT.w, .19)
+		if obj in ["tribute", "seal"]:
+			_prop(img, "chest" if obj == "tribute" else "seal", x, 36, 2)
+		elif obj == "rock":
+			_prop(img, "rune", x, 36, 2)
+		else:
+			_line(img, x + 13, 32, x - 3, 35, PAINT.a)
+			_line(img, x - 3, 35, x, 42, PAINT.v)
+			if obj == "melt":
+				_prop(img, "village/boat", x + 25, 44)
+			else:
+				_prop(img, "wolf", x - 7, 34)
+	elif scene == "wharf":
+		_dock(img, x + 7, 39)
+		_prop(img, "village/boat", x + 23, 44)
+		if obj in ["flags", "cloth"]:
+			for j in 3:
+				var xx := x + 2 - 15 * j
+				_bar(img, xx, 8 + j * 4, 2, 31 - j * 4, PAINT.t)
+				_bar(img, xx + 1, 9 + j * 4, 13, 8, [PAINT.r, PAINT.w, PAINT.g][j])
+				_bar(img, xx + 2, 11 + j * 4, 11, 2, PAINT.a if obj == "cloth" else PAINT.p)
+			if obj == "cloth":
+				_prop(img, "loom", x - 5, 45)
+		elif obj == "crew":
+			for j in 4:
+				_prop(img, "craft/villager%d_0" % j, x - j * 11, 39, 2)
+		elif obj == "diver":
+			_prop(img, "craft/net", x - 10, 39, 2)
+			_prop(img, "shell", x + 8, 50)
+			for y in [40, 37, 32, 28]:
+				_circle(img, x + 8 + y % 4, y, 1, PAINT.i)
+		else:
+			_prop(img, obj, x - 13, 39, 2)
+			_prop(img, "craft/villager3_0", x + 3, 39)
+	else:
+		if obj == "ford":
+			_prop(img, "ox", x, 45, 2)
+			_prop(img, "ox", x + 26, 39)
+			for n in 6:
+				_bar(img, x - 12 + 4 * n, 41 + n % 2, 6, 2, PAINT.i)
+			return
+		for j in 6:
+			_bar(img, x - 30 + j, 37 + j, 61 - j * 2, 1, PAINT.t if j % 3 == 2 else PAINT.d)
+		_prop(img, "craft/villager1_0", x - 20, 37)
+		if obj == "mail":
+			_prop(img, "flag", x - 11, 32)
+		elif obj == "grain":
+			_prop(img, "sack", x - 2, 37, 2)
+		else:
+			_prop(img, obj, x - 1, 37, 2)
+		if cargo != "gull":
+			_prop(img, cargo, x + 16, 37)
+		else:
+			_prop(img, "village/boat", x + 27, 46)
+
+
+static func _ritual(img: Image, x: int, obj: String) -> void:
+	if obj == "rain":
+		for j in 7:
+			var point := Vector2i(12 + 15 * j, 10 + (j * 11) % 27)
+			_line(img, point.x, point.y, point.x + 16, point.y - 14, PAINT.h)
+			_circle(img, point.x, point.y, 2, PAINT.l)
+			_bar(img, point.x, point.y, 1, 1, PAINT.w)
+	elif obj in ["twins", "mirror"]:
+		_circle(img, x, 25, 18, PAINT.g)
+		_circle(img, x, 25, 16, PAINT.v)
+		_circle(img, x, 25, 14, PAINT.c)
+		_prop(img, "craft/villager3_0", x + 4, 36, 2, true)
+		_prop(img, "craft/villager3_0", x - 16, 48, 3)
+		if obj == "mirror":
+			_line(img, x, 16, x - 9, 25, PAINT.w)
+			_prop(img, "rune", x + 15, 45)
+	else:
+		if obj == "bridge":
+			_bridge(img, x, 26)
+		for j in 32:
+			var phase := j * TAU / 32.
+			var dx := roundi(cos(phase) * 24)
+			var dy := roundi(sin(phase * (2 if obj == "knot" else 1)) * (6 if obj == "circle" else 15))
+			if obj == "circle" and j % 4 == 0:
+				_prop(img, "craft/fire1", x + dx, 40 + dy)
+			else:
+				_circle(img, x + dx, 23 + dy, 1 + j % 2, PAINT.h if j % 3 else PAINT.l)
+		if obj != "bridge":
+			_prop(img, {"dream":"star", "hearth":"fire", "knot":"loom", "circle":"rune"}[obj], x, 39, 2)
+
+
+static func _settlers(img: Image, scene: String, obj: String, x: int, p: Array) -> void:
+	match scene:
+		"farm", "fence":
+			_prop(img, "craft/hut2" if obj == "winter" else "craft/hut0", x + 18, 34, 2)
+			for j in 5:
+				var xx := x - 12 + j * 6
+				_line(img, xx, 34, xx + (j - 2) * 8, 51, PAINT.w if obj == "winter" else PAINT.l)
+			for j in 8:
+				_bar(img, x - 30 + j * 8, 32, 2, 13, PAINT.t)
+			for y in [35, 39]:
+				_bar(img, x - 30, y, 59, 2, PAINT.s)
+			_prop(img, "craft/villager0_0", x - 16, 48, 2)
+			if obj == "wheat":
+				_prop(img, "craft/stack", x + 11, 46, 2)
+		"oven":
+			_circle(img, x, 34, 18, PAINT.t)
+			_circle(img, x, 34, 16, PAINT.r)
+			_circle(img, x, 35, 11, PAINT.t)
+			_bar(img, x - 21, 38, 42, 12, PAINT.b)
+			_prop(img, "fire", x, 38)
+			_prop(img, "loaf", x - 16, 45)
+			_prop(img, "army" if obj == "service" else "wheat", x + 18, 45)
+		"herd":
+			for j in 4:
+				_prop(img, "horse" if obj == "relay" else obj, x - 24 + j * 16, 36 + 3 * (j % 2))
+			_prop(img, "craft/villager1_0", x + 21, 48, 2)
+			if obj == "relay":
+				_prop(img, "scroll", x + 9, 45)
+		"mound":
+			for y in range(32, 49):
+				var width := roundi(10 + sqrt(y - 32.) * 7)
+				_bar(img, x - width, y, width * 2, 1, p[6] if y < 36 else p[5])
+			_prop(img, "ember" if obj == "ember" else "rune", x, 34, 2)
+			_prop(img, "craft/villager2_0", x + 19, 45)
+		"campus":
+			for j in 3:
+				_prop(img, {"fair":"craft/market", "yard":"village/tower", "boundary":"post"}[obj], x - 23 + 22 * j, 35, 1)
+			for j in 4:
+				_prop(img, "village/person0" if obj == "yard" else "craft/villager%d_0" % j, x - 18 + j * 12, 47, 2)
+
+
 static func _subject(img: Image, scene: String, obj: String, x: int, p: Array, rng) -> void:
 	match scene:
 		"desk", "bench", "counter":
@@ -1546,9 +1756,17 @@ static func _paint(id: int, path: int) -> Image:
 	if row < 0 or row >= PAINTINGS.size():
 		row = posmod(path - 3, LAND.size())
 	var subjects: PackedStringArray = PAINTINGS[row][id % 3].split(" ")
-	var water := subjects[0] in ["river", "shore", "ship"] or subjects[1] in ["water","saw"]
+	var water := subjects[0] in ["river", "shore", "ship", "drift", "barge", "wharf"] or subjects[1] in ["water","saw"]
 	_bank(img, p, path, water, sun, rng)
 	_circle(img, x, 45, 18, p[5].lerp(p[4], .23), .18)
-	_subject(img, subjects[0], subjects[1], x, p, rng)
+	match subjects[0]:
+		"drift", "wharf", "barge":
+			_shallows(img, subjects[0], subjects[1], subjects[2] if subjects.size() > 2 else "", x)
+		"ritual":
+			_ritual(img, x, subjects[1])
+		"herd", "oven", "fence", "farm", "campus", "mound":
+			_settlers(img, subjects[0], subjects[1], x, p)
+		_:
+			_subject(img, subjects[0], subjects[1], x, p, rng)
 	_fringe(img, p, path, rng)
 	return img

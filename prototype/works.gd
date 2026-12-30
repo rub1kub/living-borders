@@ -342,7 +342,10 @@ static func refresh(g):
 	# or moved, bind it to the nearest supplied town within a reasonable range.
 	var s = g.s
 	for b in s.works:
+		var founder: int = b.f
 		b.f = s.land[g.frontier.grid.index_of(b.pos)] - 1
+		if b.end == s.t and b.f == founder:
+			g.frontier.built(g, b)
 		if b.f < 0:
 			b.home = -1
 			continue
@@ -367,9 +370,9 @@ static func production(g, f: int, result: Array):
 		if b.f != f or b.home < 0 or b.end > g.s.t or not network.linked[b.home]:
 			continue
 		if b.kind == MILL:
-			result[0] += 3 + player.cards[3]
+			result[0] += 3 + player.cards[3] + g.perk(f, "milling")
 		if b.kind == STORE:
-			result[1] += 3 + player.cards[4]
+			result[1] += 3 + player.cards[4] + g.perk(f, "lumber")
 		if b.kind == SHIPYARD:
 			result[0] += 1
 		for k in 2:

@@ -207,6 +207,7 @@ func _init(seed_value = 0, world = null):
 				"era": 0,
 				"tech": 0,
 				"skills": [0, 0, 0],
+				"charters": PackedByteArray(),
 				"naval": 0,
 				"production": Muster.create(),
 				"artillery": 0,
@@ -558,7 +559,8 @@ func pick(f, id):
 
 func income(f, commit := false):
 	var p = s.f[f]
-	var v = [2 + perk(f, "food") + 4 * Works.count(self, f, Works.GRANARY), 2 + perk(f, "wood")]
+	var granaries := Works.count(self, f, Works.GRANARY)
+	var v = [2 + perk(f, "food") + (4 + perk(f, "grain")) * granaries, 2 + perk(f, "wood")]
 	for k in 2:
 		v[k] += floori(float(p.harvest[k] + s.area[f][k]) / frontier.harvest_threshold)
 	for i in _network(f).towns:
@@ -581,15 +583,17 @@ func income(f, commit := false):
 func gold_income(f: int, commit := false) -> int:
 	var gross := 1 + perk(f, "gold")
 	var mines := perk(f, "mine")
+	var markets := perk(f, "exchange")
 	for b in s.works:
 		if b.f != f or b.kind not in [Works.MINE, Works.MARKET] or not Works.operational(self, b):
 			continue
-		gross += 2 if b.kind == Works.MARKET else 3 + mines + (2 if biome(b.home) == 2 else 0)
+		gross += 2 + markets if b.kind == Works.MARKET else 3 + mines + (2 if biome(b.home) == 2 else 0)
 	return Economy.amount(s.f[f], 2, gross, Economy.capacity(self, f).z, commit)
 
 
 func cap(f):
-	return 5 + _network(f).towns.size() + perk(f, "supply") + 2 * Works.count(self, f, Works.BARRACKS)
+	var bunks := 2 + perk(f, "bunks")
+	return 5 + _network(f).towns.size() + perk(f, "supply") + bunks * Works.count(self, f, Works.BARRACKS)
 
 
 func recruits(f: int) -> int:
@@ -611,7 +615,7 @@ func _defence(i: int, fort: int, militia: bool) -> int:
 	v += fort + (perk(f, "fort") if fort > 0 else 0)
 	v += perk(f, "defense")
 	if Works.active(self, i, Works.BATTERY):
-		v += 2
+		v += 2 + perk(f, "redoubt")
 	if not is_crop(i) and i != capital(f):
 		v += s.f[f].cards[5]
 	return v + extra
@@ -1228,6 +1232,7 @@ func tick(bots):
 		if not alive(f):
 			continue
 		var p = s.f[f]
+		var previous_era: int = p.era
 		if s.t % INCOME == 0:
 			Chronicle.advance(self, f)
 			p.gold += gold_income(f, true)
@@ -1244,8 +1249,10 @@ func tick(bots):
 		if s.t % 90 == 0:
 			p.move += p.cards[7]
 		if p.choices:
-			Deck.on_tick(self, f)
+			Deck.on_tick(self, f, p.era - previous_era)
 		Muster.tick(self, f)
 		if f in bots:
+			if Chronicle.pending(p):
+				Chronicle.auto_charter(self, f)
 			planner.turn(self, f)
 			land_planner.turn(self, f)

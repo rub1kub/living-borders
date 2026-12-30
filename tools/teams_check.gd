@@ -165,7 +165,7 @@ func borders(mode: int, ally: int):
 	var q = g.frontier.preview(g, 0, line)
 	if not check(
 		not allied.is_empty() and not enemy.is_empty() and q.cells.size() > 2
-		and q.foreign and q.u == 0 and g.claim(0, line),
+		and q.foreign and q.u >= 1 and g.claim(0, line),
 		"mixed claim includes reachable neutral fields only"
 	):
 		return

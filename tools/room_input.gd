@@ -316,16 +316,9 @@ func _restart_from_title():
 	await key(KEY_ESCAPE)
 	await button("solo")
 	controls_fit("Solo map")
-	await button("deploy_7")
-	check(app.room.solo_site == starts[7] and active("deploy_auto"), "Столицу можно выбрать на мини-карте")
-	await button("deploy_auto")
-	check(app.room.solo_site == -1, "Можно вернуть автоматический выбор")
-	await button("deploy_5")
+	check(not active("deploy_7") and not active("deploy_auto"), "Место выбирают после запуска")
 	app.options.color = 6
 	app.options.flag = "0109".repeat(120)
-	var old = starts[0]
-	starts[0] = starts[5]
-	starts[5] = old
 	if not await launch_match("play_solo"):
 		return
 	var world = app.game.map_data
@@ -340,7 +333,7 @@ func _restart_from_title():
 			and world.kind == "world"
 			and world.scale == 9
 			and world.capitals == starts
-			and app.game.capital(0) == app.room.solo_site
+			and app.game.capital(0) == starts[0] and not app.net.placement.active
 			and app.game.s.who[starts[0]] == 0
 			and world == app.chosen_world
 		),

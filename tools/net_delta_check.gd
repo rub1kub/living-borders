@@ -15,10 +15,11 @@ static func run(game):
 		state.f[0].cards[i] = 1 + i % 8
 	state.f[0].skills = [3, 2, 1]
 	state.f[0].era = 9
+	state.f[0].charters = PackedByteArray([0, 17, 5, 19, 9, 21, 13, 23, 16])
 	state.f[0].gold = 33
 	state.colors[0] = 3
 	state.colors[3] = 0
-	state.flags[0] = "0f03".repeat(120).hex_decode()
+	state.flags[0] = "8f43".repeat(120).hex_decode()
 	state.f[0].hand = [1, 4, 7]
 	state.f[0].pin = 7
 	state.f[0].auto = 1
@@ -35,6 +36,11 @@ static func run(game):
 	assert(public_country.cards == state.f[0].cards and public_country.hand.is_empty())
 	assert(public_country.pin == -1 and public_country.auto == -1 and public_country.draft == 0)
 	assert(public_country.g == 0 and public_country.w == 0 and public_country.u == 0)
+	assert(public_country.charters == state.f[0].charters)
+	for wrong in [17, 24, 255]:
+		var invalid_rule := first.duplicate(true)
+		invalid_rule.f[0].charters[8] = wrong
+		assert(not receiver._restore_update(invalid_rule))
 	assert(public_country.gold == 0 and public_country.skills == [3, 2, 1] and public_country.era == 9)
 	assert(not public_country.has("guard") and not public_country.has("production") and not public_country.has("artillery"))
 	assert(sender._private_update(0).guard)
@@ -46,7 +52,7 @@ static func run(game):
 	wrong_colors.colors[0] = wrong_colors.colors[1]
 	assert(not receiver._restore_update(wrong_colors))
 	var wrong_flag := first.duplicate(true)
-	wrong_flag.flags[0][1] = 16
+	wrong_flag.flags[0][1] = preload("res://heraldry.gd").TOTAL
 	assert(not receiver._restore_update(wrong_flag))
 	var war: int = game.edge(0, 1)
 	assert(Link._valid_wars({war: [0, 1, 50]}, 50, game.seats))

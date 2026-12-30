@@ -106,7 +106,8 @@ func host(app):
 		title = L.t("room.player")
 	code = ""
 	_request({"op": "host", "v": PROTOCOL, "name": title,
-		"map": app.game.map_data.kind, "scale": r.size_scale, "team": r.team_mode(),
+		"map": app.game.map_data.kind,
+		"scale": r.size_scale, "team": r.team_mode(),
 		"limit": r.players, "bots": r.bots, "public": public_room, "beacon": r.beacon})
 	app.open_menu("connecting")
 

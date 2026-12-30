@@ -82,9 +82,9 @@ func navigation():
 	await key(KEY_ESCAPE)
 	await combo(KEY_S)
 	check(app.page == "setup" and not app.running, "Single-player shortcut only opens setup")
-	if check(await focus_button("deploy_1"), "Capital button reachable"):
+	if check(await focus_button("difficulty_normal"), "Bot difficulty reachable"):
 		await combo(KEY_ENTER)
-		check(app.room.solo_site == app.room.capitals[1], "Capital selected without starting a game")
+		check(not app.options.gentle_bots and not app.running, "Difficulty changed without starting a match")
 	await key(KEY_ESCAPE)
 	await combo(KEY_N)
 	check(app.page == "servers" and not app.directory.configured, "Offline room browser")
@@ -141,7 +141,6 @@ func lobby_navigation():
 	link.local_ip = "127.0.0.1"
 	link.player_limit = 2
 	link.humans = 2
-	link.reservations = PackedInt32Array([-1, -1])
 	link.member_names = PackedStringArray(["Host", "Guest"])
 	link._seats = {1: 0, 2: 1}
 	app.open_menu("lobby")

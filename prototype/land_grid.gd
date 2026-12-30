@@ -271,21 +271,18 @@ func touching(cells: PackedInt32Array, land: PackedByteArray, f: int, seed := -1
 	var queue := PackedInt32Array()
 	if cells.is_empty() or land.size() != COUNT or f < 0 or f >= _players:
 		return queue
-	# A town only needs the rows containing its district. Include one
-	# extra row either side for the orthogonal probes in the flood.
-	var first := 0
-	var last := COUNT - 1
-	if seed >= 0:
-		first = COUNT
-		last = -1
-		for idx in cells:
-			if idx >= 0 and idx < COUNT:
-				first = mini(first, idx)
-				last = maxi(last, idx)
-		if first > last:
-			return queue
-		first = maxi(0, first - W)
-		last = mini(COUNT - 1, last + W)
+	# Allocate only the affected rows, including one guard row for the
+	# north/south probes. A moving cursor mustn't clear a whole world.
+	var first := COUNT
+	var last := -1
+	for idx in cells:
+		if idx >= 0 and idx < COUNT:
+			first = mini(first, idx)
+			last = maxi(last, idx)
+	if last < 0:
+		return queue
+	first = maxi(0, first - W)
+	last = mini(COUNT - 1, last + W)
 	var flags := PackedByteArray()
 	flags.resize(last - first + 1)
 	var owner := f + 1

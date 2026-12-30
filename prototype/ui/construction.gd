@@ -203,7 +203,7 @@ func draw_picked(app):
 	app.panel(box, Color("10232af9"), app.LINE, 7)
 	app.target(box, "block")
 	app.sea.structures.icon(app, b.kind, Vector2(x - 41., y + 56.), 52., level)
-	var label := L.t(Works.NAMES[b.kind])
+	var label := Menu.title(b.kind, g, b.f)
 	if fort:
 		label += ["", "  I", "  II", "  III"][level]
 	app.text_at(x, y + 33, label, 23, app.BONE, app.bold, 0, w - 360.)
@@ -213,7 +213,7 @@ func draw_picked(app):
 	var hot: bool = city_link and app.target(Rect2(x, y + 38, room, 37), "alert" + str(b.home))
 	app.draw_rect(Rect2(x, y + 48, 5, 15), flag)
 	app.text_at(x + 15, y + 63, owner, 18, app.BONE if hot or not city_link else app.GOLD, app.body, 0, room - 15.)
-	var effect := Menu.effect(g, b.kind, b.home, level)
+	var effect := Menu.effect(g, b.kind, b.home, level, b.f)
 	app.text_at(x, y + 91, effect, 17, app.LOW, app.body, 0, room)
 	if town:
 		var action := Rect2(right - 165, y + 53, 150, 44)
@@ -557,10 +557,10 @@ func draw(app):
 	var x := b.position.x + 17 * ratio
 	var y := b.position.y
 	var right := b.end.x - (226. if chosen or find else 76.) * ratio
-	var label := Menu.title(kind)
+	var label := Menu.title(kind, app.game, app.me)
 	if source >= 0:
 		label = L.t("plot.move_home" if home else "hud.relocate")
-	var tip := Menu.effect(app.game, kind, offer.get("a", -1)) if source < 0 else L.t("plot.choose")
+	var tip := Menu.effect(app.game, kind, offer.get("a", -1), 1, app.me) if source < 0 else L.t("plot.choose")
 	var msg := _guidance(app, chosen)
 	var edge := right
 	if source < 0:

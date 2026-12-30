@@ -16,13 +16,18 @@ uniform float cell_size;
 uniform float land_step;
 uniform float padding;
 uniform vec2 drift;
-uniform float tide;
+uniform vec2 heading;
+uniform vec3 swell_time;
 uniform float breeze;
 uniform float strength;
 uniform float close_up;
 
 float sample_wave(vec2 p) {
 	return texture(swells, p / vec2(textureSize(swells, 0))).r;
+}
+
+float depth_at(vec2 uv) {
+	return max(0.0, texture(depth_map, uv).r * (255. / 4.) - cell_size * .5);
 }
 
 void fragment() {
@@ -40,7 +45,7 @@ void fragment() {
 		discard;
 	}
 	vec2 depth_uv = (p / cell_size + padding) / vec2(textureSize(depth_map, 0));
-	float d = max(0.0, texture(depth_map, depth_uv).r * (255. / 4.) - cell_size * .5);
+	float d = depth_at(depth_uv);
 	vec2 edge = min(pixel, 1. / TEXTURE_PIXEL_SIZE - pixel);
 	float fade = strength * smoothstep(1., 26., min(edge.x, edge.y));
 
@@ -60,25 +65,37 @@ void fragment() {
 	}
 
 	if (d < 20.) {
-		// Incoming fronts follow the distance gradient. The long swell opens
-		// gaps in the breaker. Small eddies persist as lace after it has passed.
+		// Look upwind along this shore. Offshore depth increases on an exposed
+		// beach, decreases in the lee, and falls again behind a barrier island.
+		vec2 ray = heading / (cell_size * vec2(textureSize(depth_map, 0)));
+		float slope = (depth_at(depth_uv - ray * 8.) - depth_at(depth_uv + ray * 8.)) * .09;
+		float fetch = smoothstep(2., 19., depth_at(depth_uv - ray * 25.));
+		float open = smoothstep(-.5, .85, slope) * (.31 + .69 * fetch);
+		// Refract two incoming wave trains towards the local shore normal.
+		// Distance alone would make every beach on the map break in unison.
+		float along = dot(p, heading);
+		float across = dot(p, vec2(-heading.y, heading.x));
 		float bank = sample_wave(p * .20 + drift * .24);
 		float eddy = sample_wave(p * .73 - drift * .43);
 		float lace = sample_wave(p * 2.47 + drift * .57);
-		float phase = d + tide + (bank - .5) * 11. + (eddy - .5) * 2.7 + (lace - .5);
-		float roll = mod(phase + 5., 12.) - 5.;
+		float group = sin(swell_time.z - along * .045 + across * .033 + bank);
+		float chop = sin(swell_time.y - along * .21 - across * .087 + d * .49);
+		float phase = d * .39 - along * .17 + across * .041 + swell_time.x;
+		float roll = mod((phase + (bank - .5) * 2.9 + .48 * chop + .55 * group +
+			(eddy - .5) * 1.25 + (lace - .5) * .54) * 1.909859 + 5., 12.) - 5.;
 		float shallows = 1. - smoothstep(3., 20., d);
 		float arc = smoothstep(.36, .65, eddy * .55 + swell * .45);
-		float lift = shallows * smoothstep(0., 2.5, d) * (.74 + .26 * breeze) * (.34 + arc * .66);
+		float lift = shallows * smoothstep(0., 2.5, d) * (.84 + .24 * breeze) * (.42 + arc * .58);
+		lift *= (.14 + 1.05 * open) * (.71 + .29 * group);
 		float face = 1. - smoothstep(.0, 2.25, abs(roll + 1.15));
 		float lip = 1. - smoothstep(.20, 1.16, abs(roll));
 		float trail = smoothstep(.08, .85, roll) * (1. - smoothstep(.85, 3.85, roll));
 		float bubbles = smoothstep(.48, .75, lace);
-		sea = mix(sea, vec4(.13, .58, .55, 1.), shallows * (.13 + .18 * bank));
+		sea = mix(sea, vec4(.13, .58, .55, 1.), shallows * (.14 + .19 * bank));
 		sea = mix(sea, vec4(.04, .26, .33, 1.), face * lift * .32);
 		sea = mix(sea, vec4(.38, .79, .71, 1.), (trail * .56 + lip) * lift * .52);
 		float foam = lift * (lip * (.26 + .32 * arc + .19 * bubbles) + trail * bubbles * .57);
-		sea = mix(sea, vec4(.87, .96, .84, 1.), foam);
+		sea = mix(sea, vec4(.87, .96, .84, 1.), min(.94, foam));
 	}
 	COLOR = sea * fade;
 }
@@ -179,7 +196,11 @@ func sync(sea, origin_px: Vector2):
 	var wind := absf(Weather.wind(t, seed_value)) if sea.app.options.get("weather", true) else .42
 	var drift := Vector2(side * t * 1.12, t * .29) + Vector2.ONE * posmod(seed_value, 192)
 	_paint.set_shader_parameter("drift", drift)
-	_paint.set_shader_parameter("tide", fposmod(t * 2.65 + .47 * sin(t * .74), 12.))
+	# Roll each clock at its own complete turn, never the spatial field.
+	var angle := .31 + .47 * sin(posmod(seed_value, 251) * .7)
+	_paint.set_shader_parameter("heading", Vector2(side * cos(angle), sin(angle)))
+	_paint.set_shader_parameter("swell_time", Vector3(fposmod(t * 1.21, TAU),
+		fposmod(t * 1.77, TAU), fposmod(t * .34, TAU)))
 	_paint.set_shader_parameter("breeze", wind)
 	_paint.set_shader_parameter("strength", fade * (1. - .0036 * sea.app.options.soft))
 	_paint.set_shader_parameter("close_up", smoothstep(.85, 2.15, sea.detail))

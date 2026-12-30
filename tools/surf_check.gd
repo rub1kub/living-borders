@@ -142,8 +142,36 @@ func pixels(center: Vector2i):
 	options.life = false
 	check(alpha_sum(await frame(view, corner, 42.)) == 0, "no residual animation")
 	options.life = true
+	if sea.classic:
+		await exposure(view)
 	sea.surf.reparent(sea, false)
 	view.queue_free()
+
+
+# Two parallel beaches of the same island. Even with the same water colour,
+# depth profile and weather the upwind shore must receive more breakers.
+func exposure(view: SubViewport):
+	var surf := sea.surf
+	var coast := Image.create(108, 64, false, Image.FORMAT_R8)
+	coast.fill_rect(Rect2i(43, 0, 22, 64), Color.WHITE)
+	var ocean := Image.create(324, 192, false, Image.FORMAT_RGB8)
+	ocean.fill(Color("1b485b"))
+	surf.texture = ImageTexture.create_from_image(ocean)
+	surf._paint.set_shader_parameter("land", ImageTexture.create_from_image(coast))
+	surf._paint.set_shader_parameter("land_step", 3.)
+	surf._paint.set_shader_parameter("depth_map", ImageTexture.create_from_image(Surf._depth(coast, 3)))
+	sea.detail = 3.
+	var wind := sea.Wind.direction(sea.map_data.seed)
+	var west := 0
+	var east := 0
+	for n in 14:
+		var img := await frame(view, Vector2i(-150, -150), 5. + n * .72)
+		for y in range(24, 168):
+			for x in range(2, 13):
+				west += int(img.get_pixel(129 - x, y).a8 > 96)
+				east += int(img.get_pixel(195 + x, y).a8 > 96)
+	print("Foam west/east ", west, " / ", east, " wind ", wind)
+	check(west > east * 2 if wind > 0. else east > west * 2, "Windward shore breaks more than the lee")
 
 
 func run():

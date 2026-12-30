@@ -12,6 +12,13 @@ func customize():
 		return
 	await click(editor.field.get_rect().get_center())
 	await type_name("Север")
+	await button("more_color")
+	await button("color_143")
+	check(editor._color == 143, "Choose an extended country tint")
+	await button("more_ink")
+	await capture_frame("custom_palette")
+	await button("ink_92")
+	check(editor._ink == 92 and not editor._expanded, "Choose an extended paint")
 	await button("color_11")
 	await button("flag_fill")
 	await button("ink_3")

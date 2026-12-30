@@ -4,7 +4,8 @@ extends RefCounted
 const WIDTH := 20
 const HEIGHT := 12
 const SIZE := WIDTH * HEIGHT
-const COUNT := 16
+const COUNT := 16 # seat count and original swatches
+const TOTAL := COUNT + 16 * 8
 const FRAMES := 16
 const FRAME := Vector2i(WIDTH + 2, HEIGHT + 6)
 const HEM := Color("17212c")
@@ -22,6 +23,23 @@ const PALETTE := [
 ]
 
 
+# The original sixteen indices stay stable in saved profiles. Eight rows
+# follow, with greys in the first column and fifteen evenly spaced hues.
+static func tone(index: int, nation := true) -> Color:
+	if index < COUNT:
+		return PALETTE[index] if nation else PAINTS[index]
+	var col := index % 16
+	var row := (index - COUNT) / 16
+	if col == 0:
+		var grey := lerpf(.95, .38 if nation else .09, row / 7.)
+		return Color(grey, grey, grey)
+	var sat: float = [.21, .39, .59, .77, .90, .84, .80, .74][row]
+	var value: float = [.99, .98, .98, .96, .88, .73, .56, .34][row]
+	var tint := Color.from_hsv(float(col - 1) / 15., sat, value)
+	# Country outlines and names must stay legible over dark terrain.
+	return tint.lerp(Color.WHITE, clampf((.48 - tint.get_luminance()) * .78, 0., .35)) if nation else tint
+
+
 static func valid_flag(bytes: Variant) -> bool:
 	if not bytes is PackedByteArray:
 		return false
@@ -30,7 +48,7 @@ static func valid_flag(bytes: Variant) -> bool:
 	if bytes.size() != SIZE:
 		return false
 	for index in bytes:
-		if index >= COUNT:
+		if index >= TOTAL:
 			return false
 	return true
 
@@ -38,10 +56,10 @@ static func valid_flag(bytes: Variant) -> bool:
 static func decode(hex: String) -> PackedByteArray:
 	if hex.length() != SIZE * 2:
 		return PackedByteArray()
-	for i in range(0, hex.length(), 2):
-		if hex[i] != "0" or hex[i + 1] not in "0123456789abcdefABCDEF":
-			return PackedByteArray()
-	return hex.hex_decode()
+	if not hex.is_valid_hex_number(false) or hex[0] in ["+", "-"]:
+		return PackedByteArray()
+	var pixels := hex.hex_decode()
+	return pixels if valid_flag(pixels) else PackedByteArray()
 
 
 static func texture(bytes: PackedByteArray) -> ImageTexture:
@@ -49,7 +67,7 @@ static func texture(bytes: PackedByteArray) -> ImageTexture:
 		return null
 	var image := Image.create(WIDTH, HEIGHT, false, Image.FORMAT_RGBA8)
 	for index in SIZE:
-		image.set_pixel(index % WIDTH, index / WIDTH, PAINTS[bytes[index]])
+		image.set_pixel(index % WIDTH, index / WIDTH, tone(bytes[index], false))
 	return ImageTexture.create_from_image(image)
 
 
@@ -61,7 +79,7 @@ static func cloth(bytes: PackedByteArray, ink: Color, crest: Array, side: int) -
 	for y in HEIGHT:
 		for x in WIDTH:
 			if custom:
-				face.append(PAINTS[bytes[y * WIDTH + x]])
+				face.append(tone(bytes[y * WIDTH + x], false))
 			elif x >= 5 and x < 15 and y >= 1 and y < 11 and crest[(y - 1) / 2] & (16 >> ((x - 5) / 2)):
 				face.append(ink.darkened(.73))
 			elif mini(x, WIDTH - x - 1) * 3 + absi(2 * y - HEIGHT + 1) <= 10:
@@ -93,7 +111,7 @@ static func preferences(options: Variant) -> Dictionary:
 	var color = saved.get("color")
 	var flag = saved.get("flag")
 	return {
-		"color": color if color is int and color >= 0 and color < COUNT else -1,
+		"color": color if color is int and color >= 0 and color < TOTAL else -1,
 		"flag": decode(flag) if flag is String else PackedByteArray()
 	}
 
@@ -104,19 +122,19 @@ static func valid(colors: Variant, flags: Variant, seats: int) -> bool:
 		or colors.size() != seats or flags.size() != seats
 	):
 		return false
-	var seen := 0
+	var seen := {}
 	for i in seats:
 		var index: int = colors[i]
-		if index < 0 or index >= COUNT or (seen & (1 << index)) != 0 or not valid_flag(flags[i]):
+		if index < 0 or index >= TOTAL or seen.has(index) or not valid_flag(flags[i]):
 			return false
-		seen |= 1 << index
+		seen[index] = true
 	return true
 
 
 static func available(colors: PackedInt32Array, seat: int, color: int) -> bool:
 	if color == -1:
 		return true
-	if color < 0 or color >= COUNT:
+	if color < 0 or color >= TOTAL:
 		return false
 	var owner := colors.find(color)
 	return owner == -1 or owner == seat
@@ -136,18 +154,18 @@ static func choose(colors: PackedInt32Array, seat: int, wanted := -1) -> int:
 # Swap out a bot's default colour when requested by a person. Keeping the
 # full palette lets other game screens draw all 16 seats even in small games.
 static func order(colors: PackedInt32Array) -> PackedInt32Array:
-	var assigned := PackedInt32Array(range(COUNT))
+	var assigned := PackedInt32Array(range(TOTAL))
 	for i in colors.size():
 		var other := assigned.find(colors[i])
 		assigned[other] = assigned[i]
 		assigned[i] = colors[i]
-	return assigned
+	return assigned.slice(0, COUNT)
 
 
 static func inks(colors: PackedInt32Array) -> Array:
 	var values := []
 	for index in order(colors):
-		values.append(PALETTE[index])
+		values.append(tone(index))
 	return values
 
 

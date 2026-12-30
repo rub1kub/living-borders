@@ -6,7 +6,6 @@ const Rules = preload("res://match_rules.gd")
 const ROWS := 5
 const ROW_HEIGHT := 76
 const RULE := Color("394e4c")
-const Deployment = preload("res://deployment.gd")
 const Heraldry = preload("res://heraldry.gd")
 const VISIBLE := 6
 var offset: int = 0
@@ -157,13 +156,8 @@ func handle_lobby(app, key: String) -> bool:
 				net.remove_guest(_remove)
 			_remove = -1
 			_manage = false
-		"deploy_auto":
-			net.choose_capital(-1)
 		_:
-			if key.begins_with("deploy_") and key.substr(7).is_valid_int():
-				if not net.choose_capital(int(key.substr(7))):
-					app.toast(L.t("deployment.busy"))
-			elif key.begins_with("remove_") and net.mode == net.HOST:
+			if key.begins_with("remove_") and net.mode == net.HOST:
 				var id := int(key.trim_prefix("remove_"))
 				if id > 1 and id in net._seats:
 					_remove = id
@@ -231,23 +225,21 @@ func draw_lobby(app):
 	if steam:
 		_ui.btn(Rect2(end - 108, y + 26, 108, 49), "steam_invite", "Steam", false, 19, disabled)
 	_ui.draw_line(Vector2(x, y + 100), Vector2(end, y + 100), app.LINE)
-	var title: String = net.map_name if net.map_name else _map_title(net.map_kind)
-	_ui.text_at(x, y + 140, _ui.fit_name(title, app.head, 24, 292), 24, app.BONE, app.head, 0, 292)
+	# Built-in titles fit the width-adjusted text control. Reserve ellipsis
+	# for unbounded player-authored labels only.
+	var title: String = _ui.fit_name(net.map_name, app.head, 24, 292) if net.map_name else _map_title(net.map_kind)
+	_ui.text_at(x, y + 140, title, 24, app.BONE, app.head, 0, 292)
 	var goal := L.t("hud.beacon" if net.beacon else "room.capitals")
 	var subtitle := L.t(Rules.NAMES[net.map_scale]) + "  ·  " + goal
 	_ui.text_at(x + 560, y + 139, subtitle, 17, app.LOW, app.body, 2, 264)
 	var preview := Rect2(x, y + 160, 560, 320)
-	net.deployment.draw_map(_ui, preview, net.beacon, net.reservations, app.me, not net.preparing, net.member_colors)
+	net.deployment.draw_map(_ui, preview, net.beacon)
 	_roster(app, end - 400, y, host)
-	if not net.preparing and app.me < net.reservations.size():
-		var pick: int = net.reservations[app.me]
-		var slots := Deployment.order(net.reservations, net.player_limit + net.bot_count)
-		var label := L.t("deployment.auto_start" if pick < 0 else "deployment.yours") % (slots[app.me] + 1)
-		_ui.text_at(x, y + 526, label, 19, app.GOLD, app.bold, 0, 205)
-		if pick < 0:
-			_ui.text_at(x + 560, y + 526, L.t("deployment.pick"), 17, app.BONE, app.body, 2, 345)
-		else:
-			_ui.btn(Rect2(x + 380, y + 494, 180, 44), "deploy_auto", L.t("deployment.release"), false, 17)
+	if net.map_kind in app.room.World.LANDFORMS:
+		_ui.text_at(x, y + 508, L.t("terrain." + net.map_kind).replace("\n", " "), 18, app.BONE, app.body, 0, 555)
+		_ui.text_at(x, y + 533, L.t("deployment.online_hint"), 17, app.LOW, app.body, 0, 555)
+	else:
+		_ui.text_at(x, y + 526, L.t("deployment.online_hint"), 18, app.LOW, app.body, 0, 555)
 	_footer(app, x, y, end, host)
 
 
@@ -275,7 +267,6 @@ func _roster(app, x: float, y: float, host: bool):
 	else:
 		var bots: int = net.player_limit + net.bot_count - net.humans
 		_ui.text_at(x + 400, y + 139, L.t("deployment.start_bots") % bots, 17, app.LOW, app.body, 2, 184)
-	var slots := Deployment.order(net.reservations, net.player_limit + net.bot_count)
 	var bottom := mini(net.member_names.size(), _first + VISIBLE)
 	var draw_flags: bool = net.member_flags.size() >= bottom and net.member_flags.any(
 		func(pixels: PackedByteArray): return not pixels.is_empty())
@@ -294,9 +285,9 @@ func _roster(app, x: float, y: float, host: bool):
 			var fill := Color("483332") if chosen else Color("2c3e42") if hover else Color("213a3e")
 			_ui.panel(row, fill, app.RED if chosen else RULE, 4, false)
 		var pt := Vector2(x + 20, top + 25)
-		var tint: Color = Heraldry.PALETTE[net.member_colors[i]] if i < net.member_colors.size() else Heraldry.PALETTE[i]
+		var tint: Color = Heraldry.tone(net.member_colors[i]) if i < net.member_colors.size() else Heraldry.PALETTE[i]
 		_ui.draw_circle(pt, 15, tint, true, -1., true)
-		_ui.center(pt.x, pt.y + 6, str(slots[i] + 1), 17, app.DARK, app.bold, 25)
+		_ui.center(pt.x, pt.y + 6, str(i + 1), 17, app.DARK, app.bold, 25)
 		var role := L.t("deployment.you" if mine else "servers.host") if mine or i == 0 else ""
 		if net.team_mode == app.Game.TWO_TEAMS:
 			role = L.t("deployment.side") % (1 + i % 2)

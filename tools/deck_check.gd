@@ -5,7 +5,7 @@ const Deck = preload("res://deck.gd")
 const L = preload("res://i18n/catalog.gd")
 const REGULAR := [
 	"mill", "store", "walled", "harbor", "pit", "market", "barracks",
-	"battery", "academy", "granary", "field", "forest", "bridge"
+	"battery", "academy", "granary", "field", "forest", "bridge", "calm", "both", "bread"
 ]
 const WALLET := ["food", "wood", "gold", "moves", "squads", "freeze"]
 var card_count := Deck.CARDS.size()
@@ -22,7 +22,7 @@ func expect(ok: bool, label: String) -> bool:
 
 
 func catalog(g) -> bool:
-	if not expect(card_count >= 216 and card_count == 3 * set_count and set_count == Deck.BONUSES.size(), "catalog shape"):
+	if not expect(card_count >= 360 and card_count == 3 * set_count and set_count == Deck.BONUSES.size(), "catalog shape"):
 		return false
 	for locale in ["ru", "en"]:
 		L.select(locale)
@@ -251,7 +251,7 @@ func payout(g, id: int, info: Array, n: int, event: String) -> bool:
 				var side := 0 if event in ["capture", "rout"] else 1
 				p.reports = [{"time": s.t, "attacker": side, "defender": 1 - side, "won": event in ["capture", "lost"]}]
 				tags.append("battle")
-		Deck.on_tick(g, 0)
+		Deck.on_tick(g, 0, int(event == "age"))
 	if event == "pick":
 		tags.append("take")
 	var expected := before.duplicate()
@@ -323,7 +323,7 @@ func audit(g) -> bool:
 				p.choices += 1
 				if not passives(g, rules, n):
 					return false
-				for event in ["pick", "poor", "rich", "work", "city", "defend", "capture", "rout", "lost", "repel"]:
+				for event in ["pick", "poor", "rich", "age", "work", "city", "defend", "capture", "rout", "lost", "repel"]:
 					if not payout(g, id, rules, n, event):
 						return false
 	return true
@@ -437,11 +437,100 @@ func field_test(g) -> bool:
 	return expect(ship.cargo == 10, "nine extra gold on a single-port voyage")
 
 
+func situations(g) -> bool:
+	var p: Dictionary = g.s.f[0]
+	var s: Dictionary = g.s
+	var partners := 0
+	var others := 0
+	var ice := Deck.CARDS.find("deck.card.floes_2")
+	p.cards[ice] = 1
+	p.last = ice
+	p.choices = 1
+	for i in 600:
+		if not draft(g, p):
+			return false
+		for id in p.hand:
+			if Deck.path(id / 3) == 0:
+				continue
+			if Deck.path(id / 3) == 3 or Deck._rule(id).has("with_0"):
+				partners += 1
+			else:
+				others += 1
+	if not expect(partners > 170 and others > 170, "compatible and exploratory offers"):
+		return false
+	p.cards.fill(0)
+	for card in ["anchorage_1", "embassy_1", "weave_1", "outriders_1", "rally_1", "civic_1", "breakwater_2"]:
+		p.cards[Deck.CARDS.find("deck.card." + card)] = 1
+	p.choices = 7
+	p.g = 0
+	p.gold = 0
+	p.w = 0
+	p.u = g.cap(0)
+	s.t = 45
+	s.sides[2] = s.sides[0]
+	s.claims.append({"f": 0, "start": 43, "end": 46})
+	Deck.on_tick(g, 0)
+	if not expect([p.g, p.gold, p.w] == [0, 8, 6], "capital, pact, patrol, 3 paths, peace, reserve"):
+		return false
+	s.sides[2] = 2
+	s.who[1] = 0
+	s.claims.clear()
+	p.u = 1
+	s.t = 90
+	s.wars[g.edge(0, 1)] = [0, 1, 88]
+	Deck.on_tick(g, 0)
+	return expect([p.g, p.gold, p.w] == [3, 10, 6], "war and mixed paths only")
+
+
+# Isolate card choices from elimination and terrain. A different council
+# seed rotates all four personalities on the same opening bay.
+func bot_drafts() -> bool:
+	var paths := {}
+	var sets := {}
+	var builds := {}
+	var players := 0
+	var winter := 0
+	var completed := 0
+	for seed_id in 64:
+		var g = Game.new(900 + seed_id)
+		g.s.beacon = seed_id % 2 == 0
+		g.planner._setup(g)
+		for turn in 10:
+			g.s.t = 45 + 90 * turn
+			g.s.deal += 1
+			for f in g.seats:
+				g.draw(f)
+				g.planner._draft(g, f, g.planner.styles[f])
+		var style = preload("res://card_style.gd").new()
+		var sea := {"model": g, "INKS": preload("res://heraldry.gd").PALETTE}
+		for f in g.seats:
+			var cards: Array = g.s.f[f].cards
+			if not expect(Deck.total(cards) == 10, "bot missed a draft"):
+				return false
+			players += 1
+			var look: Dictionary = style.look_for(sea, f)
+			paths[look.theme] = paths.get(look.theme, 0) + 1
+			builds[cards] = true
+			winter += int(look.winter > 0)
+			var found := false
+			for k in set_count:
+				if Deck.rank(cards, k):
+					sets[k] = true
+					found = true
+			completed += int(found)
+	print("Bot drafts ", players, ", distinct collections ", builds.size(), ", complete ", completed,
+		", unique sets ", sets.size(), ", winter ", winter, ", themes ", paths)
+	return expect(paths.size() == path_count and winter * 3 < players and completed * 2 > players
+		and sets.size() > set_count / 2 and builds.size() * 2 > players, "diversity of bot choices")
+
+
 func _init():
 	var g = Game.new(7091)
 	var ok := catalog(g) and openings(g) and collect(g) and force_sets(g) and effects(g)
 	ok = ok and audit(Game.new(137)) and mixed(Game.new(712))
-	ok = ok and interruptions(Game.new(74)) and field_test(Game.new(850))
+	ok = ok and situations(Game.new(91)) and interruptions(Game.new(74)) and field_test(Game.new(850))
+	if "--bots" in OS.get_cmdline_user_args():
+		ok = ok and bot_drafts()
 	if ok and not failed:
 		print("PASS deck ", card_count, " cards, ", set_count, " sets, ", path_count, " paths, two languages")
 	quit(0 if ok and not failed else 1)

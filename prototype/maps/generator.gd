@@ -3,6 +3,7 @@ extends RefCounted
 const W := 280
 const H := 160
 const SIZE := W * H
+const Landforms = preload("res://maps/landforms.gd")
 enum { WATER, MEADOW, WOODS, ROCK, SAND, SNOW }
 
 
@@ -11,6 +12,19 @@ static func make(kind: String, seed_value: int, land_percent: int = 55) -> Packe
 	rng.seed = seed_value
 	var land := PackedByteArray()
 	land.resize(SIZE)
+	if kind in Landforms.TYPES:
+		# Reusing a displayed seed on another template should not repeat
+		# its outer coastline, rivers, or resource clusters.
+		var terrain_seed := seed_value ^ kind.hash()
+		rng.seed = terrain_seed
+		Landforms.shape(kind, rng, land, _field(rng.randi(), .014, 3),
+			_field(rng.randi(), .015, 3), _field(rng.randi(), .052, 3))
+		var terrain := biomes(land, terrain_seed)
+		if kind == "passes":
+			for i in SIZE:
+				if land[i] == ROCK and terrain[i] != SNOW:
+					terrain[i] = ROCK
+		return terrain
 	match kind:
 		"anthill", "islands":
 			_chambers(land, rng, kind == "anthill")

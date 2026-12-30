@@ -4,6 +4,7 @@ extends RefCounted
 const Works = preload("res://works.gd")
 enum { SQUAD, ARTILLERY, SHIP }
 enum { ADD, CANCEL, AUTO_ON, AUTO_OFF }
+enum { OPEN, AT_LIMIT, BOOKED, QUEUE_FULL }
 const PLANTS := [Works.BARRACKS, Works.BATTERY, Works.SHIPYARD]
 const SECONDS := [8, 18, 24]
 const GOLD := [1, 3, 4]
@@ -48,6 +49,16 @@ static func limit_of(g, f: int, kind: int, facilities: int) -> int:
 	return facilities * 2 if kind == ARTILLERY else facilities
 
 
+# The queue and the army reserve are different limits. Paid orders
+# already reserve the remaining spaces, even before their timer expires.
+static func blocker(quantity: int, amount: int, cap: int) -> int:
+	if amount >= cap:
+		return AT_LIMIT
+	if quantity >= cap - amount:
+		return BOOKED
+	return QUEUE_FULL if quantity >= MAX_QUEUE else OPEN
+
+
 static func affordable(p: Dictionary, kind: int, automatic := false) -> bool:
 	# Automatic orders leave funds for food, expansion and defence.
 	return (
@@ -90,8 +101,8 @@ static func order(g, f: int, kind: int, op: int) -> bool:
 			return false
 		line.repeat = true
 		return true
-	var space := limit_of(g, f, kind, facilities) - ready(g, f, kind)
-	if line.quantity >= mini(space, MAX_QUEUE) or not affordable(p, kind):
+	var limit := limit_of(g, f, kind, facilities)
+	if blocker(line.quantity, ready(g, f, kind), limit) != OPEN or not affordable(p, kind):
 		return false
 	_pay(p, kind, 1)
 	if not line.quantity:

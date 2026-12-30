@@ -471,7 +471,7 @@ func drawing_and_marching():
 	touch.relative = root.get_final_transform().basis_xform(b - a)
 	Input.parse_input_event(touch)
 	await frame()
-	check(app.march.target == 3, "Touch shows the same march preview")
+	check(app.march.target < 0 and app.drag and not app.sketching, "A touch drag pans and cannot select a march")
 	await _finger(1, a, true)
 	await _finger(0, b, false)
 	await _finger(1, a, false)
@@ -540,6 +540,10 @@ func expedition(site: int, extra: int):
 			),
 			"Simulation and network reject extra squads %d without spending" % invalid
 		)
+	# Optional detailed order. Choosing the origin first retains manual
+	# force selection. Clicking a hostile town directly sends the order.
+	var origin: int = g.route(0, site)
+	await click(app.sea.screen(g.positions[origin]))
 	await click(app.sea.screen(g.positions[site]))
 	if not check(
 		(

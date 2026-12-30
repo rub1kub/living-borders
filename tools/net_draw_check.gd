@@ -284,6 +284,23 @@ func verify_land():
 	if cells.size() != initial.size() or game.s.land_rev <= first_rev:
 		fail("land or revision did not advance")
 		return
+	# The completed buildings now occupy a second, independently
+	# predictable area in addition to the ordered patrol.
+	var districts := {}
+	var grid = game.frontier.grid
+	for work in game.s.works:
+		var radius := (9. if work.kind == Game.Works.FORT else 6.) * STEP
+		var seed: int = grid.index_of(work.pos)
+		for idx in grid.touching(grid.disc(work.pos, radius), initial, work.f, seed):
+			if initial[idx] == 0:
+				districts[idx] = work.f
+				if cells[idx] != work.f + 1:
+					fail("missing territory of completed building at %d" % idx)
+					return
+	var predicted := quoted_cells.size()
+	for idx in districts:
+		if districts[idx] == me and idx not in quoted_cells:
+			predicted += 1
 	var growth := [0, 0, 0, 0]
 	var width := W * (3 if custom else 1)
 	for idx in cells.size():
@@ -294,11 +311,11 @@ func verify_land():
 			fail("unexpected ownership change at cell %d" % idx)
 			return
 		var center := (Vector2(idx % width, floori(float(idx) / width)) + Vector2.ONE * 0.5) * STEP
-		if not extension(f).has_point(center):
+		if not extension(f).has_point(center) and districts.get(idx, -1) != f:
 			fail("changed cell outside seat %d's outline: %s" % [f, center])
 			return
 		growth[f] += 1
-	if growth[me] != quoted_cells.size():
+	if growth[me] != predicted:
 		fail("claim differs from its preview")
 		return
 	for idx in quoted_cells:
@@ -325,7 +342,7 @@ func verify_land():
 			continue
 		var p := capital + Vector2(43, 19)
 		var outside := floori(p.y / STEP) * width + floori(p.x / STEP)
-		if initial[outside] != 0 or cells[outside] != 0:
+		if initial[outside] != 0 or cells[outside] != districts.get(outside, -1) + 1:
 			fail("adjacent land was not kept free for seat %d" % seat)
 			return
 	print("PASS %s seat %d t=%d rev=%d growth=%s" % [marker, me, game.s.t, game.s.land_rev, growth])

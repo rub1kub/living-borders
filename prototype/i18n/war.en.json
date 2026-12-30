@@ -1,4 +1,6 @@
 {
+  "war.secure": "Take land",
+  "war.quick": "Attack %d vs %d",
   "event.war": "{0} declares war on {1}",
   "war.ally": "An allied town",
   "war.attack": "%s  ·  %s",
@@ -16,8 +18,8 @@
   "war.no_neighbour": "No targets within reach.",
   "war.pick_neighbour": "Select a circled town to compare forces.",
   "war.several": "At war with you — %s",
-  "war.steps": "Pick your town, press Send troops and select a target. Declare war from 00:50. Victory takes the town and surrounding land.",
+  "war.steps": "Tap a foreign city and declare war. During a war, tap a city to send troops. Win to take its district.",
   "war.supply": "This town is cut off from your capital",
-  "war.survey": "Only unclaimed land will join you",
+  "war.survey": "Troops will occupy only unclaimed land",
   "war.truce": "A truce is in force"
 }

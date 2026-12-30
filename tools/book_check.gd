@@ -1,6 +1,7 @@
 extends "first_input.gd"
 ## godot --headless --path prototype --script ../tools/book_check.gd -- --silent
 ## Omit --headless for the visual matrix. No multiplayer sessions.
+## Add --browse to walk the entire deck and actually choose each card in both languages.
 const OFFSCREEN := Vector2i(-24000, -24000)
 const Deck = preload("res://deck.gd")
 const Cards = preload("res://ui/cards.gd")
@@ -40,6 +41,9 @@ func run():
 	await frame()
 	check(app.popup == "" and player.hand.size() == 3, "Deal leaves the map open")
 	await exercise_input()
+	if "--browse" in OS.get_cmdline_user_args():
+		for lang in ["ru", "en"]:
+			await browse(lang)
 	var screens := [Vector2i(960, 540)]
 	if DisplayServer.get_name() != "headless":
 		screens.append_array([Vector2i(1440, 840), Vector2i(1920, 1080)])
@@ -57,6 +61,53 @@ func run():
 					prefix = "%s_%d_%d_%d_" % [lang, target_size.x, zoom, font]
 					await samples()
 	finish()
+
+
+func browse(lang: String):
+	app.options.ui = 110
+	app.options.text = 115
+	app.options.language = lang
+	app.apply_options()
+	app.popup = ""
+	player.cards.fill(1)
+	player.choices = player.cards.size()
+	player.hand = []
+	player.pin = -1
+	player.last = -1
+	await frame()
+	await button("cards")
+	await button("book_all")
+	panel = Rect2()
+	prefix = lang + "_idle_"
+	await capture("first")
+	for k in Deck.FAMILIES.size():
+		var ok: bool = app.popup == "book" and app.almanac.page == k
+		for j in 3:
+			var key := "pin" + str(3 * k + j)
+			var rect := rect_for(key)
+			ok = ok and rect.has_area() and app.hit(rect.get_center()) == key
+		if not check(ok, "%s reached all three cards on page %d" % [lang, k + 1]):
+			return
+		if k + 1 < Deck.FAMILIES.size():
+			await button("book_next")
+	check(not rect_for("book_next").has_area(), "Last page has no next action")
+	await capture("last")
+	await button("close")
+	# All but one card are owned. A regular draw must still offer the missing
+	# one, no matter which other two the host picks or how it shuffles them.
+	for id in Deck.CARDS.size():
+		player.cards[id] = 0
+		player.choices -= 1
+		app.game.draw(app.me)
+		await frame()
+		await button("cards")
+		var key := "take" + str(id)
+		if not check(rect_for(key).has_area(), "%s offered %d" % [lang, id]):
+			return
+		await button(key)
+		if not check(player.cards[id] == 1 and player.hand.is_empty() and not app.popup,
+				"%s picked %d" % [lang, id]):
+			return
 
 
 func rect_for(action: String) -> Rect2:
@@ -224,6 +275,24 @@ func samples():
 	await capture("filter")
 	app.popup = "draft"
 	await capture("bonus")
+	if target_size.x == 960:
+		player.cards.fill(1)
+		player.choices = player.cards.size()
+		player.pin = -1
+		player.last = -1
+		# Keep the same open hand while comparing the two panels. Between
+		# deals the compact HUD deliberately lowers its button (see browse).
+		app.almanac.begin(player)
+		app.almanac.handle("book_all")
+		app.almanac.page = Deck.FAMILIES.size() - 1
+		app.popup = "book"
+		await capture("last")
+		var id := Deck.CARDS.size() - 1
+		player.cards[id] = 0
+		player.choices -= 1
+		app.game.draw(app.me)
+		app.popup = "draft"
+		await capture("final_pick")
 	check_text()
 
 

@@ -70,6 +70,7 @@ var _reserved := {}
 var _crossings := {}
 var _visible_roads := []
 const Surf = preload("res://surf.gd")
+const Freight = preload("res://freight.gd")
 var surf: Surf
 var flotilla = preload("res://fleet_view.gd").new()
 var sprites = {}
@@ -100,6 +101,14 @@ func sync_identity(game):
 	if _colors != state.colors:
 		color_order = Heraldry.order(state.colors)
 		INKS = Heraldry.inks(state.colors)
+		var new_dyes := PackedInt32Array()
+		for dye in color_order:
+			if dye >= Heraldry.COUNT and not markers.has(dye):
+				new_dyes.append(dye)
+		if new_dyes:
+			for kind in ["keep", "town", "house"]:
+				_extra_roofs(kind, new_dyes)
+			_make_markers(new_dyes)
 	banners.resize(state.flags.size())
 	_cloth.resize(state.flags.size())
 	for f in state.flags.size():
@@ -294,7 +303,7 @@ func load_sprite(k):
 	sprites[k] = load("res://art/village/" + k + ".png")
 
 
-func _extra_roofs(kind: String) -> void:
+func _extra_roofs(kind: String, dyes := PackedInt32Array(range(4, Heraldry.COUNT))) -> void:
 	# Only the six tile colours vary. Keep stone, timber, lamps and alpha intact.
 	var base: Image = sprites[kind + "0"].get_image()
 	base.convert(Image.FORMAT_RGBA8)
@@ -304,8 +313,8 @@ func _extra_roofs(kind: String) -> void:
 			var tone := ROOF.find(base.get_pixel(x, y).to_rgba32())
 			if tone >= 0:
 				tiles.append(Vector3i(x, y, tone))
-	for f in range(4, INKS.size()):
-		var ink: Color = INKS[f]
+	for f in dyes:
+		var ink := Heraldry.tone(f)
 		var ramp := [
 			Color("202431").lerp(ink, .18),
 			Color("202431").lerp(ink, .36),
@@ -320,7 +329,7 @@ func _extra_roofs(kind: String) -> void:
 		sprites[kind + str(f)] = ImageTexture.create_from_image(img)
 
 
-func _make_markers() -> void:
+func _make_markers(dyes := PackedInt32Array(range(Heraldry.COUNT))) -> void:
 	var tower := [
 		".....#####.....",
 		"####.#www#.####",
@@ -352,14 +361,18 @@ func _make_markers() -> void:
 		"..#xxxxx#..",
 		".#########."
 	]
-	for f in INKS.size():
+	for f in dyes:
+		var color := Heraldry.tone(f)
+		markers[f] = [_badge(town, color), _badge(tower, color), _badge(beacon, color)]
+	if crests:
+		return
+	for f in Heraldry.COUNT:
 		var symbol := Image.create(5, 5, false, Image.FORMAT_RGBA8)
 		for y in 5:
 			for x in 5:
 				if CRESTS[f][y] & (16 >> x):
 					symbol.set_pixel(x, y, DARKEST)
 		crests.append(ImageTexture.create_from_image(symbol))
-		markers[f] = [_badge(town, INKS[f]), _badge(tower, INKS[f]), _badge(beacon, INKS[f])]
 	markers[-1] = [_badge(town, WHITE), null, _badge(beacon, WHITE)]
 	markers[-2] = [null, null, _badge(beacon, Color("788f9b"))]
 
@@ -646,22 +659,28 @@ func building(i, f, p):
 	var quiet: bool = model.s.villages[i].alert < 0
 	var b = model.s.build[i]
 	var job = model.job_at(i)
+	var plan = parish.spots[i]
+	var hall: Texture2D = plan.get("hall") if plan else null
 	if home:
-		for pos in [Vector2(-23, -6), Vector2(24, -5), Vector2(-17, 4), Vector2(17, 5)]:
+		if hall:
+			draw_texture(hall, (p + Vector2(-30, -6 - hall.get_height())).round())
+		for pos in [Vector2(24, -5), Vector2(-17, 4), Vector2(17, 5)]:
 			sprite("house" + key, p + pos)
 		if detail >= 1.2:
 			var annex: int = job.opt if job and job.kind == Game.BUILD else b
 			if _side < 0:
-				roof_flag(p + Vector2(-26, -18), f)
+				roof_flag(p + Vector2(-23, -27), f)
 			elif annex != Game.Works.MILL:  # Keep the right wing clear of rotating sails.
 				roof_flag(p + (Vector2(31, -20) if annex == 3 else Vector2(27, -17)), f)
 		sprite("keep" + key, p)
 		flag(p - Vector2(3, 38), f, true)
 		if quiet:
 			smoke(p + Vector2(22, -19))
-			smoke(p + Vector2(-21, -19))
+			if model.s.f[f].era % 8 == 5:
+				smoke(p + Vector2(-19, -27))
 	else:
-		sprite("house" + key, p + Vector2(-12, 2))
+		if hall:
+			draw_texture(hall, (p + Vector2(-20, 2 - hall.get_height())).round())
 		sprite("town" + key, p)
 		flag(p - Vector2(7, 22), f, false)
 		if quiet:
@@ -822,6 +841,11 @@ func convoy(j):
 	if not visible_world.intersects(r.bounds):
 		return
 	var p = point_on(r, j.a, u)
+	var vehicle := Freight.ROAD
+	if not overview and j.kind != Game.MOVE:
+		vehicle = Freight.transfer(self, r, j.a, u, j.f)
+		if vehicle == Freight.RELAY:
+			return
 	if not visible_world.has_point(p):
 		return
 	if overview:
@@ -833,8 +857,7 @@ func convoy(j):
 		walking_town(p, j, u)
 		return
 	var left := _faces_left(r, j.a, u)
-	var at_sea = _water(Vector2i(p)) and not model.iced(j.a, j.b)
-	if at_sea:
+	if vehicle == Freight.SEA:
 		line(p - Vector2(9, 0), p + Vector2(9, 0), Color("b5e7de"))
 		sprite("boat", p + Vector2(0, 1), Color.WHITE, left)
 		flag(p + Vector2(1 if left else -1, -15), j.f, false)
@@ -868,14 +891,14 @@ func _shuttle(i: int, home: int):
 	# A 15-second leg includes a short stop to unload at either end.
 	var trip := fposmod(app.now() + i * .41, 30.)
 	var travel := fposmod(trip, 15.) / 15.
-	if travel >= .93:
-		return
 	var r = paths[path_id(i, home)]
 	var start := i if trip < 15. else home
-	var u := travel / .93
+	var u := minf(1., travel / .93)
+	var vehicle := Freight.transfer(self, r, start, u)
+	if vehicle == Freight.RELAY or travel >= .93:
+		return
 	var q = point_on(r, start, u)
-	var afloat = _water(Vector2i(q)) and not model.iced(i, home)
-	sprite("boat" if afloat else "cart", q, Color.WHITE, _faces_left(r, start, u))
+	sprite("boat" if vehicle == Freight.SEA else "cart", q, Color.WHITE, _faces_left(r, start, u))
 
 
 func _draw_overview(s):

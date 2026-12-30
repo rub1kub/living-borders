@@ -97,6 +97,12 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
             rooms.listener("0.0.0.0", 28743, context)
             self.assertIs(serve.call_args.kwargs["ssl"], context)
 
+    async def test_terrain_in_listing(self):
+        host = await self.dial()
+        await request(host, dict(HOST, v=8, map="whirlpool"))
+        listing = await request(await self.dial(), dict(LIST, v=8))
+        self.assertEqual([row["map"] for row in listing["rooms"]], ["whirlpool"])
+
     async def test_directory_visibility_and_reuse(self):
         browse = await self.dial()
         self.assertEqual(await request(browse, LIST), {"op": "rooms", "rooms": []})
@@ -153,18 +159,30 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
         new_code = reply["code"]
         self.assertNotEqual(old_code, new_code)
         self.assertEqual(reply, {"op": "ready", "id": 1, "code": new_code, "v": 7})
+        current = await self.dial()
+        newest = (await request(current, HOST | {"v": 8}))["code"]
         browser = await self.dial()
-        for version, visible, hidden in [(6, old_code, new_code), (7, new_code, old_code)]:
+        versions = {6: old_code, 7: new_code, 8: newest}
+        for version, visible in versions.items():
             result = await request(browser, {"op": "list", "v": version})
             self.assertEqual(result["op"], "rooms")
             self.assertEqual([room["code"] for room in result["rooms"]], [visible])
             self.assertEqual(result["rooms"][0]["players"], 1)
-            if version == 7:
-                self.assertEqual(result["v"], 7)
+            if version >= 7:
+                self.assertEqual(result["v"], version)
             else:
                 self.assertNotIn("v", result)
-            self.assertEqual(await request(browser, {"op": "join", "v": version, "code": hidden}),
-                             {"op": "error", "reason": "version"})
+            for hidden in versions.values():
+                if hidden != visible:
+                    join = {"op": "join", "v": version, "code": hidden}
+                    self.assertEqual(await request(browser, join), {"op": "error", "reason": "version"})
+
+        latest_guest = await self.dial()
+        result = await request(latest_guest, {"op": "join", "v": 8, "code": newest})
+        self.assertEqual(result, {"op": "ready", "id": 2, "code": newest, "v": 8})
+        self.assertEqual(json.loads(await receive(current)), {"op": "up", "id": 2})
+        await latest_guest.send(packet(1, b"placing"))
+        self.assertEqual(await receive(current), packet(2, b"placing"))
 
         # An incompatible join neither consumes a seat nor allocates an ID.
         old_guest = await self.join(legacy, old_code, ws=browser)
@@ -197,7 +215,7 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_versions(self):
         ws = await self.dial()
         for command in ({"op": "list"}, HOST | {"v": 5}, {"op": "join", "v": 6.0},
-                        LIST | {"v": 8}, LIST | {"v": True}, LIST | {"v": "7"}, LIST | {"v": []}):
+                        LIST | {"v": 9}, LIST | {"v": True}, LIST | {"v": "7"}, LIST | {"v": []}):
             self.assertEqual(await request(ws, command), {"op": "error", "reason": "version"})
 
     async def test_metadata(self):

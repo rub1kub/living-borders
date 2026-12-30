@@ -217,12 +217,12 @@ func collection(a):
 	var y := b.position.y
 	if p.hand:
 		ui.btn(Rect2(b.end.x - 232, y + 10, 164, 42), "cards", L.t("hud.back_to_picks"), false, _type_size(a, 19))
-	_tab(a, Rect2(x, y + 60, 134, 40), "book_held", L.t("deal.held"), not all_sets, not p.choices)
-	_tab(a, Rect2(x + 138, y + 60, 134, 40), "book_all", L.t("deal.all"), all_sets and path < 0)
+	_tab(a, Rect2(x, y + 60, 123, 40), "book_held", L.t("deal.held"), not all_sets, not p.choices)
+	_tab(a, Rect2(x + 127, y + 60, 115, 40), "book_all", L.t("deal.all"), all_sets and path < 0)
 	if count > 1:
 		var size := _type_size(a, 17)
-		ui.btn(Rect2(x + 280, y + 60, 88, 40), "book_prev", L.t("deal.prev"), false, size, page == 0)
-		ui.center(x + 399, y + 87, "%d/%d" % [page + 1, count], size, a.BONE, a.bold, 58)
+		ui.btn(Rect2(x + 248, y + 60, 88, 40), "book_prev", L.t("deal.prev"), false, size, page == 0)
+		ui.center(x + 383, y + 87, "%d/%d" % [page + 1, count], size, a.BONE, a.bold, 88)
 		ui.btn(Rect2(x + 430, y + 60, 98, 40), "book_next", L.t("deal.next"), false, size, page + 1 == count)
 	for i in Deck.PATHS.size():
 		var tab := Rect2(x + (i % 4) * 133, y + 106 + int(i / 4) * 39, 129, 36)

@@ -2,7 +2,7 @@ extends Node
 const L = preload("res://i18n/catalog.gd")
 ## A single authoritative player host over a secure relay or a direct ENet link.
 const PORT := 28741
-const PROTOCOL := 7
+const PROTOCOL := 8
 const SOLO := 0
 const HOST := 1
 const CLIENT := 2
@@ -35,7 +35,7 @@ var deployment = Deployment.new()
 var member_names := PackedStringArray()
 var member_colors := PackedInt32Array()
 var member_flags := []
-var reservations := PackedInt32Array()
+var placement = preload("res://placement.gd").new()
 var entry_locked := false
 var _identified := {}
 var _last_pick := {}
@@ -85,6 +85,9 @@ func _exit_tree():
 
 
 func _process(_delta):
+	if placement.active and mode == HOST and Time.get_ticks_msec() >= placement.deadline:
+		_finish_homes()
+		return
 	if _deadline <= 0 or Time.get_ticks_msec() <= _deadline:
 		return
 	if mode == HOST and preparing:
@@ -143,7 +146,6 @@ func host(players: int, bots: int, bind_ip: String = "*", relay: MultiplayerPeer
 	member_colors = PackedInt32Array([maxi(0, identity.color)])
 	member_flags = [identity.flag]
 	_identified[1] = true
-	reservations = PackedInt32Array([-1])
 	app.me = 0
 	app.running = false
 	app.speed = 1
@@ -187,6 +189,7 @@ func join(address: String, relay: MultiplayerPeer = null) -> bool:
 
 
 func leave():
+	placement.close(app)
 	if comms:
 		comms.clear()
 	if voice:
@@ -228,7 +231,6 @@ func leave():
 	member_names.clear()
 	member_colors.clear()
 	member_flags.clear()
-	reservations.clear()
 	deployment = Deployment.new()
 	_recent.clear()
 	_peer = null
@@ -251,7 +253,6 @@ func _arrived(id: int):
 	member_names.append("")
 	member_colors.append(Heraldry.choose(member_colors, _seats[id]))
 	member_flags.append(PackedByteArray())
-	reservations.append(-1)
 	_broadcast_lobby(id)
 
 
@@ -265,6 +266,10 @@ func _departed(id: int):
 	humans = _seats.size()
 	if _active:
 		bot_count = app.game.seats - humans
+		if placement.active:
+			placement.homes[seat] = placement.NONE
+			_share_homes.call_deferred()
+			return
 		app.game.note("event.bot", [app.game.capital(seat)])
 		# ENet may have closed several peers in one poll. Let all disconnect
 		# notifications remove their seats before broadcasting to survivors.
@@ -277,7 +282,6 @@ func _departed(id: int):
 		for peer in _seats:
 			if _seats[peer] > seat:
 				_seats[peer] -= 1
-		reservations.remove_at(seat)
 		member_names.remove_at(seat)
 		member_colors.remove_at(seat)
 		member_flags.remove_at(seat)
@@ -319,31 +323,6 @@ func remove_guest(id: int) -> bool:
 	return true
 
 
-func choose_capital(slot: int) -> bool:
-	if (
-		mode == SOLO or _active or preparing or player_limit == 0 or app.me >= reservations.size()
-		or slot < -1 or slot >= player_limit + bot_count
-		or (slot >= 0 and slot in reservations and reservations[app.me] != slot)
-	):
-		return false
-	if mode == CLIENT:
-		return rpc_id(1, &"_reserve", slot) == OK
-	return _assign(1, slot)
-
-
-func _assign(id: int, slot: int) -> bool:
-	if not can_start() or not _seats.has(id) or slot < -1 or slot >= player_limit + bot_count:
-		return false
-	var seat: int = _seats[id]
-	if reservations[seat] == slot:
-		return true
-	if slot >= 0 and slot in reservations:
-		return false
-	reservations[seat] = slot
-	_broadcast_lobby()
-	return true
-
-
 func _lobby_budget(id: int) -> bool:
 	# Allow quick corrections. Limiting the burst keeps identity updates
 	# from repeatedly fanning out a full lobby to every player.
@@ -356,23 +335,6 @@ func _lobby_budget(id: int) -> bool:
 	burst[1] += 1
 	_last_pick[id] = burst
 	return true
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _reserve(slot: int):
-	var id := multiplayer.get_remote_sender_id()
-	if not can_start() or id not in _seats or id == 1:
-		return
-	if not _lobby_budget(id):
-		return
-	if not _assign(id, slot):
-		_occupied.rpc_id(id)
-
-
-@rpc("authority", "call_remote", "reliable")
-func _occupied():
-	if mode == CLIENT and not preparing and not _active:
-		app.toast(L.t("deployment.busy"))
 
 
 func color_available(color: int) -> bool:
@@ -419,7 +381,7 @@ func _identify(version: int, value: String, color: int, flag: PackedByteArray):
 	var id := multiplayer.get_remote_sender_id()
 	if mode != HOST or id not in _seats or id == 1 or _active:
 		return
-	if version != PROTOCOL or color < -1 or color >= Heraldry.COUNT or not Heraldry.valid_flag(flag):
+	if version != PROTOCOL or color < -1 or color >= Heraldry.TOTAL or not Heraldry.valid_flag(flag):
 		_peer.disconnect_peer(id)
 		return
 	# A fast host can press Start before the first name arrives. Reliable
@@ -440,7 +402,7 @@ func _broadcast_lobby(newcomer := 0):
 		if id != 1:
 			_lobby.rpc_id(
 				id, _seats[id], player_limit, bot_count, map_scale, map_kind, map_name, beacon, team_mode,
-				member_names, reservations, entry_locked, deployment.preview() if id == newcomer else {},
+				member_names, entry_locked, deployment.preview() if id == newcomer else {},
 				PROTOCOL, member_colors, member_flags
 			)
 
@@ -448,7 +410,7 @@ func _broadcast_lobby(newcomer := 0):
 @rpc("authority", "call_remote", "reliable")
 func _lobby(
 	seat: int, players: int, bots: int, scale: int, kind: String, title: String, use_beacon: bool,
-	format: int, names: PackedStringArray, picks: PackedInt32Array, locked: bool, preview: Dictionary,
+	format: int, names: PackedStringArray, locked: bool, preview: Dictionary,
 	version: int, colors: PackedInt32Array, flags: Array
 ):
 	if mode != CLIENT or _active:
@@ -464,7 +426,6 @@ func _lobby(
 		or not Rules.valid(scale, players, bots)
 		or kind.length() > 64 or title.length() > 256
 		or format < Game.FREE_FOR_ALL or format > Game.COOP or (format == Game.COOP and bots == 0)
-		or amount != picks.size() or not Deployment.valid(picks, players + bots)
 		or not Heraldry.valid(colors, flags, amount)
 		or first == preview.is_empty()
 		or (first and not deployment.read(preview, players + bots, kind == "classic" and scale == 1))
@@ -492,7 +453,6 @@ func _lobby(
 	member_names = names
 	member_colors = colors
 	member_flags = flags
-	reservations = picks
 	entry_locked = locked
 	status = L.t("network.client_lobby") % [seat + 1, humans, player_limit]
 	if first:
@@ -509,7 +469,7 @@ func start_game() -> bool:
 		status = L.t("network.invalid_setup")
 		return false
 	# A guest may have left in the very same frame. Send the final compact
-	# roster and reservations on the reliable channel before sending the map.
+	# roster on the reliable channel before sending the map.
 	_broadcast_lobby()
 	preparing = true
 	load_id += 1
@@ -546,14 +506,6 @@ func _loaded(ticket: int, nickname: String):
 
 
 func _deploy():
-	# Map transfer and validation use canonical balanced starts. Install the
-	# agreed permutation only after validation, without rebuilding terrain.
-	var world = app.game.map_data
-	var homes := Deployment.arranged(world.capitals, reservations)
-	if homes != world.capitals:
-		world.capitals = homes
-		app.game = Game.new(app.game.rng.seed, world)
-		app.game.s.beacon = beacon
 	Heraldry.apply(app.game, member_colors, member_flags)
 	player_limit = humans
 	bot_count = app.game.seats - humans
@@ -573,7 +525,95 @@ func _start_ready():
 	app.running = true
 	app.speed = 1
 	app.close_menu()
+	if placement.enabled():
+		placement.begin(app)
+		for id in _seats:
+			if id != 1:
+				_place_begin.rpc_id(id)
+	else:
+		sync()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _place_begin():
+	if mode != CLIENT or not _world_ready or not preparing or _active or placement.active:
+		return
+	_deadline = Time.get_ticks_msec() + placement.WAIT_MS + CONNECT_TIMEOUT_MS
+	app.running = true
+	app.close_menu()
+	placement.begin(app)
+
+
+func request_home(point: Vector2) -> bool:
+	if not placement.active:
+		return false
+	if mode == CLIENT:
+		return rpc_id(1, &"_place_home", point) == OK
+	if mode == HOST and Time.get_ticks_msec() >= placement.deadline:
+		_finish_homes()
+		return false
+	if not placement.reserve(app.game, app.me, point):
+		return false
+	_share_homes()
+	return true
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _place_home(point: Vector2):
+	var id := multiplayer.get_remote_sender_id()
+	if mode != HOST or not placement.active or id == 1 or id not in _seats or not _lobby_budget(id):
+		return
+	if Time.get_ticks_msec() >= placement.deadline:
+		_finish_homes()
+	elif placement.reserve(app.game, _seats[id], point):
+		_share_homes()
+	else:
+		# A simultaneous click lost the race. Return the authoritative map
+		# to this player only. They can immediately choose a different cell.
+		_send_homes(id, true)
+
+
+func _send_homes(id: int, rejected: bool):
+	_place_state.rpc_id(id, placement.homes, humans, maxi(0, placement.deadline - Time.get_ticks_msec()), rejected)
+
+
+func _share_homes():
+	if not placement.active or mode == CLIENT:
+		return
+	placement.pending = false
+	if mode == SOLO or placement.homes.size() - placement.homes.count(placement.NONE) == humans:
+		_finish_homes()
+		return
+	for id in _seats:
+		if id != 1:
+			_send_homes(id, false)
+
+
+func _finish_homes():
+	if not placement.finish(app.game):
+		_reject_world()
+		return
+	placement.close(app, true)
 	sync()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _place_state(positions: PackedVector2Array, count: int, remaining: int, rejected: bool):
+	if mode != CLIENT or not placement.active:
+		return
+	if (not placement.valid(app.game, positions) or remaining < 0 or remaining > placement.WAIT_MS
+			or count < 2 or count > humans or positions.size() - positions.count(placement.NONE) >= count):
+		_reject_world()
+		return
+	humans = count
+	placement.homes = positions
+	placement.deadline = Time.get_ticks_msec() + remaining
+	if rejected or positions[app.me] != placement.NONE:
+		placement.pending = false
+	if rejected or (positions[app.me] == placement.NONE and placement.candidate != placement.NONE
+			and not placement.reason(app.game, placement.candidate, positions).is_empty()):
+		placement.candidate = placement.NONE
+		placement.message = "deployment.busy"
 
 
 static func _valid_world(payload: Variant) -> bool:
@@ -629,6 +669,8 @@ func bots() -> Array[int]:
 
 
 func _can_play() -> bool:
+	if placement.active:
+		return false
 	if mode == SOLO:
 		return true
 	if not _active:
@@ -657,12 +699,15 @@ func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
 	return _local_result(app.game.act(app.me, kind, i, opt, terms))
 
 
-func _valid_command(kind: int, i: int, opt: int = 0) -> bool:
+func _valid_command(kind: int, i: int, opt: int = 0, seat := -1) -> bool:
 	if kind == Game.TREATY:
 		return i >= 0 and i < app.game.seats and opt >= 0 and opt <= app.game.treaties.LAST
 	if kind == Game.MUSTER:
 		return i >= 0 and i < Game.Muster.PLANTS.size() and opt >= 0 and opt <= Game.Muster.AUTO_OFF
-	if kind in [Game.TRAIN, Game.NAVAL]:
+	if kind == Game.TRAIN:
+		var f: int = app.me if seat < 0 else seat
+		return opt == 0 and f >= 0 and f < app.game.seats and Game.Chronicle.available(app.game.s.f[f], i)
+	if kind == Game.NAVAL:
 		return i >= 0 and i < 3 and opt == 0
 	if kind == Game.PICK or kind == Game.PIN:
 		return i >= 0 and i < Game.CARDS.size()
@@ -743,7 +788,7 @@ func _valid_claim(points: PackedVector2Array) -> bool:
 
 # All orders spend the same per-peer budget before validating their payload.
 func _accept_command(id: int) -> bool:
-	if mode != HOST or not _active or id not in _seats or id == 1:
+	if mode != HOST or not _active or placement.active or id not in _seats or id == 1:
 		return false
 	var now := Time.get_ticks_msec()
 	var burst = _recent.get(id, [now, 0])
@@ -766,7 +811,7 @@ func _remote_result(id: int, accepted: bool):
 @rpc("any_peer", "call_remote", "reliable")
 func _command(kind: int, i: int, opt: int, terms: PackedInt64Array):
 	var id := multiplayer.get_remote_sender_id()
-	if not _accept_command(id) or not _valid_command(kind, i, opt):
+	if not _accept_command(id) or not _valid_command(kind, i, opt, _seats[id]):
 		return
 	if kind == Game.TREATY and terms != app.game.treaties.terms(app.game, _seats[id], i, opt):
 		_denied.rpc_id(id)
@@ -855,6 +900,7 @@ func _public_countries(source: Array) -> Array:
 				"cards": country.cards.duplicate(),
 				"choices": country.choices,
 				"skills": country.skills.duplicate(),
+				"charters": country.charters.duplicate(),
 				"era": country.era,
 				"tech": 0,
 				"gold": 0,
@@ -1007,7 +1053,7 @@ func _public_update(source: Dictionary) -> Dictionary:
 
 func sync():
 	_queued = false
-	if mode != HOST or not _active or humans < 2:
+	if mode != HOST or not _active or placement.active or humans < 2:
 		return
 	var source: Dictionary = app.game.s
 	if source.land.size() != app.game.frontier.grid.COUNT:
@@ -1154,7 +1200,7 @@ func _restore_update(state: Dictionary) -> bool:
 	for seat in app.game.seats:
 		var p = state.f[seat]
 		if (not p is Dictionary or not p.get("cards") is Array or p.cards.size() != Game.CARDS.size()
-			or not p.get("skills") is Array or p.skills.size() != 3
+			or not p.get("skills") is Array or p.skills.size() != 3 or not Game.Chronicle.valid(p)
 			or not p.get("era") is int or p.era < 0 or not p.get("choices") is int or p.choices < 0):
 			return false
 		var expected_side: int = seat if team_mode == Game.FREE_FOR_ALL else seat % 2 if team_mode == Game.TWO_TEAMS else int(seat >= player_limit)
@@ -1282,6 +1328,8 @@ func _restore_private(state: Dictionary, changes: Dictionary) -> bool:
 		changes.erase(key)
 	var mine: Dictionary = old.f[seat].duplicate()
 	mine.merge(changes, true)
+	if not Game.Chronicle.valid(mine):
+		return false
 	if not Game.Muster.valid(mine.get("production")) or not mine.get("artillery") is int or mine.artillery < 0:
 		return false
 	state.f[seat] = mine
@@ -1312,6 +1360,17 @@ func _snapshot(sequence: int, amount: int, size: int, packet: PackedByteArray, c
 	if not state is Dictionary or not _restore_update(state) or not _restore_private(state, changes):
 		_reject_world()
 		return
+	if placement.active:
+		var starts := PackedVector2Array()
+		for seat in app.game.seats:
+			var town: int = app.game.capital(seat)
+			if not state.plots.has(town):
+				_reject_world()
+				return
+			starts.append(state.plots[town][0])
+		if not placement.valid(app.game, starts, true):
+			_reject_world()
+			return
 	_sequence = sequence
 	_deadline = 0
 	humans = amount
@@ -1326,6 +1385,7 @@ func _snapshot(sequence: int, amount: int, size: int, packet: PackedByteArray, c
 		app.speed = 1
 		app.running = true
 		app.close_menu()
+		placement.close(app, true)
 
 
 func _relay_lost(transport: MultiplayerPeer):

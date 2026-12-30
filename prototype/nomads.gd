@@ -324,12 +324,15 @@ func _road(sea, row: Dictionary):
 	if not road or not sea.visible_world.intersects(road.bounds):
 		return
 	var u := clampf((sea.app.now() - row.start) / float(row.end - row.start), 0., 1.)
+	var vehicle: int = sea.Freight.transfer(sea, road, row.a, u, -1, DYES.u)
+	if vehicle == sea.Freight.RELAY:
+		return
 	var p: Vector2 = sea.point_on(road, row.a, u)
 	if not sea.visible_world.has_point(p):
 		return
 	var left: bool = sea._faces_left(road, row.a, u)
 	var facing := -1 if left else 1
-	if sea._water(Vector2i(p)) and not sea.model.iced(row.a, row.b):
+	if vehicle == sea.Freight.SEA:
 		sea.sprite("boat", p + Vector2.DOWN, DYES.u, left)
 		var mast := p + Vector2(1 if left else -2, -19)
 		sea.line(mast, mast - Vector2(4 * facing, 0), DYES.d)

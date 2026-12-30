@@ -76,6 +76,22 @@ func brush() -> float:
 	return 11.0 if grid.W == grid.BASE_W else 20.0
 
 
+# One tap sends a patrol to a compact stretch of unoccupied ground.
+# Both the detailed plan and a quick order go through the same host quote.
+func sector(point: Vector2) -> PackedVector2Array:
+	var idx: int = grid.index_of(point)
+	if grid.site(idx) < 0:
+		return PackedVector2Array()
+	var center: Vector2 = grid.center(idx)
+	var perimeter := PackedVector2Array()
+	for i in 12:
+		var angle := TAU * i / 12.
+		var width := tile_step * (7.75 + .4 * sin(angle * 3. + center.x * .03))
+		perimeter.append(center + Vector2.from_angle(angle) * width)
+	perimeter.append(perimeter[0])
+	return perimeter
+
+
 func preview(g, f, points):
 	var s = g.s
 	var q = {
@@ -111,7 +127,7 @@ func preview(g, f, points):
 	for job in s.jobs:
 		if job.kind in [g.SETTLE, g.MOVE]:
 			occupied[grid.index_of(sites[job.b])] = true
-	# A stroke is a civilian survey. Foreign land is never transferred,
+	# Patrols only occupy neutral ground. Foreign land is never transferred,
 	# even at war. Only a victorious army can take the city's district.
 	var possible = PackedInt32Array()
 	var rival := -1
@@ -174,6 +190,7 @@ func preview(g, f, points):
 	var starter: bool = not p.settled and n <= 210. and span < .5
 	var cost := 1. if starter else n * (1. + overreach + span * .42) / 135.
 	var discount: int = g.perk(f, "claim")
+	q.u = maxi(1, ceili(n / 390.))
 	q.g = maxi(1, ceili(cost * 100. / (100. + discount)))
 	q.w = q.g
 	q.time = clampi(4 + ceili(n / 78. + span * 3. + overreach * 2.), 5, 90)
@@ -182,6 +199,8 @@ func preview(g, f, points):
 		q.err = L.t("borders.food_shortfall") % (q.g - p.g)
 	elif p.w < q.w:
 		q.err = L.t("borders.wood_shortfall") % (q.w - p.w)
+	elif p.u < q.u:
+		q.err = L.t("rules.squads_needed") % q.u
 	return q
 
 
@@ -214,21 +233,22 @@ static func terms(q: Dictionary) -> PackedInt64Array:
 	return PackedInt64Array([q.g, q.w, q.u, q.time, q.cells.size(), hash(q.cells)])
 
 
-func order(g, f, points, agreed := PackedInt64Array(), civilian_budget := -1):
+func order(g, f, points, agreed := PackedInt64Array(), budget := -1):
 	var q = preview(g, f, points)
 	if q.err or (not agreed.is_empty() and agreed != terms(q)):
 		return false
-	# A civilian survey may buy neutral land only, within its pre-set budget.
+	# Bots also leave two squads at home for automatic defence.
 	# Use the same quote as the actual payment and wave, without a second raster pass.
-	if civilian_budget >= 0 and (q.foreign or q.u or maxi(q.g, q.w) > civilian_budget):
+	if budget >= 0 and (q.foreign or q.u + 2 > g.s.f[f].u or maxi(q.g, q.w) > budget):
 		return false
 	var s = g.s
 	var p = s.f[f]
 	p.settled = true
 	p.g -= q.g
 	p.w -= q.w
+	p.u -= q.u
 	# The same wave order is used for preview, authoritative settlement and LAN.
-	s.claims.append({"f": f, "cells": q.cells, "next": 0, "start": s.t, "end": s.t + q.time})
+	s.claims.append({"f": f, "units": q.u, "cells": q.cells, "next": 0, "start": s.t, "end": s.t + q.time})
 	return true
 
 
@@ -252,7 +272,35 @@ func step(g):
 		progress.next = to
 		s.land_rev += 1
 		if s.t >= progress.end:
+			var p = s.f[f]
+			p.u = maxi(p.u, mini(g.cap(f), p.u + progress.get("units", 0)))
 			s.claims.erase(progress)
+
+
+# A finished building establishes a local district on connected, vacant
+# ground. Do not cross a strait, an enemy strip or a pending patrol.
+func built(g, b: Dictionary):
+	var s = g.s
+	var seed: int = grid.index_of(b.pos)
+	if b.f < 0 or seed < 0 or s.land[seed] != b.f + 1 or not g.Works.supplied(g, b, b.f):
+		return
+	var area: PackedInt32Array = grid.disc(b.pos, (9. if b.kind == g.Works.FORT else 6.) * tile_step)
+	var free := PackedInt32Array()
+	var blocked := {}
+	for pending in s.claims:
+		if pending.f != b.f:
+			for cell in pending.cells:
+				blocked[cell] = true
+	for task in s.jobs:
+		if task.f != b.f and task.kind in [g.SETTLE, g.MOVE]:
+			blocked[grid.index_of(sites[task.b])] = true
+	for idx in area:
+		if s.land[idx] in [0, b.f + 1] and not blocked.has(idx):
+			free.append(idx)
+	var before: int = s.area[b.f][0] + s.area[b.f][1]
+	_claim(s, grid.touching(free, s.land, b.f, seed), b.f, true)
+	if before != s.area[b.f][0] + s.area[b.f][1]:
+		s.land_rev += 1
 
 
 func capture_preview(g, i: int, f: int) -> PackedInt32Array:

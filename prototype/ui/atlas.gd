@@ -98,14 +98,18 @@ func hide():
 
 func update_field():
 	field.release_focus()
-	field.visible = editing or kind in ["random", "islands", "wall", "anthill"]
+	field.visible = editing or _seeded(kind)
 	field.max_length = 32 if editing else 9
 	field.placeholder_text = L.t("atlas.name") if editing else L.t("atlas.seed")
 	field.text = label if editing else str(world_seed)
 
 
+func _seeded(key: String) -> bool:
+	return key in ["random", "islands", "wall", "anthill"] or key in World.LANDFORMS
+
+
 func select(key):
-	if key == kind and key in ["random", "islands", "wall", "anthill"]:
+	if key == kind and _seeded(key):
 		return
 	kind = key
 	selected_id = ""
@@ -150,17 +154,31 @@ static func terrain_image(tiles: PackedByteArray) -> Image:
 	var colors = []
 	for value in SWATCH:
 		colors.append(Color(value))
+	var beach := Color("ffe6ac")
+	var shallows := Color("629b97")
+	var shelf := Color("347681")
+	var blue := Color("245d72")
 	for y in 160:
 		for x in 280:
 			var i = y * 280 + x
 			var k = tiles[i]
 			var c: Color = colors[k]
+			# Sample successive shore bands in the 280-wide grid. No extra
+			# textures or distance fields are needed on each editor stroke.
 			if x > 0 and x < 279 and y > 0 and y < 159:
-				var coastal = not tiles[i - 1] or not tiles[i + 1] or not tiles[i - 280] or not tiles[i + 280]
-				if k and coastal:
-					c = c.lerp(Color("ffe6ac"), .55)
-				elif not k and (tiles[i - 1] or tiles[i + 1] or tiles[i - 280] or tiles[i + 280]):
-					c = Color("458387")
+				if k:
+					if not tiles[i - 1] or not tiles[i + 1] or not tiles[i - 280] or not tiles[i + 280]:
+						c = c.lerp(beach, .49)
+				elif tiles[i - 1] or tiles[i + 1] or tiles[i - 280] or tiles[i + 280]:
+					c = shallows
+				elif x > 1 and x < 278 and y > 1 and y < 158 and (
+						tiles[i - 2] or tiles[i + 2] or tiles[i - 560] or tiles[i + 560]
+						or tiles[i - 281] or tiles[i + 281] or tiles[i - 279] or tiles[i + 279]):
+					c = shelf
+				elif x > 3 and x < 276 and y > 3 and y < 156 and (
+						tiles[i - 4] or tiles[i + 4] or tiles[i - 1120] or tiles[i + 1120]
+						or tiles[i - 842] or tiles[i + 842] or tiles[i - 838] or tiles[i + 838]):
+					c = blue
 			if k:
 				c = c.darkened(((i * 71 + x * y) % 17) * .004)
 			img.set_pixel(x, y, c)
@@ -290,8 +308,12 @@ func handle(key):
 					app.open_menu(back)
 			"ready":
 				choosing_saved = false
-				if kind == "custom":
+				if kind == "custom" or kind in World.LANDFORMS:
 					select("classic")
+			"landforms":
+				choosing_saved = false
+				if kind not in World.LANDFORMS:
+					select(World.LANDFORMS[0])
 			"mine":
 				choosing_saved = true
 				if saved:
@@ -360,8 +382,10 @@ func draw_browser(x, y):
 	var details = L.t("room.map_detail") % [840 * size_scale, 480 * size_scale, Rules.towns(size_scale)]
 	a.text_at(x + 640, y + 50, details, 17, a.LOW, a.body, 2, 318)
 	a.text_at(x + 1092, y + 51, heading, 25, a.GOLD, a.head, 2, 426)
-	a.btn(Rect2(x + 28, y + 102, 126, 42), "ready", L.t("atlas.ready"), not choosing_saved, 17)
-	a.btn(Rect2(x + 159, y + 102, 126, 42), "mine", L.t("atlas.mine"), choosing_saved, 17)
+	var new_maps: bool = kind in World.LANDFORMS
+	a.btn(Rect2(x + 28, y + 102, 88, 42), "ready", L.t("atlas.ready"), not choosing_saved and not new_maps, 16)
+	a.btn(Rect2(x + 121, y + 102, 90, 42), "landforms", L.t("atlas.landforms"), not choosing_saved and new_maps, 16)
+	a.btn(Rect2(x + 216, y + 102, 69, 42), "mine", L.t("atlas.mine"), choosing_saved, 16)
 	if choosing_saved:
 		for n in range(offset, mini(offset + 8, saved.size())):
 			var entry = saved[n]
@@ -378,8 +402,9 @@ func draw_browser(x, y):
 		if saved.is_empty():
 			a.wrap_text(x + 36, y + 202, L.t("atlas.empty"), 232, 17, a.LOW, 24)
 	else:
-		for idx in World.TYPES.size():
-			var key = World.TYPES[idx]
+		var collection: Array = World.LANDFORMS if new_maps else World.STANDARD
+		for idx in collection.size():
+			var key = collection[idx]
 			var r = Rect2(x + 28, y + 154 + 43 * idx, 257, 41)
 			var hover = a.target(r, "map_" + key)
 			if kind == key or hover:
@@ -402,13 +427,17 @@ func draw_browser(x, y):
 		field.size = Vector2(132, 40)
 		a.btn(Rect2(x + 447, bottom + 10, 59, 40), "apply_seed", L.t("atlas.ok"), false, 16)
 		a.btn(Rect2(x + 512, bottom + 10, 140, 40), "new_seed", L.t("atlas.reroll"), false, 16)
+		if new_maps:
+			var lines := L.t("terrain." + kind).split("\n")
+			for line in lines.size():
+				a.text_at(x + 670, bottom + 23 + line * 22, lines[line], 16, a.LOW, a.body, 0, 210)
 		if kind == "random":
 			a.text_at(x + 670, bottom + 35, L.t("atlas.land"), 16, a.LOW)
 			a.btn(Rect2(x + 732, bottom + 10, 40, 40), "den_minus", "−", false, 20, density <= 30)
 			a.center(x + 804, bottom + 36, str(density) + "%", 17, a.BONE, a.bold)
 			a.btn(Rect2(x + 837, bottom + 10, 40, 40), "den_plus", "+", false, 20, density >= 80)
 	else:
-		a.wrap_text(x + 311, bottom + 24, L.t("atlas.legend" if a.room.beacon else "room.solo_detail"), 536, 17, a.LOW, 22)
+		a.text_at(x + 311, bottom + 35, L.t("atlas.legend" if a.room.beacon else "room.solo_detail"), 17, a.LOW, a.body, 0, 536)
 	if back in ["network", "setup"]:
 		a.btn(Rect2(x + 891, bottom, 259, 56), "use_map", L.t("atlas.choose"), true, 19)
 	else:
@@ -416,25 +445,15 @@ func draw_browser(x, y):
 		a.btn(Rect2(x + 1026, bottom, 124, 56), "play_map", L.t("atlas.play"), true, 19)
 
 
-# These are starting sites, not assigned players. Use the strategic map's
-# own castle and lighthouse silhouettes, preserving the gold home marker.
+# Capital choices belong to the live map. Only the fixed objective is known.
 func _draw_starts():
-	if spots.size() <= Rules.BEACON or capitals.is_empty():
+	if not app.room.beacon or spots.size() <= Rules.BEACON or capitals.is_empty():
 		return
-	var mine := 0
-	if not app.room.online and spots == app.room.spots:
-		mine = maxi(0, capitals.find(app.room.solo_site))
 	var scale_px: float = maxf(.35, app.get_viewport_transform().get_scale().x)
-	for slot in range(capitals.size() + int(app.room.beacon)):
-		var goal := slot == capitals.size()
-		var site: int = Rules.BEACON if goal else capitals[slot]
-		var pt: Vector2 = map_rect.position + spots[site] * map_rect.size / (Vector2(840, 480) * size_scale)
-		var seat := 0 if slot == mine else mine if slot == 0 else slot
-		var texture: Texture2D = app.sea.markers[-1][2] if goal else app.sea.markers[seat][1]
-		var important := goal or slot == mine
-		var span := Vector2.ONE * maxf(26. if important else 20., (18. if important else 15.) / scale_px)
-		var corner := (pt - span * .5).round().clamp(map_rect.position, map_rect.end - span)
-		app.draw_texture_rect(texture, Rect2(corner, span), false)
+	var pt: Vector2 = map_rect.position + spots[Rules.BEACON] * map_rect.size / (Vector2(840, 480) * size_scale)
+	var span := Vector2.ONE * maxf(26., 18. / scale_px)
+	var corner := (pt - span * .5).round().clamp(map_rect.position, map_rect.end - span)
+	app.draw_texture_rect(app.sea.markers[-1][2], Rect2(corner, span), false)
 
 
 func draw_editor(x, y):

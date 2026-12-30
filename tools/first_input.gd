@@ -201,6 +201,7 @@ func begin_drag_path(points: PackedVector2Array) -> Vector2:
 	await frame()
 	var press = InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
+	press.shift_pressed = true # Explicit multi-point sector or march preview.
 	press.button_mask = MOUSE_BUTTON_MASK_LEFT
 	press.pressed = true
 	press.position = point

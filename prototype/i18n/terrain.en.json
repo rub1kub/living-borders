@@ -1,0 +1,23 @@
+{
+  "atlas.caldera": "Caldera",
+  "atlas.crossroads": "Five kingdoms",
+  "atlas.delta": "River delta",
+  "atlas.fjords": "Fjords",
+  "atlas.lakes": "Lakeland",
+  "atlas.landforms": "Terrain",
+  "atlas.meander": "Serpent coast",
+  "atlas.necklace": "Island necklace",
+  "atlas.passes": "High passes",
+  "atlas.rift": "Fracture",
+  "atlas.whirlpool": "Whirlpool",
+  "terrain.caldera": "An island in a\nlandlocked sea",
+  "terrain.crossroads": "Four mainlands and\na central island",
+  "terrain.delta": "A river splits across\nthe coastal plain",
+  "terrain.fjords": "Deep inlets force\nlong detours on land",
+  "terrain.lakes": "Follow the outer coast\nto bypass the lakes",
+  "terrain.meander": "A winding land route\nbetween deep bays",
+  "terrain.necklace": "Island chain around\nan open sea",
+  "terrain.passes": "Two passes through\nthe rocky ridge",
+  "terrain.rift": "Narrow straits divide\na fractured continent",
+  "terrain.whirlpool": "Two curved headlands\ncurl towards the centre"
+}

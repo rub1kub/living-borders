@@ -1,7 +1,7 @@
 extends Node
 ## Test-only autoload in a disposable copy of the release. See check_export.ps1.
 ## The template ignores --script. Keep the original main scene and embedded PCK.
-## -- --silent host|guest [--coop] (two human seats, optionally against 14 bots).
+## -- --silent host|guest [--coop] [--placement] (two human seats, optionally against 14 bots).
 ## --relay uses the configured service and a private room. Set TIDE_ROOM_CODE
 ## for the guest only. Plain loopback explicitly disables directory lookups.
 const LOOPBACK := "127.0.0.1"
@@ -9,6 +9,7 @@ const TIMEOUT_MS := 90000
 var app
 var host := false
 var coop := false
+var placement := false
 var relay := false
 var began := 0
 var states := PackedStringArray()
@@ -29,6 +30,7 @@ func _ready():
 		return failed("profile must be inside the temporary copy")
 	host = "host" in args
 	coop = "--coop" in args
+	placement = "--placement" in args
 	relay = "--relay" in args
 	var version: String = ProjectSettings.get_setting("application/config/version", "")
 	states.append(version.get_slice(".", 0) + "." + version.get_slice(".", 1) if "--mixed-patch" in args else version)
@@ -113,6 +115,11 @@ func click_button(key: String) -> bool:
 	if not point.is_finite():
 		failed("missing action " + key + " on " + app.page)
 		return false
+	await click_point(point)
+	return true
+
+
+func click_point(point: Vector2):
 	var where = get_tree().root.get_final_transform() * app.get_global_transform_with_canvas() * point
 	var motion := InputEventMouseMotion.new()
 	motion.position = where
@@ -127,6 +134,80 @@ func click_button(key: String) -> bool:
 		event.button_index = MOUSE_BUTTON_LEFT
 		Input.parse_input_event(event)
 		await frame()
+
+
+# Pick a real cell near each of the two balanced starts, on the same terrain.
+# Both copies calculate the pair before considering the other player's pick.
+func starting_pair(g, phase) -> PackedVector2Array:
+	var grid = g.frontier.grid
+	var anchors := PackedVector2Array()
+	for seat in g.seats:
+		anchors.append(grid.center(grid.index_of(g.map_data.sites[g.capital(seat)])))
+	for direction in [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
+		for offset in [12, 9, 6, 3]:
+			var pair := PackedVector2Array()
+			for seat in 2:
+				var home := anchors[seat]
+				var target: Vector2 = home + direction * offset
+				var others := anchors.duplicate()
+				others.remove_at(seat)
+				if grid.site(grid.index_of(target)) != grid.site(grid.index_of(home)) or phase.reason(g, target, others):
+					break
+				pair.append(target)
+			if pair.size() == 2:
+				return pair
+	return PackedVector2Array()
+
+
+func choose_capitals() -> bool:
+	var g = app.game
+	var phase = app.net.get("placement")
+	if phase == null or not phase.active or g.s.t != 0 or not g.s.plots.is_empty():
+		failed("missing placement before the first tick")
+		return false
+	var pair := starting_pair(g, phase)
+	if pair.size() != 2:
+		failed("no equivalent free cells near both starts")
+		return false
+	# Requiring the guest to see the first reservation rules out an automatic
+	# timeout passing the test. The host waits for the guest's real click.
+	if not host:
+		if not await wait_for(func(): return not phase.active or phase.homes[0] != phase.NONE):
+			failed("host reservation did not arrive")
+			return false
+		if not phase.active or phase.homes[0] != pair[0] or g.s.t != 0:
+			failed("wrong host reservation or clock advanced")
+			return false
+	var target := pair[app.me]
+	app.zoom_to(target)
+	await frame()
+	var point: Vector2 = app.sea.screen(target)
+	if app.hit(point) != "" or not Rect2(Vector2.ZERO, app.size).has_point(point):
+		failed("capital cell is covered")
+		return false
+	await click_point(point)
+	if phase.candidate != target or not g.s.plots.is_empty():
+		failed("free capital preview")
+		return false
+	if not await click_button("place_confirm"):
+		return false
+	if not await wait_for(func(): return not phase.active):
+		failed("capital confirmation")
+		return false
+	if g.s.t != 0 or g.s.plots.size() != g.seats:
+		failed("initial plots and clock")
+		return false
+	var grid = g.frontier.grid
+	for seat in g.seats:
+		var town: int = g.capital(seat)
+		var cell: int = grid.index_of(g.positions[town])
+		if not g.s.plots.has(town) or grid.site(cell) < 0 or g.s.land[cell] != seat + 1:
+			failed("unowned capital for seat " + str(seat))
+			return false
+		if seat < 2 and g.positions[town] != pair[seat]:
+			failed("confirmed cell was replaced")
+			return false
+	print("PASS placement ", g.seats, " capitals, two free picks at tick 0")
 	return true
 
 
@@ -258,6 +339,8 @@ func run():
 			return
 	if not await wait_for(func(): return app.running):
 		return failed("running")
+	if placement and not await choose_capitals():
+		return
 	var g = app.game
 	if (
 		g.s.t != 0 or g.seats != 2 + bots or g.positions.size() != 541 or g.s.beacon
@@ -285,8 +368,9 @@ func run():
 		link.comms._submit("North")
 		link.comms.close()
 	else:
+		var plots_after_order: int = g.seats + 1 if placement else 1
 		if not await wait_for(func():
-			return g.s.f[1].guard == guard and g.s.plots.size() == 1 and link.comms._messages.size() == 1
+			return g.s.f[1].guard == guard and g.s.plots.size() == plots_after_order and link.comms._messages.size() == 1
 		):
 			return failed("authoritative orders and chat")
 		for k in first:

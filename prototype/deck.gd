@@ -31,7 +31,23 @@ const FAMILIES := [
 	"deck.set.harvest", "deck.set.runes", "deck.set.earth",
 	"deck.set.desert", "deck.set.snowfield", "deck.set.mushroom",
 	"deck.set.council", "deck.set.sails", "deck.set.spires",
-	"deck.set.spirits", "deck.set.levers", "deck.set.horizon"
+	"deck.set.spirits", "deck.set.levers", "deck.set.horizon",
+	"deck.set.floes", "deck.set.coppice", "deck.set.vigil",
+	"deck.set.anchorage", "deck.set.embassy", "deck.set.weave",
+	"deck.set.kiln", "deck.set.outriders", "deck.set.hoardice",
+	"deck.set.terraces", "deck.set.rally", "deck.set.breakwater",
+	"deck.set.bazaarroad", "deck.set.refuge", "deck.set.treadle",
+	"deck.set.homeland", "deck.set.rimework", "deck.set.heirloom",
+	"deck.set.cadets", "deck.set.firstsail", "deck.set.timberfair",
+	"deck.set.clockstar", "deck.set.stonecut", "deck.set.pathfinders",
+	"deck.set.icepact", "deck.set.folks", "deck.set.civic",
+	"deck.set.quays", "deck.set.fairsday", "deck.set.echoes",
+	"deck.set.posthouse", "deck.set.barters", "deck.set.thaw",
+	"deck.set.rescue", "deck.set.bannerlaw", "deck.set.seafoam",
+	"deck.set.creditor", "deck.set.mirrors", "deck.set.belltower",
+	"deck.set.rangeroad", "deck.set.bluenight", "deck.set.native",
+	"deck.set.regiments", "deck.set.grainroute", "deck.set.dutyfree",
+	"deck.set.hearthfire", "deck.set.waterwheel", "deck.set.waystone"
 ]
 const BONUSES := [
 	"rules.winter_road", "rules.the_forest_wakes", "rules.call_to_arms",
@@ -57,7 +73,23 @@ const BONUSES := [
 	"deck.bonus.harvest", "deck.bonus.runes", "deck.bonus.earth",
 	"deck.bonus.desert", "deck.bonus.snowfield", "deck.bonus.mushroom",
 	"deck.bonus.council", "deck.bonus.sails", "deck.bonus.spires",
-	"deck.bonus.spirits", "deck.bonus.levers", "deck.bonus.horizon"
+	"deck.bonus.spirits", "deck.bonus.levers", "deck.bonus.horizon",
+	"deck.bonus.floes", "deck.bonus.coppice", "deck.bonus.vigil",
+	"deck.bonus.anchorage", "deck.bonus.embassy", "deck.bonus.weave",
+	"deck.bonus.kiln", "deck.bonus.outriders", "deck.bonus.hoardice",
+	"deck.bonus.terraces", "deck.bonus.rally", "deck.bonus.breakwater",
+	"deck.bonus.bazaarroad", "deck.bonus.refuge", "deck.bonus.treadle",
+	"deck.bonus.homeland", "deck.bonus.rimework", "deck.bonus.heirloom",
+	"deck.bonus.cadets", "deck.bonus.firstsail", "deck.bonus.timberfair",
+	"deck.bonus.clockstar", "deck.bonus.stonecut", "deck.bonus.pathfinders",
+	"deck.bonus.icepact", "deck.bonus.folks", "deck.bonus.civic",
+	"deck.bonus.quays", "deck.bonus.fairsday", "deck.bonus.echoes",
+	"deck.bonus.posthouse", "deck.bonus.barters", "deck.bonus.thaw",
+	"deck.bonus.rescue", "deck.bonus.bannerlaw", "deck.bonus.seafoam",
+	"deck.bonus.creditor", "deck.bonus.mirrors", "deck.bonus.belltower",
+	"deck.bonus.rangeroad", "deck.bonus.bluenight", "deck.bonus.native",
+	"deck.bonus.regiments", "deck.bonus.grainroute", "deck.bonus.dutyfree",
+	"deck.bonus.hearthfire", "deck.bonus.waterwheel", "deck.bonus.waystone"
 ]
 const CARDS := [
 	"cards.white_trail", "cards.shore_ice", "cards.ice_drift",
@@ -131,7 +163,55 @@ const CARDS := [
 	"deck.card.spires_1", "deck.card.spires_2", "deck.card.spires_3",
 	"deck.card.spirits_1", "deck.card.spirits_2", "deck.card.spirits_3",
 	"deck.card.levers_1", "deck.card.levers_2", "deck.card.levers_3",
-	"deck.card.horizon_1", "deck.card.horizon_2", "deck.card.horizon_3"
+	"deck.card.horizon_1", "deck.card.horizon_2", "deck.card.horizon_3",
+	"deck.card.floes_1", "deck.card.floes_2", "deck.card.floes_3",
+	"deck.card.coppice_1", "deck.card.coppice_2", "deck.card.coppice_3",
+	"deck.card.vigil_1", "deck.card.vigil_2", "deck.card.vigil_3",
+	"deck.card.anchorage_1", "deck.card.anchorage_2", "deck.card.anchorage_3",
+	"deck.card.embassy_1", "deck.card.embassy_2", "deck.card.embassy_3",
+	"deck.card.weave_1", "deck.card.weave_2", "deck.card.weave_3",
+	"deck.card.kiln_1", "deck.card.kiln_2", "deck.card.kiln_3",
+	"deck.card.outriders_1", "deck.card.outriders_2", "deck.card.outriders_3",
+	"deck.card.hoardice_1", "deck.card.hoardice_2", "deck.card.hoardice_3",
+	"deck.card.terraces_1", "deck.card.terraces_2", "deck.card.terraces_3",
+	"deck.card.rally_1", "deck.card.rally_2", "deck.card.rally_3",
+	"deck.card.breakwater_1", "deck.card.breakwater_2", "deck.card.breakwater_3",
+	"deck.card.bazaarroad_1", "deck.card.bazaarroad_2", "deck.card.bazaarroad_3",
+	"deck.card.refuge_1", "deck.card.refuge_2", "deck.card.refuge_3",
+	"deck.card.treadle_1", "deck.card.treadle_2", "deck.card.treadle_3",
+	"deck.card.homeland_1", "deck.card.homeland_2", "deck.card.homeland_3",
+	"deck.card.rimework_1", "deck.card.rimework_2", "deck.card.rimework_3",
+	"deck.card.heirloom_1", "deck.card.heirloom_2", "deck.card.heirloom_3",
+	"deck.card.cadets_1", "deck.card.cadets_2", "deck.card.cadets_3",
+	"deck.card.firstsail_1", "deck.card.firstsail_2", "deck.card.firstsail_3",
+	"deck.card.timberfair_1", "deck.card.timberfair_2", "deck.card.timberfair_3",
+	"deck.card.clockstar_1", "deck.card.clockstar_2", "deck.card.clockstar_3",
+	"deck.card.stonecut_1", "deck.card.stonecut_2", "deck.card.stonecut_3",
+	"deck.card.pathfinders_1", "deck.card.pathfinders_2", "deck.card.pathfinders_3",
+	"deck.card.icepact_1", "deck.card.icepact_2", "deck.card.icepact_3",
+	"deck.card.folks_1", "deck.card.folks_2", "deck.card.folks_3",
+	"deck.card.civic_1", "deck.card.civic_2", "deck.card.civic_3",
+	"deck.card.quays_1", "deck.card.quays_2", "deck.card.quays_3",
+	"deck.card.fairsday_1", "deck.card.fairsday_2", "deck.card.fairsday_3",
+	"deck.card.echoes_1", "deck.card.echoes_2", "deck.card.echoes_3",
+	"deck.card.posthouse_1", "deck.card.posthouse_2", "deck.card.posthouse_3",
+	"deck.card.barters_1", "deck.card.barters_2", "deck.card.barters_3",
+	"deck.card.thaw_1", "deck.card.thaw_2", "deck.card.thaw_3",
+	"deck.card.rescue_1", "deck.card.rescue_2", "deck.card.rescue_3",
+	"deck.card.bannerlaw_1", "deck.card.bannerlaw_2", "deck.card.bannerlaw_3",
+	"deck.card.seafoam_1", "deck.card.seafoam_2", "deck.card.seafoam_3",
+	"deck.card.creditor_1", "deck.card.creditor_2", "deck.card.creditor_3",
+	"deck.card.mirrors_1", "deck.card.mirrors_2", "deck.card.mirrors_3",
+	"deck.card.belltower_1", "deck.card.belltower_2", "deck.card.belltower_3",
+	"deck.card.rangeroad_1", "deck.card.rangeroad_2", "deck.card.rangeroad_3",
+	"deck.card.bluenight_1", "deck.card.bluenight_2", "deck.card.bluenight_3",
+	"deck.card.native_1", "deck.card.native_2", "deck.card.native_3",
+	"deck.card.regiments_1", "deck.card.regiments_2", "deck.card.regiments_3",
+	"deck.card.grainroute_1", "deck.card.grainroute_2", "deck.card.grainroute_3",
+	"deck.card.dutyfree_1", "deck.card.dutyfree_2", "deck.card.dutyfree_3",
+	"deck.card.hearthfire_1", "deck.card.hearthfire_2", "deck.card.hearthfire_3",
+	"deck.card.waterwheel_1", "deck.card.waterwheel_2", "deck.card.waterwheel_3",
+	"deck.card.waystone_1", "deck.card.waystone_2", "deck.card.waystone_3"
 ]
 
 # The first three trios use their existing map and combat rules. All following
@@ -207,6 +287,54 @@ const RULES := [
 	[{"poor": {"food": 3}}, {"low_wood": {"wood": 3}, "growth": 20}, {"empty": {"squads": 1}, "work": {"gold": 1}}, {"repel": {"wood": 3}, "lost": {"squads": 2}}], # spirits
 	[{"build": 18, "battery": {"food": 2}}, {"pit": {"gold": 2}, "growth": 22}, {"build": 17, "trade": 1}, {"build": 24, "work": {"gold": 2}, "with_4": {"trade": 1}}], # levers
 	[{"small": {"food": 2}, "claim": 4}, {"claim": 4, "large": {"squads": 1}}, {"city": {"moves": 1}}, {"speed": 12, "claim": 7, "large": {"food": 2}}], # horizon
+	[{"calm": {"freeze": 24}, "speed": 8}, {"harbor": {"freeze": 18}, "with_3": {"navy": 1}}, {"bridge": {"gold": 2}, "with_4": {"trade": 1}}, {"pact": {"freeze": 35}, "bridge": {"food": 3}}], # floes
+	[{"both": {"food": 3}, "growth": 15}, {"solo": {"wood": 2}, "with_6": {"fort": 1}}, {"city": {"wood": 2}, "both": {"gold": 1}}, {"both": {"squads": 1}, "defense": 1}], # coppice
+	[{"calm": {"squads": 1}, "food": 1}, {"active": {"food": 3}, "speed": 8}, {"full": {"gold": 2}, "with_6": {"supply": 1}}, {"repel": {"squads": 2}, "calm": {"wood": 2}}], # vigil
+	[{"solo": {"gold": 2}, "navy": 1}, {"pact": {"wood": 3}, "trade": 1}, {"calm": {"gold": 1}, "harbor": {"food": 2}}, {"pact": {"gold": 3}, "with_4": {"navy": 2}}], # anchorage
+	[{"pact": {"gold": 2}, "science": 1}, {"pact": {"food": 3}, "new": {"wood": 1}}, {"pact": {"wood": 2}, "with_1": {"food": 1}}, {"pact": {"moves": 1}, "trade": 1}], # embassy
+	[{"mix": {"gold": 2}, "growth": 15}, {"mix": {"freeze": 20}, "with_0": {"speed": 10}}, {"mix": {"moves": 1}, "new": {"food": 2}}, {"mix": {"squads": 1}, "science": 1}], # weave
+	[{"bread": {"food": 3}, "build": 10}, {"solo": {"wood": 2}, "build": 15}, {"market": {"gold": 1}, "bread": {"wood": 3}}, {"bread": {"gold": 3}, "growth": 22}], # kiln
+	[{"active": {"gold": 2}, "claim": 4}, {"active": {"food": 3}, "with_2": {"speed": 9}}, {"active": {"moves": 1}, "supply": 1}, {"active": {"squads": 1}, "claim": 6}], # outriders
+	[{"bread": {"freeze": 25}, "food": 1}, {"solo": {"freeze": 25}, "defense": 1}, {"calm": {"freeze": 22}, "with_5": {"science": 1}}, {"solo": {"squads": 1}, "bridge": {"wood": 3}}], # hoardice
+	[{"pit": {"food": 3}, "both": {"wood": 2}}, {"bread": {"wood": 3}, "growth": 16}, {"pact": {"food": 3}, "with_4": {"trade": 1}}, {"both": {"gold": 2}, "bread": {"food": 4}}], # terraces
+	[{"war": {"food": 3}, "speed": 9}, {"war": {"squads": 1}, "empty": {"food": 2}}, {"pact": {"squads": 1}, "defense": 1}, {"war": {"wood": 3}, "attack": 1}], # rally
+	[{"war": {"gold": 2}, "navy": 1}, {"calm": {"wood": 3}, "with_1": {"navy": 1}}, {"full": {"wood": 3}, "fort": 1}, {"war": {"freeze": 24}, "harbor": {"squads": 1}}], # breakwater
+	[{"mix": {"food": 3}, "trade": 1}, {"both": {"gold": 2}, "market": {"wood": 2}}, {"pact": {"moves": 1}, "with_7": {"trade": 1}}, {"mix": {"gold": 3}, "pact": {"food": 4}}], # bazaarroad
+	[{"solo": {"food": 3}, "lost": {"wood": 2}}, {"solo": {"moves": 1}, "speed": 10}, {"solo": {"squads": 1}, "with_2": {"fort": 1}}, {"solo": {"freeze": 30, "gold": 3}}], # refuge
+	[{"both": {"wood": 2}, "build": 17}, {"pact": {"wood": 2}, "with_3": {"navy": 1}}, {"calm": {"gold": 2}, "market": {"food": 2}}, {"mix": {"wood": 3}, "trade": 1, "build": 15}], # treadle
+	[{"solo": {"moves": 1}, "claim": 5}, {"calm": {"food": 3}, "growth": 18}, {"active": {"wood": 3}, "growth": 16}, {"solo": {"gold": 2}, "active": {"food": 4}}], # homeland
+	[{"age": {"freeze": 32}, "build": 14}, {"mix": {"wood": 3}, "with_5": {"science": 1}}, {"active": {"freeze": 25}, "speed": 8}, {"age": {"squads": 2}, "mix": {"freeze": 24}}], # rimework
+	[{"age": {"food": 4}, "growth": 16}, {"solo": {"food": 3}, "city": {"gold": 1}}, {"bread": {"gold": 2}, "with_6": {"build": 15}}, {"age": {"moves": 1}, "both": {"food": 4}}], # heirloom
+	[{"age": {"squads": 2}, "supply": 1}, {"active": {"wood": 2}, "defense": 1}, {"full": {"gold": 2}, "science": 1}, {"age": {"food": 4}, "war": {"squads": 2}}], # cadets
+	[{"age": {"moves": 1}, "navy": 1}, {"active": {"wood": 2}, "with_7": {"claim": 7}}, {"mix": {"food": 3}, "harbor": {"gold": 1}}, {"age": {"wood": 4}, "trade": 1, "speed": 12}], # firstsail
+	[{"both": {"gold": 2}, "trade": 1}, {"pact": {"wood": 3}, "forest": {"food": 2}}, {"active": {"wood": 2}, "with_6": {"build": 15}}, {"both": {"wood": 4}, "age": {"gold": 3}}], # timberfair
+	[{"age": {"gold": 3}, "science": 1}, {"age": {"freeze": 32}, "with_3": {"trade": 1}}, {"season": {"gold": 2}, "mix": {"wood": 2}}, {"age": {"squads": 2, "moves": 1}}], # clockstar
+	[{"age": {"wood": 4}, "fort": 1}, {"active": {"food": 2}, "build": 16}, {"full": {"wood": 2}, "with_2": {"fort": 1}}, {"age": {"gold": 3}, "walled": {"squads": 1}}], # stonecut
+	[{"age": {"moves": 1}, "speed": 10}, {"solo": {"wood": 2}, "claim": 5}, {"active": {"gold": 2}, "with_4": {"trade": 1}}, {"age": {"food": 4}, "active": {"wood": 3}}], # pathfinders
+	[{"war": {"freeze": 25}, "fort": 1}, {"pact": {"food": 3}, "bridge": {"moves": 1}}, {"pact": {"gold": 2}, "with_3": {"navy": 1}}, {"pact": {"squads": 1}, "war": {"freeze": 30}}], # icepact
+	[{"pact": {"wood": 3}, "growth": 18}, {"calm": {"food": 3}, "with_5": {"science": 1}}, {"mix": {"squads": 1}, "forest": {"food": 2}}, {"pact": {"gold": 2}, "both": {"squads": 1}}], # folks
+	[{"full": {"wood": 3}, "build": 15}, {"full": {"food": 3}, "bread": {"gold": 2}}, {"full": {"moves": 1}, "claim": 5}, {"full": {"gold": 3}, "calm": {"food": 3}}], # civic
+	[{"calm": {"gold": 2}, "trade": 1}, {"bread": {"gold": 2}, "navy": 1}, {"pact": {"moves": 1}, "harbor": {"wood": 2}}, {"calm": {"wood": 3}, "pact": {"squads": 1}}], # quays
+	[{"bread": {"gold": 2}, "trade": 1}, {"bread": {"food": 3}, "with_6": {"wood": 1}}, {"mix": {"moves": 1}, "market": {"gold": 1}}, {"bread": {"squads": 1}, "calm": {"gold": 2}}], # fairsday
+	[{"both": {"wood": 3}, "with_1": {"science": 1}}, {"solo": {"gold": 2}, "age": {"food": 3}}, {"war": {"squads": 1}, "with_7": {"speed": 10}}, {"age": {"gold": 3}, "mix": {"squads": 1}}], # echoes
+	[{"active": {"wood": 2}, "speed": 9}, {"pact": {"moves": 1}, "science": 1}, {"full": {"food": 3}, "with_7": {"speed": 10}}, {"pact": {"gold": 2}, "active": {"moves": 1}}], # posthouse
+	[{"solo": {"food": 3}, "trade": 1}, {"active": {"gold": 2}, "market": {"wood": 2}}, {"mix": {"wood": 2}, "with_4": {"trade": 1}}, {"active": {"moves": 1}, "both": {"gold": 2}}], # barters
+	[{"both": {"freeze": 25}, "food": 1}, {"season": {"freeze": 25}, "with_1": {"growth": 22}}, {"full": {"freeze": 18}, "wood": 1}, {"both": {"gold": 2}, "season": {"wood": 4}}], # thaw
+	[{"war": {"food": 3}, "forest": {"wood": 2}}, {"war": {"moves": 1}, "growth": 16}, {"war": {"squads": 1}, "with_2": {"speed": 10}}, {"war": {"gold": 2}, "both": {"wood": 3}}], # rescue
+	[{"solo": {"squads": 1}, "fort": 1}, {"solo": {"gold": 2}, "defense": 1}, {"solo": {"food": 3}, "defend": {"wood": 2}}, {"solo": {"wood": 3}, "war": {"squads": 1}}], # bannerlaw
+	[{"solo": {"food": 3}, "navy": 1}, {"calm": {"gold": 2}, "with_5": {"science": 1}}, {"active": {"moves": 1}, "harbor": {"food": 2}}, {"active": {"gold": 3}, "navy": 2}], # seafoam
+	[{"war": {"gold": 2}, "with_2": {"supply": 1}}, {"full": {"gold": 2}, "trade": 1}, {"age": {"wood": 4}, "with_6": {"build": 15}}, {"war": {"food": 4}, "full": {"wood": 3}}], # creditor
+	[{"pact": {"squads": 1}, "with_2": {"supply": 1}}, {"pact": {"freeze": 24}, "new": {"gold": 1}}, {"pact": {"food": 3}, "science": 1}, {"pact": {"wood": 3}, "mix": {"gold": 3}}], # mirrors
+	[{"full": {"gold": 2}, "build": 17}, {"war": {"squads": 1}, "walled": {"food": 2}}, {"calm": {"food": 3}, "growth": 22, "with_4": {"trade": 1}}, {"war": {"wood": 3}, "calm": {"gold": 2}}], # belltower
+	[{"both": {"food": 3}, "claim": 5}, {"active": {"freeze": 25}, "with_3": {"speed": 10}}, {"bread": {"moves": 1}, "supply": 1}, {"both": {"moves": 1}, "city": {"food": 3}}], # rangeroad
+	[{"full": {"freeze": 25}, "fort": 1}, {"mix": {"freeze": 24}, "science": 1}, {"war": {"freeze": 22}, "with_5": {"defense": 1}}, {"mix": {"gold": 2}, "bridge": {"squads": 1}}], # bluenight
+	[{"active": {"food": 3}, "growth": 15}, {"both": {"gold": 2}, "with_3": {"trade": 1}}, {"full": {"food": 3}, "wood": 1}, {"active": {"wood": 3}, "bread": {"gold": 3}}], # native
+	[{"both": {"squads": 1}, "with_1": {"speed": 9}}, {"mix": {"squads": 1}, "supply": 1}, {"bread": {"food": 2}, "defense": 1}, {"mix": {"wood": 3}, "pact": {"squads": 1}}], # regiments
+	[{"bread": {"wood": 2}, "harbor": {"gold": 1}}, {"full": {"food": 3}, "navy": 1}, {"bread": {"freeze": 24}, "with_0": {"trade": 1}}, {"bread": {"squads": 1}, "active": {"gold": 2}}], # grainroute
+	[{"calm": {"moves": 1}, "trade": 1}, {"solo": {"wood": 2}, "with_3": {"trade": 1}}, {"pact": {"gold": 2}, "full": {"food": 3}}, {"calm": {"squads": 1}, "harbor": {"gold": 3}}], # dutyfree
+	[{"bread": {"food": 3}, "science": 1}, {"calm": {"wood": 3}, "with_2": {"defense": 1}}, {"war": {"food": 3}, "with_6": {"build": 15}}, {"calm": {"gold": 2}, "war": {"moves": 1}}], # hearthfire
+	[{"mix": {"wood": 3}, "build": 18}, {"both": {"wood": 2}, "mill": {"food": 2}}, {"solo": {"gold": 2}, "bread": {"wood": 2}}, {"bread": {"gold": 3}, "mix": {"moves": 1}}], # waterwheel
+	[{"mix": {"moves": 1}, "speed": 9}, {"war": {"wood": 3}, "claim": 5}, {"calm": {"food": 3}, "active": {"wood": 2}}, {"mix": {"squads": 1}, "active": {"food": 4}}], # waystone
 ]
 
 const BUILDINGS := [
@@ -216,6 +344,7 @@ const BUILDINGS := [
 # Only stable, immutable lookup data is cached. The owned cards (and therefore
 # the available triggers) always belong to the current match, never a menu demo.
 static var _index := {}
+static var _partners := {}
 
 
 static func path(k: int) -> int:
@@ -332,7 +461,10 @@ static func _member(g, cards: Array, k: int, skip: int) -> int:
 	return g.rand_from(options)
 
 
-static func _explore(g, pool: Array, hand: Array) -> int:
+# A third of the time, use the last free slot to offer a card whose
+# cross-path bonus is already active, or that unlocks a bonus we own.
+# Keep the ordinary pool for the opening hand and for all other slots.
+static func _explore(g, pool: Array, hand: Array, owned: Array) -> int:
 	var avoid := 0
 	for i in hand:
 		avoid |= 1 << path(int(i / 3))
@@ -340,7 +472,22 @@ static func _explore(g, pool: Array, hand: Array) -> int:
 	for i in pool:
 		if (avoid & (1 << path(int(i / 3)))) == 0:
 			away.append(i)
-	return g.rand_from(away if away else pool)
+	var choices := away if away else pool
+	if hand.size() == 2 and owned and g.rng.randi_range(0, 2) == 0:
+		_prepare()
+		var have := 0
+		var wanted := 0
+		for id in owned:
+			have |= 1 << path(int(id / 3))
+			wanted |= int(_partners.get(id, 0))
+		var pairs := []
+		for id in choices:
+			var bit := 1 << path(int(id / 3))
+			if (bit & wanted & ~have) or (have & int(_partners.get(id, 0))):
+				pairs.append(id)
+		if pairs:
+			return g.rand_from(pairs)
+	return g.rand_from(choices)
 
 
 static func draw(g, f: int) -> void:
@@ -369,11 +516,12 @@ static func draw(g, f: int) -> void:
 			guided = _member(g, p.cards, base, copy)
 			hand.append(guided)
 			fresh.erase(guided)
+	var owned := taken.duplicate()
 	for i in hand:
 		taken.erase(i)
 	while hand.size() < 3:
 		var pool: Array = fresh if fresh else taken
-		var choice := _explore(g, pool, hand)
+		var choice := _explore(g, pool, hand, owned if fresh else [])
 		hand.append(choice)
 		pool.erase(choice)
 	# Shuffle with the authoritative match RNG, independent of Array.shuffle()
@@ -410,6 +558,10 @@ static func _prepare() -> void:
 		for slot in 4:
 			var rule: Dictionary = RULES[row][slot]
 			for key: String in rule:
+				if slot < 3 and key.begins_with("with_"):
+					var id := (CLASSIC + row) * 3 + slot
+					_partners[id] = int(_partners.get(id, 0)) | (1 << int(key.right(1)))
+					continue
 				if rule[key] is not Dictionary or key.begins_with("with_") or key == "take":
 					continue
 				if not _index.has(key):
@@ -490,10 +642,29 @@ static func _periodic(g, f: int, batch: Dictionary) -> void:
 	var p: Dictionary = g.s.f[f]
 	var cards: Array = p.cards
 	var towns: int = g.count(f)
+	var fighting := false
+	var ally := false
+	for other in g.seats:
+		if other == f or not g.alive(other):
+			continue
+		fighting = fighting or g.at_war(f, other)
+		ally = ally or g.allied(f, other) or g.treaties.alliance(g, f, other)
 	var checks := {
+		"calm": not fighting, "war": fighting, "pact": ally,
+		"solo": towns == 1, "full": p.u >= g.cap(f),
 		"hunger": p.g < 6, "low_wood": p.w < 6, "empty": p.u < 3,
 		"poor": p.gold < 5, "rich": p.gold >= 10, "small": towns <= 3, "large": towns >= 5
 	}
+	if _wants(cards, "mix"):
+		var mask := _presence(cards)
+		var paths := 0
+		for path_id in PATHS.size():
+			paths += (mask >> path_id) & 1
+		checks.mix = paths >= 3
+	for claim in g.s.claims:
+		if claim.f == f and claim.start <= g.s.t and g.s.t < claim.end:
+			checks.active = true
+			break
 	if _wants(cards, "bridge"):
 		for road in g.s.bridges:
 			if g.s.who[road.a] == f or g.s.who[road.b] == f:
@@ -510,6 +681,8 @@ static func _periodic(g, f: int, batch: Dictionary) -> void:
 		var kind: int = g.s.build[i]
 		if kind > 0 and kind < BUILDINGS.size():
 			checks[BUILDINGS[kind]] = true
+	checks.both = checks.has("forest") and checks.has("field")
+	checks.bread = checks.has("mill") and checks.has("granary")
 	for key in checks:
 		if checks[key]:
 			_trigger(batch, cards, key)
@@ -517,7 +690,7 @@ static func _periodic(g, f: int, batch: Dictionary) -> void:
 
 # Only the host pays out. All predicates read the same pre-payout state:
 # a food award and a shortage check cannot race each other across peers.
-static func on_tick(g, f: int) -> void:
+static func on_tick(g, f: int, ages: int = 0) -> void:
 	var s: Dictionary = g.s
 	if s.t <= 0 or not g.alive(f):
 		return
@@ -525,6 +698,8 @@ static func on_tick(g, f: int) -> void:
 	var p: Dictionary = s.f[f]
 	var cards: Array = p.cards
 	var batch := {}
+	if ages > 0:
+		_trigger(batch, cards, "age", ages)
 	if s.t % 45 == 0:
 		_periodic(g, f, batch)
 		if s.t % 90 == 0:

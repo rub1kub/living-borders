@@ -6,6 +6,145 @@ const NAMES := ["clans", "guilds", "towers", "sails", "scholars", "foundries", "
 const SKILLS := ["supply", "attack", "defense"]
 const BASE_RESEARCH := 2
 const SURPLUS_UNIT := 8
+const W = preload("res://works.gd")
+# IDs 0–15 are permanent upgrades, including upgrades to existing sites.
+# The third option in each era has its own rule, IDs 16–23. Keep save
+# and snapshot IDs separate from the number of buttons in a command.
+const OPTIONS := 3
+enum { BARTER = 16, WATCH, CONVOYS, EXCHANGE, SHIFTS, SURVEY, APPRENTICES, RELIEF }
+const SITES := [
+	W.MILL, W.STORE, W.FORT, W.BARRACKS, W.HARBOR, W.SHIPYARD, W.ACADEMY, W.MARKET,
+	W.BATTERY, W.MINE, W.GRANARY, 0, 0, 0, 0, 0
+]
+const EFFECTS := [
+	"milling", "lumber", "fort", "bunks", "trade", "navy", "scholar", "exchange",
+	"redoubt", "mine", "grain", "recruit", "build", "speed", "attack", "supply"
+]
+const AMOUNTS := [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 25, 20, 1, 2]
+
+
+static func pending(p: Dictionary) -> int:
+	# A host from an earlier release only has the three paid skills.
+	return maxi(0, p.era - p.charters.size()) if p.has("charters") else 0
+
+
+static func first_option(era: int) -> int:
+	return ((era - 1) % NAMES.size()) * 2
+
+
+static func charter(era: int, side: int) -> int:
+	return first_option(era) + side if side < 2 else BARTER + (era - 1) % NAMES.size()
+
+
+static func command(era: int, option: int) -> int:
+	# Encode the exact transition. A duplicate click or late packet cannot
+	# choose a branch for the following era, even with several pending.
+	return SKILLS.size() + OPTIONS * (era - 1) + option
+
+
+static func available(p: Dictionary, id: int) -> bool:
+	if id < SKILLS.size():
+		return id >= 0
+	return pending(p) > 0 and (id - SKILLS.size()) / OPTIONS == p.charters.size()
+
+
+static func valid(p: Dictionary) -> bool:
+	if not p.has("charters"):
+		return true
+	if not p.charters is PackedByteArray or not p.get("era") is int or p.charters.size() > p.era:
+		return false
+	for i in p.charters.size():
+		var id: int = p.charters[i]
+		if id != charter(i + 1, 2) and (id >= BARTER or id / 2 != i % NAMES.size()):
+			return false
+	return true
+
+
+static func rank(p: Dictionary, option: int) -> int:
+	return p.charters.count(option) if p.has("charters") else 0
+
+
+static func auto_charter(g, f: int):
+	var p: Dictionary = g.s.f[f]
+	while pending(p):
+		var era: int = p.charters.size() + 1
+		var first := first_option(era)
+		var left := W.count(g, f, SITES[first]) if SITES[first] else 0
+		var right := W.count(g, f, SITES[first + 1]) if SITES[first + 1] else 0
+		var option := int(right > left)
+		# Prefer a rule that helps the country now. Otherwise keep investing
+		# in existing buildings. Tie-breaking never advances the deck RNG.
+		if _useful(g, f, p, charter(era, 2)):
+			option = 2
+		elif left == right:
+			option = posmod(hash(Vector3i(g.map_data.seed, f, era)), 2)
+		if not upgrade(g, f, command(era, option)):
+			break
+
+
+static func _useful(g, f: int, p: Dictionary, rule: int) -> bool:
+	match rule:
+		BARTER:
+			return p.g < 6 and p.w >= 15
+		WATCH:
+			if p.u < g.cap(f):
+				for job in g.s.jobs:
+					if job.kind == g.ATTACK and g.s.who[job.b] == f:
+						return true
+		CONVOYS:
+			for ship in g.s.fleet:
+				if ship.f == f and ship.trade and ship.pay >= 3 and ship.paid_on > g.s.t - g.INCOME:
+					return true
+		EXCHANGE:
+			if g.treaties.support(g, f):
+				return true
+			if g.s.teams:
+				for other in g.seats:
+					if f != other and g.alive(other) and g.allied(f, other):
+						return true
+		SHIFTS:
+			for line in p.production:
+				if line.quantity and line.end > g.s.t:
+					return true
+		SURVEY:
+			var biomes := {}
+			for town in g._network(f).towns:
+				biomes[g.biome(town)] = true
+				if biomes.size() >= 3:
+					return true
+		APPRENTICES:
+			return p.skills.max() > p.skills.min()
+		RELIEF:
+			return g._network(f).towns.size() == 1
+	return false
+
+
+# Run once per actual collection, never while previewing the next one.
+static func _harvest(g, f: int, p: Dictionary):
+	var barter := rank(p, BARTER)
+	for step in barter:
+		if not _useful(g, f, p, BARTER):
+			break
+		p.w -= 3
+		p.g += 2
+	var watchers := rank(p, WATCH)
+	if watchers and _useful(g, f, p, WATCH):
+		p.u = mini(g.cap(f), p.u + watchers)
+	var convoys := rank(p, CONVOYS)
+	if convoys and _useful(g, f, p, CONVOYS):
+		g.Economy.receive(g, f, 0, 2 * convoys)
+	var shifts := rank(p, SHIFTS)
+	if shifts:
+		for line in p.production:
+			if line.quantity and line.end > g.s.t:
+				line.end = maxi(g.s.t, line.end - 5 * shifts)
+	var surveys := rank(p, SURVEY)
+	if surveys and g.s.t % 90 == 0 and _useful(g, f, p, SURVEY):
+		p.move += surveys
+	var relief := rank(p, RELIEF)
+	if relief and _useful(g, f, p, RELIEF):
+		g.Economy.receive(g, f, 2 * relief, 2 * relief)
+
 
 static func title(era: int) -> String:
 	var number: int = 1 + era / NAMES.size()
@@ -29,13 +168,16 @@ static func progress(g, f: int) -> float:
 static func research(g, f: int) -> Dictionary:
 	var towns := maxi(0, g._network(f).towns.size() - 1)
 	var urban := floori(sqrt(towns))
-	var academies: int = g.Works.count(g, f, g.Works.ACADEMY)
+	var academies: int = g.Works.count(g, f, g.Works.ACADEMY) * (1 + g.perk(f, "scholar"))
 	var cards: int = g.perk(f, "science")
 	var surplus := floori(sqrt(float(g.s.f[f].civic) / SURPLUS_UNIT))
-	var steady := BASE_RESEARCH + urban + academies + cards
+	var treaties := 2 * rank(g.s.f[f], EXCHANGE)
+	if treaties and not _useful(g, f, g.s.f[f], EXCHANGE):
+		treaties = 0
+	var steady := BASE_RESEARCH + urban + academies + cards + treaties
 	return {
 		"towns": towns, "target": (urban + 1) * (urban + 1),
-		"urban": urban, "academies": academies, "cards": cards,
+		"urban": urban, "academies": academies, "cards": cards, "treaties": treaties,
 		"surplus": surplus, "steady": steady, "gain": steady + surplus
 	}
 
@@ -60,6 +202,8 @@ static func advance(g, f: int):
 	var p: Dictionary = g.s.f[f]
 	p.tech += rate(g, f)
 	p.civic %= SURPLUS_UNIT
+	if p.has("charters") and not p.charters.is_empty():
+		_harvest(g, f, p)
 	while p.tech >= threshold(p.era):
 		p.tech -= threshold(p.era)
 		p.era += 1
@@ -67,7 +211,11 @@ static func advance(g, f: int):
 
 static func cost(p: Dictionary, branch: int) -> int:
 	var level: int = p.skills[branch]
-	return 6 + 5 * level + level * level + int((p.skills[0] + p.skills[1] + p.skills[2]) / 3)
+	var price := 6 + 5 * level + level * level + int((p.skills[0] + p.skills[1] + p.skills[2]) / 3)
+	var lessons := rank(p, APPRENTICES)
+	if lessons and level < p.skills.max():
+		price = maxi(1, ceili(price * pow(.75, lessons)))
+	return price
 
 
 ## Compare the same army before and after training. A fixed land party
@@ -76,7 +224,8 @@ static func cost(p: Dictionary, branch: int) -> int:
 static func training(g, f: int, branch: int) -> Dictionary:
 	var p: Dictionary = g.s.f[f]
 	var price := cost(p, branch)
-	var after := {"skills": p.skills.duplicate(), "era": p.era}
+	var after := p.duplicate()
+	after.skills = p.skills.duplicate()
 	after.skills[branch] += 1
 	var key: String = SKILLS[branch]
 	var change := perk(after, key) - perk(p, key)
@@ -98,9 +247,14 @@ static func training(g, f: int, branch: int) -> Dictionary:
 
 
 static func upgrade(g, f: int, branch: int) -> bool:
-	if branch < 0 or branch >= SKILLS.size() or g.s.winner >= 0 or not g.alive(f):
+	if g.s.winner >= 0 or not g.alive(f):
 		return false
 	var p: Dictionary = g.s.f[f]
+	if not available(p, branch):
+		return false
+	if branch >= SKILLS.size():
+		p.charters.append(charter(p.charters.size() + 1, (branch - SKILLS.size()) % OPTIONS))
+		return true
 	var price := cost(p, branch)
 	if p.gold < price:
 		return false
@@ -110,6 +264,14 @@ static func upgrade(g, f: int, branch: int) -> bool:
 
 
 static func perk(p: Dictionary, key: String) -> int:
+	var base := _base(p, key)
+	if not p.has("charters") or p.charters.is_empty():
+		return base
+	var id := EFFECTS.find(key)
+	return base + rank(p, id) * AMOUNTS[id] if id >= 0 else base
+
+
+static func _base(p: Dictionary, key: String) -> int:
 	var era: int = p.era
 	var cycles: int = era / NAMES.size()
 	var phase: int = era % NAMES.size()

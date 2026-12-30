@@ -140,11 +140,7 @@ func create_room() -> bool:
 	if not check(app.net.entry_locked and not has_button("invite"), "Lock closes admission"):
 		return false
 	await button("room_lock")
-	await button("deploy_1")
-	if not check(
-		app.net.reservations[0] == 1 and not app.net.entry_locked and has_button("deploy_auto"),
-		"Host reserves second start and reopens the room"
-	):
+	if not check(not app.net.entry_locked and not has_button("deploy_1"), "Reopened room has no start picker"):
 		return false
 	print("READY lobby")
 	if not await start_at_quorum():
@@ -172,7 +168,7 @@ func create_room() -> bool:
 			and 1 not in app.net.bots()
 			and app.net.bots().size() == bots
 			and has_button("begin")
-			and app.net.can_start() and app.net.reservations == PackedInt32Array([1])
+			and app.net.can_start() and not app.net.placement.active
 		),
 		"Same lobby and map, human seat vacant, clock and commands still idle"
 	):
@@ -185,7 +181,7 @@ func start_at_quorum() -> bool:
 		return false
 	controls_fit("host lobby")
 	if not lobby_ok(2) or not check(
-		app.net.reservations == PackedInt32Array([1, 0]), "Guest choice visible to host"
+		not has_button("deploy_0"), "Lobby cannot reserve a capital"
 	):
 		return false
 	await button("begin")
@@ -260,14 +256,7 @@ func enter_lobby() -> bool:
 	controls_fit("guest lobby")
 	if not lobby_ok(2):
 		return false
-	await button("deploy_1")
-	if not check(app.net.reservations[1] == -1, "Host reservation cannot be stolen"):
-		return false
-	await button("deploy_0")
-	if not await expect(
-		func(): return app.net.reservations == PackedInt32Array([1, 0]),
-		"Guest reserves first start on the same terrain"
-	):
+	if not check(not has_button("deploy_1") and not app.net.placement.active, "No guest pick before launch"):
 		return false
 	receipts.lobby_seen.rpc_id(1)
 	return true
@@ -332,7 +321,7 @@ func inspect_match() -> bool:
 			and game.s.land.size() == LAND_BYTES
 			and app.sea.map_data == game.map_data
 			and game.s.who[capital] == app.me
-			and (home / Vector2(7560, 4320)).is_equal_approx(app.net.deployment.points[1 - app.me])
+			and (home / Vector2(7560, 4320)).is_equal_approx(app.net.deployment.points[app.me])
 			and capital in app.sea.visible_sites
 			and (bots != 0 or game.map_data.sites[game.capital(1 - app.me)] == Vector2(7560 - home.x, home.y))
 			and app.me == (0 if hosting else 1)

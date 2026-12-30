@@ -10,6 +10,7 @@ var painting := false
 var _canvas := Rect2()
 var _last := -1
 var _ink := 2
+var _expanded := ""
 var _fill := false
 var _history: Array[PackedByteArray] = []
 var _pixels := PackedByteArray()
@@ -135,7 +136,7 @@ func title(a):
 		a.draw_texture_rect(_banner, Rect2(left, r.position.y + 13, 50, 30), false)
 	else:
 		a.icon("banner", left + 25, r.position.y + 29, 34)
-	a.draw_rect(Rect2(left, r.end.y - 10, 50, 3), Flag.PALETTE[maxi(0, a.options.color)])
+	a.draw_rect(Rect2(left, r.end.y - 10, 50, 3), Flag.tone(maxi(0, a.options.color)))
 	a.text_at(left + 64, r.position.y + 26, a.nickname, 19, a.BONE, a.bold, 0, 185)
 	a.text_at(left + 64, r.position.y + 47, L.t("profile.edit"), 15, a.GOLD if hot else a.LOW, a.body, 0, 185)
 	if a.steam.pending and a.directory.configured:
@@ -145,6 +146,7 @@ func title(a):
 func open(a):
 	_saved_match = FileAccess.file_exists(preload("res://recap.gd").PATH)
 	editing = true
+	_expanded = ""
 	_color = a.options.color
 	_pixels = Flag.decode(a.options.flag)
 	_preview = Flag.texture(_pixels)
@@ -178,6 +180,8 @@ func cell_at(p: Vector2) -> int:
 
 
 func press(p: Vector2, button: int) -> bool:
+	if _expanded:
+		return false
 	var index := cell_at(p)
 	if index < 0:
 		return false
@@ -243,6 +247,14 @@ func release():
 
 
 func handle(a, key: String):
+	if key in ["more_ink", "more_color"]:
+		field.release_focus()
+		_expanded = "" if _expanded == key else key
+		return
+	if _expanded:
+		_expanded = ""
+		if not key.begins_with("ink_") and not key.begins_with("color_"):
+			return
 	match key:
 		"esc":
 			a.open_menu("title")
@@ -268,24 +280,49 @@ func handle(a, key: String):
 				_fit(field.text, a)
 		_:
 			if key.begins_with("ink_"):
-				_ink = clampi(int(key.trim_prefix("ink_")), 0, Flag.COUNT - 1)
+				_ink = clampi(int(key.trim_prefix("ink_")), 0, Flag.TOTAL - 1)
 			elif key.begins_with("color_"):
-				_color = clampi(int(key.trim_prefix("color_")), 0, Flag.COUNT - 1)
+				_color = clampi(int(key.trim_prefix("color_")), 0, Flag.TOTAL - 1)
+
+
+func _swatch(a, rect: Rect2, i: int, nation: bool, pad: float):
+	var hot: bool = a.target(rect, ("color_" if nation else "ink_") + str(i))
+	var value := Flag.tone(i, nation)
+	var selected := i == (_color if nation else _ink)
+	if selected or hot:
+		a.draw_rect(rect.grow(-1.), a.BONE if selected else a.LOW, false, 2.)
+	a.draw_rect(rect.grow(-pad), value)
+	if selected:
+		var c := rect.get_center()
+		var line: Color = a.DARK if value.get_luminance() > .44 else a.BONE
+		a.draw_polyline(PackedVector2Array([c + Vector2(-7,0), c + Vector2(-2,5), c + Vector2(8,-6)]), line, 3., true)
 
 
 func _palette(a, origin: Vector2, step: Vector2, nation: bool):
 	for i in Flag.COUNT:
-		var r := Rect2(origin + Vector2(i % 8, i / 8) * step, step)
-		var hot: bool = a.target(r, ("color_" if nation else "ink_") + str(i))
-		var value: Color = Flag.PALETTE[i] if nation else Flag.PAINTS[i]
-		var selected := i == (_color if nation else _ink)
-		if selected or hot:
-			a.draw_rect(r.grow(-1.), a.BONE if selected else a.LOW, false, 2.)
-		a.draw_rect(r.grow(-5.), value)
-		if selected:
-			var c := r.get_center()
-			var ink: Color = a.DARK if value.get_luminance() > .44 else a.BONE
-			a.draw_polyline(PackedVector2Array([c + Vector2(-7,0), c + Vector2(-2,5), c + Vector2(8,-6)]), ink, 3., true)
+		_swatch(a, Rect2(origin + Vector2(i % 8, i / 8) * step, step), i, nation, 4.)
+	var key := "more_color" if nation else "more_ink"
+	var r := Rect2(origin + Vector2(8. * step.x + 4., 2.), Vector2(step.x - 4., 2. * step.y - 4.))
+	var hot: bool = a.target(r, key)
+	var current := _color if nation else _ink
+	a.panel(r, a.INK, a.BONE if _expanded == key or hot else a.GOLD if current >= Flag.COUNT else a.LINE, 4.)
+	for k in 6:
+		var chip := Rect2(r.position + Vector2(5 + k * (r.size.x - 10) / 6., 7), Vector2(ceilf((r.size.x - 10) / 6.), 16.))
+		a.draw_rect(chip, Color.from_hsv(k / 6., .64, .96))
+	if current >= 0:
+		a.draw_rect(Rect2(r.position + Vector2(5., 27.), Vector2(r.size.x - 10., 18.)), Flag.tone(current, nation))
+	a.center(r.get_center().x, r.end.y - 12, "+" if key != _expanded else "−", 23, a.BONE, a.bold)
+
+
+func _all_colours(a, at: Vector2):
+	var nation := _expanded == "more_color"
+	var step := Vector2(32, 32)
+	var area := Rect2(at, step * Vector2(16, 8))
+	a.panel(area.grow(6), a.INK, a.LINE, 6)
+	a.target(area.grow(6), "block")
+	for i in range(Flag.COUNT, Flag.TOTAL):
+		var pos := area.position + Vector2(i % 16, (i - Flag.COUNT) / 16) * step
+		_swatch(a, Rect2(pos, step), i, nation, 2.)
 
 
 func editor(a):
@@ -314,7 +351,7 @@ func editor(a):
 	for n in range(1, Flag.HEIGHT):
 		var left := _canvas.position + Vector2(0, n * CELL)
 		a.draw_line(left, left + Vector2(_canvas.size.x, 0), Color("51647239"))
-	_palette(a, Vector2(x, y + 453), Vector2(60, 48), false)
+	_palette(a, Vector2(x, y + 453), Vector2(53.33, 48), false)
 	if _preview:
 		a.draw_texture_rect(_preview, Rect2(x + 392, y + 26, 80, 48), false)
 	a.text_at(x, y + 582, L.t("profile.draw"), 16, a.LOW, a.body, 0, 480)
@@ -326,9 +363,12 @@ func editor(a):
 	a.text_at(side, y + 227, L.t("profile.detail" if steam_ok else "profile.offline" if a.steam.ready else "profile.standalone"), 16, a.LOW, a.body, 0, 340)
 	a.text_at(side, y + 299, L.t("profile.color"), 22, a.BONE, a.bold, 0, 210)
 	a.btn(Rect2(side + 234, y + 269, 106, 40), "color_auto", L.t("profile.auto"), _color < 0, 16)
-	_palette(a, Vector2(side, y + 326), Vector2(42.5, 43), true)
+	_palette(a, Vector2(side, y + 326), Vector2(37.77, 43), true)
 	a.text_at(side, y + 449, L.t("profile.conflict"), 16, a.LOW, a.body, 0, 340)
 	if _saved_match:
 		a.btn(Rect2(side, y + 469, 340, 43), "recap_last", L.t("recap.last"), false, 16)
 	a.btn(Rect2(side, y + 532, 135, 56), "esc", L.t("profile.cancel"), false, 19)
 	a.btn(Rect2(side + 145, y + 532, 195, 56), "profile_save", L.t("profile.save"), true, 19)
+	if _expanded:
+		var pos := Vector2(side + 340 - 512 - 44, y + 148) if _expanded == "more_color" else Vector2(x - 16, y + 184)
+		_all_colours(a, pos)

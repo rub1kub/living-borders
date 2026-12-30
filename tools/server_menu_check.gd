@@ -125,7 +125,6 @@ func lobby():
 	net.humans = 1
 	net.deployment = net.Deployment.new()
 	net.deployment.setup(app.room.spots, app.room.plan.pick(16), 9, app.room.tiles)
-	net.reservations = PackedInt32Array([-1])
 	net.member_names = PackedStringArray(["Server"])
 	net.member_colors = PackedInt32Array([15])
 	net.member_flags = ["030e".repeat(120).hex_decode()]
@@ -141,10 +140,15 @@ func lobby():
 	d.public_room = false
 	d.code = "Q8ABX4N2"
 	await frame()
-	check(has("invite") and has("begin") and has("deploy_15"), "start even before guests arrive")
+	check(has("invite") and has("begin") and not has("deploy_15"), "start even before guests arrive")
 	check("Q8AB-X4N2" in app.captions and "IP" not in app.captions, "code format")
 	check(d.invitation(app) in app.captions, "visible code matches invitation")
 	check(not has("steam_invite"), "no Steam button without an overlay")
+	net.map_kind = "rift"
+	await frame()
+	check(L.t("atlas.rift") in app.captions and L.t("terrain.rift").replace("\n", " ") in app.captions,
+		"the lobby identifies the exact terrain and route after joining")
+	net.map_kind = "random"
 	var standard = app.steam
 	var overlay := Overlay.new()
 	app.steam = overlay
@@ -163,7 +167,6 @@ func lobby():
 	d._copied_until = Time.get_ticks_msec() + 5000
 	net.humans = 16
 	for i in range(1, 16):
-		net.reservations.append(i)
 		net.member_names.append("WW".repeat(8))
 		net.member_colors.append(i - 1)
 		net.member_flags.append(PackedByteArray() if i % 2 else "030f".repeat(120).hex_decode())

@@ -8,6 +8,7 @@ const KEYS = ["boat", "cart", "person0", "person1"]
 var game = Game.new(51)
 var tick := 0.
 var arrived := false
+var transfer := false
 var checks := 0
 var failures := 0
 var sea := Preview.new()
@@ -16,6 +17,12 @@ var sea := Preview.new()
 class Preview extends "res://sea.gd":
 	var recording := false
 	var trips: Array = []
+	var vehicles := []
+
+	func sprite(k, pos, tint = Color.WHITE, left := false):
+		if app.transfer:
+			vehicles.append([k, pos])
+		super.sprite(k, pos, tint, left)
 
 	func _shuttle(i: int, home: int):
 		if recording:
@@ -108,6 +115,7 @@ func run():
 	road.erase("turns")
 	road.index = 14
 	check(check_route(road) == 3, "three turns on winding road")
+	transfers()
 	var bend = {
 		"a": Vector2(1251, 1125), "b": Vector2(1269, 927),
 		"index": 23, "steps": 199, "from": 0, "to": 1
@@ -122,6 +130,34 @@ func run():
 	sea.free()
 	print("Convoys: %d checks, %d failed" % [checks, failures])
 	quit(1 if failures else 0)
+
+
+func waterway(width: int) -> Dictionary:
+	sea._tiles.resize(sea.GRID.x * sea.GRID.y)
+	sea._tiles.fill(1)
+	for y in 18:
+		for x in range(20, 20 + width):
+			sea._tiles[y * sea.GRID.x + x] = 0
+	return {"a": Vector2(12, 24), "b": Vector2(176, 24),
+		"steps": 164, "index": 14, "from": 0, "to": 1, "water": true}
+
+
+func transfers():
+	var road := waterway(24)
+	var plan := sea.Freight.plan(sea, road)
+	check(plan.runs == [Vector3i(0, 47, 0), Vector3i(48, 119, 1), Vector3i(120, 164, 0)],
+		"Two wagons and a boat have separate stretches")
+	check(is_same(plan, sea.Freight.plan(sea, road)), "Repeated deliveries share the same quay positions")
+	for j in plan.runs.size():
+		var from: float = plan.stops[j * 2]
+		var to: float = plan.stops[j * 2 + 1]
+		for k in 51:
+			var p := Vector2i(sea._path_point(road, lerpf(from, to, k / 50.)))
+			check(sea._water(p) == (j == 1), "Vehicle stays on its surface")
+	var brook := sea.Freight.plan(sea, waterway(5))
+	check(brook.runs.size() == 1 and brook.bridges == [Vector2i(47, 63)], "Short brook gets a timber bridge")
+	var inland := sea.Freight.plan(sea, waterway(0))
+	check(inland.runs.size() == 1 and inland.bridges.is_empty(), "No bridge on a dry road")
 
 
 func check_maps():
@@ -199,6 +235,23 @@ func check_render():
 	if OS.has_environment("CONVOY_PREVIEW"):
 		image.resize(1152, 696, Image.INTERPOLATE_NEAREST)
 		image.save_png(OS.get_environment("CONVOY_PREVIEW"))
+	transfer = true
+	var island := ColorRect.new()
+	island.size = view.size
+	island.color = Color("a5ae5d")
+	view.add_child(island)
+	view.move_child(island, 0)
+	var channel := ColorRect.new()
+	channel.size = Vector2(72, 116)
+	channel.position.x = 60
+	channel.color = Color("256276")
+	island.add_child(channel)
+	sea.queue_redraw()
+	await RenderingServer.frame_post_draw
+	if OS.has_environment("CONVOY_PREVIEW"):
+		var relay := view.get_texture().get_image()
+		relay.resize(1152, 696, Image.INTERPOLATE_NEAREST)
+		relay.save_png(OS.get_environment("CONVOY_PREVIEW").get_basename() + "_transfer.png")
 
 
 func check_sprite(image: Image, key: String, x: int, y: int, left: bool, skip_top := 0):
@@ -223,6 +276,18 @@ func _offset(p: Vector2):
 
 func paint():
 	sea.forest.begin(sea)
+	if transfer:
+		var road := waterway(24)
+		sea.paths[game.edge(0, 1)] = road
+		for n in 4:
+			_offset(Vector2(0, n * 29))
+			sea.vehicles.clear()
+			tick = [1.4, 4.0, 7.0, 18.2][n]
+			sea._shuttle(0, 1)
+			check(sea.vehicles.size() == 3, "Both carts remain at the landings while the boat travels")
+			for actor in sea.vehicles:
+				check(sea._water(Vector2i(actor[1])) == (actor[0] == "boat"), "Vehicles did not switch type")
+		return
 	for i in KEYS.size():
 		sea.sprite(KEYS[i], Vector2(24, 26 * (i + 1)))
 		sea.sprite(KEYS[i], Vector2(72, 26 * (i + 1)), Color.WHITE, true)
