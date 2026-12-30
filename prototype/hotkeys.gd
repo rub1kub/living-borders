@@ -433,6 +433,10 @@ func _resolve(app, id: String) -> String:
 		var choice := _target(app, "specialize_", true)
 		if choice:
 			return choice
+	if id == "bridgehead":
+		var route := _target(app, "restore_", true)
+		if route:
+			return route
 	if id == "army_plant":
 		return _target(app, "army_plant_", true)
 	if id == "alert" and app.combat.current >= 0:

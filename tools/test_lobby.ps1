@@ -18,7 +18,9 @@ Write-Host "Lobby UI test logs: $logs"
 function Start-LobbyPeer([string]$Role, [int]$Bots) {
     $prefix = Join-Path $logs "$Role-$Bots"
     $graphics = $Capture -and $Role -ne 'import'
-    $arguments = if ($graphics) {
+    # Keep a single --headless argument as an array so += appends separate
+    # switches instead of concatenating the entire command into one string.
+    [string[]]$arguments = if ($graphics) {
         @('--windowed', '--position', '-3200,-3200', '--resolution', '960x540', '--rendering-method', 'gl_compatibility', '--audio-driver', 'Dummy')
     } else { @('--headless') }
     $arguments += @('--max-fps', '30', '--path', 'prototype', '--log-file', ('"{0}.log"' -f $prefix))

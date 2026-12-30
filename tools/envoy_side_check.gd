@@ -324,6 +324,81 @@ func _crowded(world):
 	check(g.s.f[0].w == 0, "Exchange executed once")
 
 
+func _held_button(p: Vector2, pressed: bool):
+	var e := InputEventMouseButton.new()
+	e.position = app.get_global_transform_with_canvas() * p
+	e.global_position = e.position
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = pressed
+	root.push_input(e, true)
+	await frame()
+
+
+func _last_truce():
+	await _match(World.new(), 61)
+	var g = app.game
+	g.s.who[g.capital(2)] = 1
+	for i in [1, 16]:
+		g.s.who[i] = 0
+	g.s.f[0].u = 8
+	g.s.f[3].guard = false
+	if not check(g.act(0, g.TREATY, 3, T.WAR) and g.act(0, g.ATTACK, 15), "A third capital is about to fall"):
+		return
+	var end: int = g.job_at(15).end
+	while g.s.t < end - 3:
+		g.tick([])
+	await _right_click(1)
+	await button("talk1")
+	await _snap("tribute_limits")
+	await button("treaty12")
+	await _snap("tribute_wait")
+	var gold: int = g.s.f[0].gold
+	check(g.act(1, g.TREATY, 0, T.ACCEPT), "Sign the paid truce")
+	while g.s.t < end - 1:
+		g.tick([])
+	await frame()
+	check(g.peace(0, 1) and g.s.f[0].gold == gold - 4 and _button("treaty6").has_area(),
+		"Treaty is in effect before the transition")
+	var p := _button("treaty6").get_center()
+	await _held_button(p, true)
+	check(app.pressed_id == "treaty6", "Hold the alliance proposal while the battle ends")
+	g.tick([])
+	await frame()
+	await _held_button(p, false)
+	check(app.diplomacy._relation(1).label == app.L.t("diplomacy.neutral") and _button("declare_1").has_area()
+			and not g.s.offers and not g.s.wars.has(g.edge(0, 1)) and app.war_prompt < 0 and g.s.f[0].gold == gold - 4,
+		"Neutral status immediately replaces the countdown without executing the held button")
+	check(g.s.log[0][1] == "event.duel_peace" and g.event_text(g.s.log[0]) != "event.duel_peace",
+		"A real break is explained in the local language")
+	await _snap("tribute_duel")
+
+
+func _beacon_deadline():
+	await _match(World.new(), 61)
+	var g = app.game
+	g.s.beacon = true
+	g.s.t = g.open_at - 3
+	g.s.next = g.open_at + 30
+	# The standard opening coincides with a regular income tick.
+	var gold: int = g.Economy.collect(g, 0, true).after.z
+	check(g.act(1, g.TREATY, 0, T.TRIBUTE), "Late tribute offered")
+	await _right_click(1)
+	await button("talk1")
+	var offer: Array = g.s.offers[g.edge(0, 1)]
+	check(app.diplomacy._remaining(g, offer) == 3 and app.diplomacy._terms(g, T.TRIBUTE, true)
+			== app.L.t("envoy.receive") % 3, "Both clocks stop at the Beacon")
+	await _snap("tribute_beacon")
+	var p := _button("treaty4").get_center()
+	await _held_button(p, true)
+	check(app.pressed_id == "treaty4", "Hold a reply")
+	for tick in 3:
+		g.tick([])
+	await frame()
+	await _held_button(p, false)
+	check(not g.peace(0, 1) and not g.s.offers and not g.s.wars and g.s.f[0].gold == gold
+			and not _button("treaty4").has_area() and app.war_prompt < 0, "No stale payment or war at Beacon opening")
+
+
 func _duel():
 	await _match(World.new(2), 50)
 	await _right_click(1)
@@ -370,6 +445,8 @@ func run():
 		await _classic()
 		await _map_flow()
 		await _teams()
+		await _last_truce()
+		await _beacon_deadline()
 		await _crowded(large)
 		await _duel()
 	finish()

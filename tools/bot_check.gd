@@ -193,6 +193,63 @@ func retaliation():
 	check(counter.get("kind", -1) == Game.ATTACK and counter.f == 0, "return to the lost fields")
 
 
+func capital_support():
+	# A march from town 3 threatens the capital 8 to 5. Each of its
+	# three neighbours can lend one guard, but 2 is itself on the front.
+	for case in ["full", "easy", "exposed", "short", "rest", "militia"]:
+		var g := Game.new(79)
+		g.s.beacon = false
+		g.s.t = 34
+		g.s.next = 120
+		g.timers.fill(10000)
+		for p in g.s.f:
+			p.g = 40
+			p.w = 40
+		for order in [[0, 1], [0, 2], [0, 4], [1, 7], [1, 8]]:
+			if case == "short" and order[1] == 4:
+				continue
+			if not check(g.act(order[0], Game.SETTLE, order[1]), "prepare relief roads"):
+				return
+		for tick in 12:
+			g.tick([])
+		if not check(g.act(1, Game.SETTLE, 3), "approach the capital"):
+			return
+		for tick in 15:
+			g.tick([])
+		for i in [1, 2, 4]:
+			if g.s.who[i] == 0 and not (case == "exposed" and i == 2):
+				g.s.build[i] = 3
+		g.s.f[1].u = g.cap(1)
+		g.s.f[0].u = 6
+		g.act(0, Game.GUARD, 0, 0)
+		g.planner._setup(g)
+		g.planner.gentle = case == "easy"
+		g.planner.styles[0] = AI.WARDEN
+		var m = g.planner._memory[0]
+		m.ready = 1
+		m.next_work = 10000
+		if case == "rest":
+			m.relief_ready = g.s.t + 40
+		if not check(g.act(1, Game.TREATY, 0, g.treaties.WAR)
+				and g.act(1, Game.ATTACK, 0, 0 if case == "militia" else 2), "capital attack " + case):
+			return
+		var job: Dictionary = g.job_at(0)
+		g.tick([0])
+		check(not job.has("relief") and not job.get("militia", false), "no instant response")
+		for tick in 5:
+			g.tick([0])
+		check(job.get("militia", false) == (case == "militia") and job.has("relief") == (case == "full"),
+			"local defence first, transfer only from safe districts: " + case)
+		if case == "full":
+			check(g.s.f[0].u == 6 and m.relief_ready == job.end + Game.RECOVERY_TIME,
+				"the capital borrows guards with a recovery interval")
+			while g.s.t < job.end:
+				g.tick([])
+			var report: Dictionary = g.s.f[0].reports[0]
+			check(g.alive(0) and report.relief == 3 and report.defence == report.power and g.defence(2) == 4,
+				"the capital holds a tie and the donor gets its guard back")
+
+
 func exposed_flank():
 	# Two equivalent approaches to the same capital. Swap the fort to
 	# distinguish an actual reaction to the guard from a fixed site bias.
@@ -626,6 +683,7 @@ func _initialize():
 	repelled(true, true)
 	repelled(false, true)
 	retaliation()
+	capital_support()
 	exposed_flank()
 	roads()
 	common_threat()

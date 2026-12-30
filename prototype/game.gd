@@ -1270,11 +1270,13 @@ func tick(bots):
 				Relief.advance(self, job)
 		_reinforce(bots)
 	# Keep departing guards committed through every simultaneous battle.
+	var defeats_before: int = s.defeats.size()
 	_resolving = s.jobs.duplicate()
 	for j in _resolving:
 		if j.end <= s.t:
 			finish(j)
 	_resolving.clear()
+	var pact_ended: bool = treaties.after_battles(self, s.defeats.size() != defeats_before)
 	for j in s.jobs.duplicate():
 		if not alive(j.f) or s.who[j.a] != j.f:
 			cancel(j)
@@ -1331,5 +1333,7 @@ func tick(bots):
 		if f in bots:
 			if Chronicle.pending(p):
 				Chronicle.auto_charter(self, f)
-			planner.turn(self, f)
+			# Let both players see the new neutral status before an AI march.
+			if not pact_ended:
+				planner.turn(self, f)
 			land_planner.turn(self, f)

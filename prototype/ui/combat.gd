@@ -283,17 +283,7 @@ func marker(app, j: Dictionary, center: Vector2):
 
 
 func _squads(units: int) -> String:
-	# A localization gets the whole number phrase. In Russian 11–14 are
-	# exceptions to the last-digit rule (21 отряд, 22 отряда, 12 отрядов).
-	var form := "combat.squads"
-	if L.current == "ru":
-		if units % 100 not in [11, 12, 13, 14]:
-			match units % 10:
-				1: form = "combat.one"
-				2, 3, 4: form = "combat.few"
-	elif units == 1:
-		form = "combat.one"
-	return L.t(form) % units
+	return L.counted(units, "combat.one", "combat.few", "combat.squads")
 
 
 func _support(r: Dictionary) -> String:
@@ -311,10 +301,17 @@ func _support(r: Dictionary) -> String:
 	return "   ".join(parts)
 
 
-func _stakes(g, i: int) -> String:
+func _stakes(a, i: int, actor: int) -> String:
+	var g = a.game
 	if i == g.BEACON:
 		return L.t("combat.beacon")
-	return L.t("combat.elimination" if i == g.capital(g.s.who[i]) else "combat.district")
+	if i == g.capital(g.s.who[i]):
+		return L.t("combat.elimination")
+	if actor == a.me:
+		var restored: int = a.layers.supply.restored(g, actor, i)
+		if restored:
+			return L.counted(restored, "city_trade.one", "city_trade.few", "city_trade.restored")
+	return L.t("combat.district")
 
 
 func _origin(a, d, site: int, left: float, top: float, clock: String, color: Color):
@@ -360,7 +357,7 @@ func _war_preview(a, i: int) -> Dictionary:
 	var risk := assault_risk(state)
 	return {
 		"offer": r, "state": state,
-		"detail": r.err if r.err else risk if risk else _stakes(g, i),
+		"detail": r.err if r.err else risk if risk else _stakes(a, i, a.me),
 		"tone": a.RED if r.err or not state.wins else a.GOLD if risk else a.LOW
 	}
 
@@ -403,6 +400,11 @@ func _declaration(a, d, i: int, f: int, left: float, x: float, top: float):
 				title = L.t("campaign.march_blocked")
 			detail = preview.detail
 			tone = preview.tone
+			# Keep the combat risk visible when inspecting a supply crossing.
+			if a.layers.supply.restored(g, a.me, i) and i != g.capital(f):
+				hint = _stakes(a, i, a.me)
+				if hint == detail:
+					detail = ""
 	if prompt:
 		title = L.t("combat.enemy") % g.country(f)
 		hint = L.t("envoy.war_cost")
@@ -473,7 +475,7 @@ func attack(a, d, i: int, left: float, x: float, top: float):
 	var outlook := _outlook(a, state)
 	var support := _support(r)
 	var blocked: bool = not r.err.is_empty()
-	var note: String = r.err if blocked else _stakes(g, i)
+	var note: String = r.err if blocked else _stakes(a, i, a.me)
 	if not blocked and g.occupation(i, g.s.t):
 		note = L.t("war.counter_delay") % [g.occupation(i, g.s.t), g.s.villages[i].watch_until - g.s.t, Game.RETURN_DELAY]
 	var tone: Color = a.RED if blocked else a.BONE
@@ -546,7 +548,7 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 	if g.s.who[i] != a.me:
 		var outlook := _outlook(a, state, true)
 		d.text_at(x, top + (102 if support or journey else 83), outlook[0], 19, outlook[1] if j.f == a.me else a.BONE, a.bold, 0, 475)
-		d.text_at(x, top + 134, _stakes(g, i), 18, a.LOW, a.body, 0, 475)
+		d.text_at(x, top + 134, _stakes(a, i, j.f), 18, a.LOW, a.body, 0, 475)
 		return
 	var player: Dictionary = g.s.f[a.me]
 	var can_save: bool = state.militia and player.u >= 2

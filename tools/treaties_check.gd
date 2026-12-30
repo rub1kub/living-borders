@@ -249,6 +249,80 @@ func limits():
 	check(g.s.alliances.is_empty() and g.treaties.support(g, 0) == 0, "fallen partner leaves the pact")
 
 
+func _last_siege(teams := false, shared_win := false, guard := false):
+	var g = Game.new(143)
+	if teams:
+		check(g.set_teams(Game.TWO_TEAMS, 4), "Two fixed teams")
+	g.s.t = 61
+	g.s.next = 240
+	g.s.beacon = false
+	g.timers.fill(10000)
+	g.s.who[g.capital(1 if shared_win else 2)] = 0 if shared_win else 1
+	for site in [1, 16]:
+		g.s.who[site] = 0
+	g.s.f[0].u = 8
+	g.s.f[3].guard = guard
+	check(g.countries() == 3 and g.act(0, Game.TREATY, 3, T.WAR)
+			and g.act(0, Game.ATTACK, g.capital(3)), "Third capital is under siege")
+	var end: int = g.job_at(g.capital(3)).get("end", g.s.t + 10)
+	while g.s.t < end - 10:
+		g.tick([])
+	return g
+
+
+func _breaks(g) -> int:
+	return g.s.log.filter(func(row): return row[1] == "event.duel_peace").size()
+
+
+func duel_transition():
+	for kind in [T.PEACE, T.TRIBUTE, T.ALLIANCE]:
+		var g = _last_siege(kind == T.PEACE)
+		var id = g.edge(0, 1)
+		check(agree(g, 0, 1, kind), "Signed treaty before duel %d" % kind)
+		check(g.act(0, Game.TREATY, 1, T.GIFT), "An unrelated outstanding offer")
+		var funds: int = g.s.f[0].gold
+		for tick in 9:
+			g.tick([])
+		check(g.peace(0, 1) and g.countries() == 3 and _breaks(g) == 0, "Protected until the third capital falls")
+		g.tick([])
+		check(g.countries() == 2 and not g.peace(0, 1) and not g.at_war(0, 1)
+				and g.s.offers.is_empty() and not g.s.truce.has(id) and not g.s.alliances.has(id)
+				and g.s.f[0].gold == funds and _breaks(g) == 1, "Instant neutral duel. No stale timer, refund or attack")
+		check(not g.act(1, Game.TREATY, 0, T.ACCEPT) and not g.act(0, Game.ATTACK, g.capital(1)),
+			"No stale response or unauthorised march")
+		g.tick([])
+		check(_breaks(g) == 1 and g.can_declare(1, 0), "One notice, then ordinary declarations")
+	for holds in [false, true]:
+		var g = _last_siege(false, false, holds)
+		var funds: int = g.s.f[0].gold
+		check(g.act(0, Game.TREATY, 1, T.TRIBUTE), "Payment awaits an AI signature")
+		for tick in 9:
+			g.tick([])
+		g.tick([1])
+		check(g.peace(0, 1) == holds and g.s.f[0].gold == funds - (4 if holds else 0)
+				and g.s.offers.is_empty() and _breaks(g) == 0, "Only a surviving truce is signed and paid on the siege tick")
+	var saved = _last_siege()
+	check(saved.act(0, Game.TREATY, 3, T.TRIBUTE), "Offer peace to the besieged country")
+	for tick in 9:
+		saved.tick([])
+	saved.tick([3])
+	check(saved.alive(3) and saved.peace(0, 3) and not saved.job_at(saved.capital(3)),
+		"The two belligerents can still stop their own battle on its final tick")
+	var team = _last_siege(true, true)
+	for tick in 10:
+		team.tick([])
+	check(team.won(0) and team.won(2) and team.peace(0, 2) and not _breaks(team),
+		"The last two teammates win together without a duel")
+	var beacon = _last_siege()
+	beacon.s.beacon = true
+	beacon.open_at = beacon.s.t + 10
+	check(agree(beacon, 0, 1, T.TRIBUTE) and beacon.s.truce[beacon.edge(0, 1)] == beacon.open_at,
+		"Tribute ends at Beacon opening")
+	for tick in 10:
+		beacon.tick([])
+	check(not beacon.peace(0, 1) and not _breaks(beacon), "No early-break notice when a truce expires naturally")
+
+
 func partners():
 	for score in [0, 25]:
 		var g = Game.new(40)
@@ -306,6 +380,7 @@ func _initialize():
 	exchange()
 	alliances()
 	limits()
+	duel_transition()
 	partners()
 	perspective()
 	print("Treaties: %d checks, %d failures" % [checks, failures])

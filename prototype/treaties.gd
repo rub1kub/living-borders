@@ -40,9 +40,11 @@ var _rng := RandomNumberGenerator.new()
 var _next_check := 0
 var _contact_after := {}
 var _pair_after := {}
+var _after_battle := []
 
 
 func setup(g):
+	_after_battle.clear()
 	g.s.relations = {}
 	g.s.alliances = {}
 	g.s.wars = {}
@@ -345,12 +347,62 @@ func _initiative(g, bots):
 			_pair_after[g.edge(pick[0], pick[1])] = s.t + _rng.randi_range(130, 175)
 
 
+func _close_talks(g) -> bool:
+	var s = g.s
+	var broken := false
+	if s.winner < 0 and (s.truce or s.alliances):
+		var survivors := []
+		for f in g.seats:
+			if g.alive(f):
+				survivors.append(f)
+		if survivors.size() == 2 and not g.allied(survivors[0], survivors[1]):
+			var pair: int = g.edge(survivors[0], survivors[1])
+			var pact: Array = s.alliances.get(pair, [])
+			broken = s.truce.get(pair, 0) > s.t or (not pact.is_empty() and pact[2] > s.t)
+	s.offers.clear()
+	s.truce.clear()
+	s.alliances.clear()
+	if broken:
+		g.note("event.duel_peace")
+	return broken
+
+
+func _answer(g, offer: Array):
+	var id: int = g.edge(offer[0], offer[1])
+	if not _wants(g, offer, g.s.relations[id]) or not g.act(offer[1], g.TREATY, offer[0], ACCEPT):
+		g.act(offer[1], g.TREATY, offer[0], DECLINE)
+
+
+func _stops_siege(g, offer: Array) -> bool:
+	if offer[3] not in DURATION:
+		return false
+	for side in 2:
+		var battle: Dictionary = g.job_at(g.capital(offer[side]))
+		if battle.get("kind", -1) == g.ATTACK and battle.f == offer[1 - side] and battle.end <= g.s.t:
+			return true
+	return false
+
+
+# Resolve just the offers held during this tick. A last capital falling
+# cancels them before anyone pays, even if an AI reply was due right now.
+func after_battles(g, fallen: bool) -> bool:
+	if fallen and g.countries() < 3:
+		_after_battle.clear()
+		return _close_talks(g)
+	for offer in _after_battle:
+		if g.alive(offer[0]) and g.alive(offer[1]) and g.s.offers.get(g.edge(offer[0], offer[1])) == offer:
+			_answer(g, offer)
+	_after_battle.clear()
+	return false
+
+
 func tick(g, bots):
 	var s = g.s
-	if g.countries() < 3 or s.winner >= 0:
-		s.offers.clear()
-		s.truce.clear()
-		s.alliances.clear()
+	_after_battle.clear()
+	var countries: int = g.countries()
+	if countries < 3 or s.winner >= 0:
+		if s.offers or s.truce or s.alliances:
+			_close_talks(g)
 		return
 	for id in s.alliances.keys():
 		var pact = s.alliances[id]
@@ -360,11 +412,14 @@ func tick(g, bots):
 	for id in s.truce.keys():
 		if s.truce[id] <= s.t:
 			s.truce.erase(id)
+	var capitals_due := 0
 	for j in s.jobs:
-		if j.kind != g.ATTACK or j.start != s.t - 1:
+		if j.kind != g.ATTACK:
 			continue
 		var owner = s.who[j.b]
-		if owner >= 0 and owner != j.f:
+		if owner >= 0 and j.end <= s.t and j.b == g.capital(owner):
+			capitals_due += 1
+		if j.start == s.t - 1 and owner >= 0 and owner != j.f:
 			_trust(s, g.edge(j.f, owner), -30)
 	for id in s.offers.keys():
 		var o = s.offers[id]
@@ -375,8 +430,11 @@ func tick(g, bots):
 			var delay := 2 + hash([id, o[2], o[3]]) % (2 if simple else 6)
 			if s.t < o[2] - TTL + delay:
 				continue
-			if not _wants(g, o, s.relations[id]) or not g.act(o[1], g.TREATY, o[0], ACCEPT):
-				g.act(o[1], g.TREATY, o[0], DECLINE)
+			# A truce between belligerents can still stop their own battle.
+			if countries - capitals_due < 3 and not _stops_siege(g, o):
+				_after_battle.append(o)
+			else:
+				_answer(g, o)
 	if bots.is_empty():
 		return
 	if not _next_check:

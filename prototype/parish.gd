@@ -46,6 +46,7 @@ var _offsets: Array[Vector2] = []
 var _extra: Array[Vector2] = []
 var _blocks := []
 var _routes := {}
+var _supply := {}
 var _revision := -1
 var _works := 0
 static var _dry_bay := BitMap.new()
@@ -657,6 +658,7 @@ func img(sea, key, pt, flip = false, tint = Color.WHITE):
 func begin(sea):
 	actors.clear()
 	_foreground.clear()
+	_supply.clear()
 	var session: int = sea.model.get_instance_id()
 	if _session_id and _session_id != session:
 		# Restarting the same map can reuse its textures, never its lots.
@@ -699,9 +701,10 @@ func _field(sea, q: Vector2, phase: float):
 
 # Loose sheaves and split timber fill a parcel. Finished loads remain visible
 # until Hearth actually sends them, including during a break in the route.
-func _stock(sea, v, q: Vector2, k: int):
+func _stock(sea, v, q: Vector2, k: int, stranded: bool):
 	var count: int = v.work[k]
-	var full: int = mini(v.gifts[k], 2)
+	# Completed loads wait under the folded awning if there is a market.
+	var full: int = 0 if stranded else mini(v.gifts[k], 2)
 	var base := q + Vector2(-4, 0)
 	for n in count:
 		var a := base + Vector2(0, -n * 2)
@@ -905,6 +908,11 @@ func yard(sea, i, back):
 	var elapsed: float = (floorf(tick) if v.alert >= 0 else tick) - v.born - v.paused
 	if back:
 		var f: int = sea.model.s.who[i]
+		# The capital may lose a bridge far beyond this town's cached
+		# neighbourhood. Read the same route as Hearth on every frame.
+		if not _supply.has(f):
+			_supply[f] = sea.model._network(f).linked
+		plan.stranded = not _supply[f][i] and plan.marks[3].is_finite() and v.alert < 0
 		var look: Dictionary = sea.card_style.look_for(sea, f)
 		plan.sets = look.sets
 		plan.theme = look.theme
@@ -946,20 +954,12 @@ func _mark(sea, i: int, j: int, q: Vector2):
 			sea.day._glow(sea, q - Vector2(0, 3), 17, .73 * dusk * spots[i].lit)
 		img(sea, "fire" + str(int(tick * 5 + i) % 3), q, false,
 			Color.WHITE if v.alert < 0 else Color("9b8070"))
-	elif j == 3 and (H.stage(v) == 0 or v.alert >= 0):
-		# Keep the counter on the same sill when the awning folds.
-		sea.draw_texture_rect_region(
-			art.market, Rect2(q - Vector2(8, 5), Vector2(16, 5)), Rect2(0, 8, 19, 6)
-		)
-	else:
-		if not trades.worksite(sea, spots[i], j, q, v, tick):
-			img(sea, WORK[j], q)
-		if j == 3 and dusk > 0.:
-			var glow: float = dusk * spots[i].lit
-			if glow > .08:
-				trades.lantern(sea, q, glow)
+	elif j == 3:
+		trades.market(sea, spots[i], q, v, tick, dusk)
+	elif not trades.worksite(sea, spots[i], j, q, v, tick):
+		img(sea, WORK[j], q)
 	if sea.detail >= 1.5 and j < 2:
-		_stock(sea, v, q + Vector2(0, 2), j)
+		_stock(sea, v, q + Vector2(0, 2), j, spots[i].stranded)
 
 
 func _residents(sea, i, plan, v):

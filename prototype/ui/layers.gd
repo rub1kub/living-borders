@@ -17,10 +17,12 @@ const FRIEND := Color("70d6aa")
 const PEACE := Color("79bada")
 const NEUTRAL := Color("bbb7c3")
 const RIVAL := Color("e48b74")
+var supply = preload("res://ui/supply.gd").new()
 var mode := WORLD
 var resource := 0
 var reserved: Array[Rect2] = []
 var _available := 0
+var _marked := false
 var _terrain_key := []
 var _highlands := {}
 var _palette := PackedColorArray()
@@ -140,6 +142,8 @@ func legend(a):
 		if mode == FRONTS:
 			if not _available:
 				line = L.t("view.front_busy" if a.spectating else "view.front_none")
+		elif mode == SUPPLY and supply.cut:
+			line = L.t("city_trade.legend" if _marked else "city_trade.missing") % supply.cut
 		elif mode == RESOURCES:
 			if resource:
 				line = L.t("view.front_filter") % L.t(GOODS_LABELS[resource])
@@ -167,8 +171,30 @@ func _supply(a):
 	var g = a.game
 	var sea = a.sea
 	var linked = g._network(a.me).linked
+	supply.sync(g, a.me)
+	_marked = false
+	var unit := 1. / maxf(.3, a.get_viewport_transform().x.x)
 	for i in sea.visible_sites:
-		if i == g.BEACON or g.s.who[i] != a.me:
+		if i == g.BEACON:
+			continue
+		if g.s.who[i] != a.me:
+			if supply.possible(g, a.me, i):
+				_marked = true
+				var center: Vector2 = sea.screen(g.positions[i])
+				var radius := (10. if sea.overview else 19.) * unit
+				for j in g.adj[i]:
+					if j == g.BEACON or g.s.who[j] != a.me:
+						continue
+					var endpoint: Vector2 = sea.screen(g.positions[j])
+					if endpoint.distance_to(center) <= 2. * radius:
+						continue
+					var offset := center.direction_to(endpoint) * radius
+					a.draw_dashed_line(center + offset, endpoint - offset, a.DARK, 3. * unit, 5. * unit, true, true)
+					a.draw_dashed_line(center + offset, endpoint - offset, OWN, 1.5 * unit, 5. * unit, true, true)
+				for side in [-1., 1.]:
+					var start: float = PI * side * .5
+					a.draw_arc(center, radius, start - 1., start + 1., 12, a.DARK, 4. * unit, true)
+					a.draw_arc(center, radius, start - 1., start + 1., 12, OWN, 2. * unit, true)
 			continue
 		var pos: Vector2 = sea.screen(g.positions[i])
 		var color := FRIEND if linked[i] else RIVAL

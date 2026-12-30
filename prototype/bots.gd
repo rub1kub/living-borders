@@ -42,6 +42,7 @@ class Memory:
 	var press_until := 0
 	var siege_until := 0
 	var regroup_until := 0
+	var relief_ready := 0
 
 
 var styles = []
@@ -1036,6 +1037,24 @@ func _upgrade_in_time(g, f: int, m: Memory, job: Dictionary, battle: Dictionary)
 	return false
 
 
+func _support_capital(g, f: int, m: Memory, job: Dictionary, gap: int) -> bool:
+	if gap > g.Relief.MAX_GUARDS:
+		return false
+	var plan: Dictionary = g.Relief.offer(g, f, job.b)
+	if not plan or plan.strength < gap:
+		return false
+	# Keep at least the defence of a supplied village at every stop.
+	# Losing even a rear town can cut the column's road to the capital.
+	for troop in plan.troops:
+		if g.defence(troop.source) - troop.strength < 2:
+			return false
+	if not g.act(f, g.RELIEF, job.b, 0, plan.terms):
+		return false
+	# Allow the districts to recover. A second attack can use this opening.
+	m.relief_ready = job.end + g.RECOVERY_TIME
+	return true
+
+
 func _defend(g, f, style, m: Memory):
 	var choice := -1
 	var priority := 0
@@ -1059,11 +1078,16 @@ func _defend(g, f, style, m: Memory):
 		var battle = g.forecast(j.b, j.power, j.end)
 		if _upgrade_in_time(g, f, m, j, battle):
 			return true
-		if g.s.f[f].u < 2 or not battle.militia:
+		var rally: bool = g.s.f[f].u >= 2 and battle.militia
+		var home: bool = j.b == g.capital(f)
+		# Use the usual reaction and willingness roll. Only consider a
+		# transfer when local militia cannot handle this particular attack.
+		if not rally and (not home or gentle or g.s.beacon or not battle.wins
+				or g.s.t != j.start + delay or g.s.t < m.relief_ready):
 			continue
 		var rank := 1
 		var chance := 28 if g.s.beacon and j.b in g.adj[g.BEACON] else 12
-		if j.b == g.capital(f):
+		if home:
 			rank = 4
 			chance = 74 if g.defence(j.b) > 5 else 57
 		elif g.s.beacon and j.b == g.BEACON:
@@ -1087,6 +1111,10 @@ func _defend(g, f, style, m: Memory):
 		if style == WARDEN:
 			chance += 14
 		if rank > priority and (draw >> 8) % 100 < chance:
+			if not rally:
+				if _support_capital(g, f, m, j, battle.gap):
+					return true
+				continue
 			choice = j.b
 			priority = rank
 	return choice >= 0 and g.act(f, g.MILITIA, choice)

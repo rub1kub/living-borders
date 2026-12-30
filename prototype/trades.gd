@@ -58,6 +58,15 @@ const HEN := [
 ]
 const YOUNG := [".g.", "glg", ".rt"]
 const LAMP := [".#.", "tlt", "#g#", "#w#", "#g#", ".t."]
+# The tied roll leaves both uprights and the sill at their original height.
+const FOLDED := [
+	".t............t.", "tpptrffppfftrppt", ".ttttrrtttrtttt.",
+	".r............r.", ".t............t.", ".t............t.",
+	".t............t.", ".t............t.", ".t............t.",
+	"tllllllllllllllt", ".trrtrrrrrrtrrt.", ".tt..........tt."
+]
+const SACK := ["..rt..", ".fggl.", "tfllrt", ".tttt."]
+const TIMBER := ["tltrlt", "lftrft", "rttltr", "tttttt"]
 const QUAY := [
 	"tttttt", "issisc", "ccicci", "iitiii", "tttttt", ".lrtt.",
 	".tr.t.", ".tt...", ".tt...", "ciccc."
@@ -150,10 +159,35 @@ func brood(sea, a: Vector2, b: Vector2, clock: float):
 			_stamp(sea, "hen" + str(down), HEN[down], q, turn)
 
 
-func lantern(sea, q: Vector2, glow: float):
-	var point := q + Vector2(-6, -3)
-	_stamp(sea, "lantern", LAMP, point)
-	sea.day._glow(sea, point + Vector2.UP * 2, 15, .68 * glow)
+func market(sea, plan: Dictionary, q: Vector2, v: Dictionary, tick: float, dusk: float):
+	if v.alert >= 0 or H.stage(v) == 0:
+		sea.draw_texture_rect_region(sea.parish.art.market,
+			Rect2(q - Vector2(8, 5), Vector2(16, 5)), Rect2(0, 8, 19, 6))
+		if v.alert >= 0:
+			return
+	elif plan.stranded:
+		_stamp(sea, "folded", FOLDED, q)
+	else:
+		if plan.theme >= 0:
+			stall(sea, plan, q, tick)
+		else:
+			sea.parish.img(sea, "market", q)
+		var glow: float = dusk * plan.lit
+		if glow > .08:
+			var point := q + Vector2(-6, -3)
+			_stamp(sea, "lantern", LAMP, point)
+			sea.day._glow(sea, point + Vector2.UP * 2, 15, .68 * glow)
+	# Hearth dispatches up to two parcels of each kind every 15 seconds.
+	# Keep the excess here until it really leaves, even after reopening.
+	for k in 2:
+		var held: int = v.gifts[k] - (0 if plan.stranded else 2)
+		if held <= 0:
+			continue
+		for row in (2 if plan.stranded and held > 2 else 1):
+			var foot := q + Vector2(3 if k else -3, -2 - 3 * row)
+			if not plan.stranded:
+				foot += Vector2(1, 1)
+			_stamp(sea, "timber" if k else "sack", TIMBER if k else SACK, foot)
 
 
 # A marsh is not necessarily on a coast. Sample rays from the actual farm,
@@ -289,9 +323,7 @@ func worksite(sea, plan: Dictionary, job: int, q: Vector2, v: Dictionary, clock:
 	var open: bool = v.alert < 0 and sea.app.options.life and sea.detail >= 1.45
 	if open and job == 0 and sea.detail >= 2.:
 		visitor(sea, q, plan, clock, sea.parish.dusk)
-	if job == 3 and plan.theme >= 0 and H.stage(v) and v.alert < 0:
-		stall(sea, plan, q, clock)
-	elif job == 0 and plan.crop == FISH:
+	if job == 0 and plan.crop == FISH:
 		_stamp(sea, "catch", RACK, q)
 		if open:
 			var sway := roundf(sea.Wind.wind(clock, sea.map_data.seed, q) * sin(clock * 2.4))

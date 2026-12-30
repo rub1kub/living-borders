@@ -31,6 +31,9 @@ func _order(owner, offer: Dictionary) -> Array:
 
 
 func handle(owner, key: String) -> bool:
+	if key.begins_with("restore_"):
+		_trace(owner, key)
+		return true
 	if key == "close":
 		reset()
 		return false
@@ -211,6 +214,27 @@ func _price(offer: Dictionary) -> String:
 	return L.t("city_trade.price") % [offer.w, offer.time]
 
 
+# The target is encoded in the button key. A snapshot that changes the
+# recommended crossing between press and release cannot redirect the player.
+func _trace(owner, key: String):
+	var g = owner.game
+	var i: int = owner.selected
+	if (not owner.running or owner.spectating or owner.page or owner.popup or _choice
+			or i < 0 or i >= g.s.who.size() or i == g.BEACON or g.s.who[i] != owner.me
+			or not g.alive(owner.me) or g._network(owner.me).linked[i]):
+		return
+	var next: int = owner.layers.supply.crossing(g, owner.me, i)
+	if key != "restore_" + str(next):
+		return
+	if next < 0:
+		owner.close_panel()
+		owner.layers.mode = owner.layers.SUPPLY
+		owner.sea.reset_camera()
+		return
+	owner.look_at_site(next)
+	owner.zoom_to(g.positions[next])
+
+
 func _focus(i: int, x: float, y: float, job: Dictionary, linked: bool):
 	var g = app.game
 	var current: int = g.s.build[i]
@@ -220,9 +244,15 @@ func _focus(i: int, x: float, y: float, job: Dictionary, linked: bool):
 		offer = g.rate(app.me, i, Game.BUILD, _choice)
 		if _terms != _order(app, offer):
 			reset()
-	var heading := L.t("city_trade.confirm" if _choice else "city_trade.title")
-	text_at(x, y + 32, heading, 22, app.GOLD, app.bold, 0, 235)
-	if linked and not _choice:
+	var heading := L.t("city_trade.confirm" if _choice else "city_trade.title" if linked else "city_trade.cut")
+	text_at(x, y + 32, heading, 22, app.GOLD if linked or _choice else app.RED, app.bold, 0, 235)
+	var advice := ""
+	if not linked and not _choice:
+		var next: int = app.layers.supply.crossing(g, app.me, i)
+		advice = L.t("city_trade.retake" if next >= 0 else "city_trade.relay")
+		var caption := L.t("city_trade.crossing") % g.title(next) if next >= 0 else L.t("view.supply")
+		btn(Rect2(x + 246, y + 4, 207, 36), "restore_" + str(next), caption, false, 18)
+	elif linked and not _choice:
 		btn(Rect2(x + 246, y + 4, 207, 36), "march_choose", L.t("war.choose"), false, 18)
 	else:
 		var status := L.t("city_trade.linked" if linked else "city_trade.cut")
@@ -253,20 +283,20 @@ func _focus(i: int, x: float, y: float, job: Dictionary, linked: bool):
 		else:
 			var condition := L.t("city_trade.defense_rule" if kind == Game.Works.FORT else "city_trade.supply_rule")
 			text_at(x, y + 101, condition, 17, app.LOW, app.body, 0, 482)
-			var locked := L.t("city_trade.locked")
+			var locked := advice if advice else L.t("city_trade.locked")
 			if job:
 				locked = L.t("city_trade.pending") % maxi(0, job.end - g.s.t)
 			text_at(x, y + 141, locked, 18, app.GOLD if job else app.BONE, app.bold, 0, 482)
 		return
 
-	_options(i, x, y, auto)
+	_options(i, x, y, auto, advice)
 
 
-func _options(i: int, x: float, y: float, auto: int):
+func _options(i: int, x: float, y: float, auto: int, detail: String):
 	var offer: Dictionary
-	var detail := L.t("city_trade.automatic") % Game.Hearth.STAGE_DELIVERIES[1]
-	if auto:
-		detail = L.t("city_trade.residents") % [L.t(FOCUS[auto]), _effect(auto, true)]
+	if not detail:
+		detail = (L.t("city_trade.residents") % [L.t(FOCUS[auto]), _effect(auto, true)] if auto
+				else L.t("city_trade.automatic") % Game.Hearth.STAGE_DELIVERIES[1])
 	text_at(x, y + 59, detail, 17, app.BONE, app.body, 0, 482)
 	for kind in range(1, 4):
 		var quote: Dictionary = app.game.rate(app.me, i, Game.BUILD, kind)

@@ -345,6 +345,8 @@ func _offer_button(rect: Rect2, kind: int):
 func _rules(kind: int) -> String:
 	if kind == T.ALLIANCE:
 		return L.t("envoy.pact_rule")
+	if kind == T.TRIBUTE:
+		return L.t("envoy.tribute_rule")
 	if kind in T.DURATION:
 		return L.t("envoy.peace_rule")
 	return L.t("envoy.trade_rule" if kind in TRADE else "envoy.gift_rule")
@@ -384,7 +386,7 @@ func _agreements(area: Rect2):
 	if not peace:
 		_offer_button(Rect2(x, y, COLUMN, 56), T.PEACE)
 		_offer_button(Rect2(x + 242, y, COLUMN, 56), T.TRIBUTE)
-	_line(area, 81 + gap, L.t("envoy.truce_rule" if peace else "envoy.peace_rule"), app.MINT if peace else app.LOW)
+	_line(area, 81 + gap, L.t("envoy.truce_rule" if peace else "envoy.choices"), app.MINT if peace else app.LOW)
 	var neutral := _neutral()
 	var row := y + 96 + gap * 2
 	if neutral:

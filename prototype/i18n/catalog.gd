@@ -53,3 +53,17 @@ static func t(key: String) -> String:
 	if current.is_empty():
 		select(BASE)
 	return active.get(key, base.get(key, key))
+
+
+# Keep the entire phrase translatable, including verb agreement.
+static func counted(n: int, one: String, few: String, many: String) -> String:
+	if current.is_empty():
+		select(BASE)
+	if current == "ru":
+		if n % 100 not in [11, 12, 13, 14]:
+			match n % 10:
+				1: return t(one) % n
+				2, 3, 4: return t(few) % n
+	elif n == 1:
+		return t(one) % n
+	return t(many) % n

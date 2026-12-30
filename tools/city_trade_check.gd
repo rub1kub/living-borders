@@ -171,6 +171,88 @@ func disconnected():
 	check(false, "Нужен удалённый город")
 
 
+func crossings():
+	# A single cut separates the capital from 7, 8 and 13.
+	# Test the whole district. Never suggest attacking an ally.
+	app.game = Game.new(623)
+	var g = app.game
+	var supply = app.layers.supply
+	app.sea.sync_plots(g)
+	g.s.t = 61
+	g.s.who[3] = 1
+	for site in [7, 8, 13]:
+		g.s.who[site] = 0
+	app.look_at_site(7)
+	await refresh()
+	check(supply.cut == 3 and supply.restored(g, 0, 3) == 3 and supply.crossing(g, 0, 7) == 3,
+		"Весь отрезанный район получает связь через один город")
+	check(control("restore_3").has_area() and g.route(0, 3) == 0, "Доступен переход к месту разрыва")
+	await capture("restore_link")
+	var original: Dictionary = g.s.duplicate(true)
+	await key(KEY_Z)
+	check(app.selected == 3 and original == g.s and app.war_prompt < 0 and not g.at_war(0, 1), "Z показывает переход без войны и расходов")
+	check(app.combat._stakes(app, 3, 0).contains("3"), "Подсказка перед походом учитывает снабжение")
+	await capture("restore_target")
+	app.look_at_site(7)
+	await refresh()
+	g.s.truce[g.edge(0, 1)] = 110
+	app.inspector.handle(app, "restore_3")
+	check(app.selected == 7 and supply.crossing(g, 0, 7) == -1, "Договор отменяет подсказку без смены города")
+	await refresh()
+	await choose("restore_-1")
+	check(app.layers.mode == app.layers.SUPPLY and app.selected < 0, "Без прямой цели откроется карта снабжения")
+	g.s.truce.clear()
+	check(g.act(0, Game.TREATY, 1, g.treaties.WAR), "Объявлена война")
+	await refresh()
+	await capture("supply_layer")
+	app.look_at_site(7)
+	await refresh()
+	var jobs: int = g.s.jobs.size()
+	await click(control("restore_3").get_center())
+	check(app.selected == 3 and g.s.jobs.size() == jobs, "Переход на вражеский город во время войны не отправляет войска")
+	g.s.f[0].u = 8
+	g.s.f[0].g = 20
+	g.s.f[0].w = 20
+	g.s.f[1].guard = false
+	var order: bool = g.act(0, Game.ATTACK, 3, g.suggest_attack(0, 3))
+	if check(order, "Начало настоящего похода на связующий город"):
+		var end: int = g.job_at(3).end
+		while g.s.t < end and g.s.winner < 0:
+			g.tick([])
+		supply.sync(g, 0)
+		check(g.s.who[3] == 0 and supply.cut == 0 and g._network(0).linked[7] and
+			g._network(0).linked[8] and g._network(0).linked[13], "После захвата восстановлены именно три города")
+		app.look_at_site(7)
+		await refresh()
+		check(not control("restore_3").has_area() and control("march_choose").has_area(), "Путь восстановлен, доступны походы")
+		await capture("after_link")
+	# A single road can touch both banks and still restore each town once.
+	g.s.who[3] = 1
+	g.s.who[2] = 0
+	check(supply.restored(g, 0, 3) == 0, "Есть другая дорога через город 2")
+	g.s.who[2] = 1
+	g.s.who[8] = 1
+	check(supply.restored(g, 0, 2) == 1 and supply.crossing(g, 0, 13) < 0,
+		"Не обещаем снабжение за захват одного из двух недостающих городов")
+
+	# A fork around 8 connects three separate groups. The shortest path
+	# to 7 alone runs through 2, already at war with us.
+	g.s.who[3] = 0
+	g.s.who[8] = 2
+	g.s.who[9] = 0
+	g.s.who[g.BEACON] = 2
+	check(supply.restored(g, 0, 8) == 3 and supply.restored(g, 0, g.BEACON) == 0,
+		"Одна победа вернёт три отдельные группы, Маяк путь не заменит")
+	check(supply.crossing(g, 0, 7) == 2, "Без необходимости не открываем второй фронт")
+	check(g.act(0, Game.TREATY, 2, g.treaties.WAR), "Вторая война")
+	check(supply.crossing(g, 0, 7) == 8, "Из двух врагов подсказка выбирает дорогу к большему числу городов")
+	check(app.combat._stakes(app, 8, 1) == app.L.t("combat.district"), "Вражеский поход не обещает восстановить наши дороги")
+	for lang in ["en", "ru"]:
+		app.L.select(lang)
+		var form := "3 города" if lang == "ru" else "3 towns"
+		check(app.combat._stakes(app, 8, 0).contains(form), "Количество возвращённых городов " + lang)
+
+
 func run():
 	var clean := OS.get_environment("TIDE_QA_USER").replace("\\", "/")
 	var location := ProjectSettings.globalize_path("user://").replace("\\", "/")
@@ -200,4 +282,5 @@ func run():
 	await refresh()
 	await transactions()
 	await disconnected()
+	await crossings()
 	finish()

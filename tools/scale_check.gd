@@ -142,6 +142,8 @@ func _run():
 	await _shot("coast", Vector2(165, 246), 4.6)
 	await _shot("grove", Vector2(231, 162), 4.8)
 	await _inlet(home)
+	if "--trades" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
+		await _market()
 	var map = Game.World.new()
 	var tiles = Game.World.make_tiles("wall", 700, 55)
 	check(map.configure("wall", 700, "", tiles, [], 3, 12), "Generated map")
@@ -251,6 +253,66 @@ func _check_overview(home: int):
 	s.jobs.append({"a": home, "b": skipped, "kind": Game.ATTACK})
 	check(skipped in sea._town_dots(s), "A battle restores a quiet settlement")
 	s.jobs.pop_back()
+
+
+func _counter(label: String, zoom := 3.8) -> Image:
+	await _shot("market_" + label, sea.sites[8], zoom)
+	var q: Vector2 = sea.parish.spots[8].marks[3]
+	var bounds := Rect2i(sea.screen(q - Vector2(8, 12)), (Vector2(16, 12) * sea.factor).round())
+	return vp.get_texture().get_image().get_region(bounds)
+
+
+func _market():
+	_world(Game.World.new())
+	var s = game.s
+	var v = s.villages[8]
+	for i in [3, 8]:
+		s.who[i] = 0
+		for cell in game.frontier.grid.disc(game.positions[i], 50.):
+			game.frontier.place(s, cell, 0)
+	s.land_rev += 1
+	# Mature a real village, then lose its only link to the capital.
+	for t in range(1, 380):
+		s.t = t
+		if t == 301:
+			s.who[3] = 1
+			for cell in game.frontier.grid.disc(game.positions[3], 50.):
+				game.frontier.place(s, cell, 1)
+			s.land_rev += 1
+		Game.Hearth.tick(game)
+	tick = s.t + .5
+	var stock: Array = v.gifts.duplicate()
+	var cut := await _counter("blocked")
+	var plan: Dictionary = sea.parish.spots[8]
+	check(plan.stranded and stock.min() > 0 and plan.lit == 1., "The isolated town works with homes lit")
+	var far := await _counter("far_blocked", 1.35)
+	v.gifts = [0, 0]
+	check((await _counter("empty")).get_data() != cut.get_data(), "Waiting loads come from actual gifts")
+	v.gifts = stock.duplicate()
+	v.alert = s.t - 3
+	check((await _counter("alarm")).get_data() != cut.get_data(), "A raid clears the counter")
+	v.alert = -1
+	s.who[3] = 0
+	for cell in game.frontier.grid.disc(game.positions[3], 50.):
+		game.frontier.place(s, cell, 0)
+	s.land_rev += 1
+	check((await _counter("far_connected", 1.35)).get_data() != far.get_data(), "Canopy visible at ordinary zoom")
+	var open := await _counter("connected")
+	check(is_same(plan, sea.parish.spots[8]) and not plan.stranded and v.idle > 0,
+		"The distant bridge reopens a cached market, despite past isolation")
+	var wick := Vector2i(Vector2(2.5, 6.5) * sea.factor)
+	check(open.get_pixelv(wick).r > cut.get_pixelv(wick).r + .25, "Night light returns to the market")
+	check(v.gifts == stock and open.get_data() != cut.get_data(), "Opening the canopy does not deliver the goods")
+	v.gifts = [0, 0]
+	check((await _counter("clear")).get_data() != open.get_data(), "The reopened stall still holds excess loads")
+	v.gifts = stock.duplicate()
+	for t in range(380, 391):
+		s.t = t
+		Game.Hearth.tick(game)
+	tick = s.t + .5
+	await _counter("delivery")
+	check(v.gifts[0] < stock[0] and v.gifts[1] < stock[1], "First real convoy takes a partial load")
+	tick = 37.5
 
 
 func _districts(home: int):
