@@ -125,6 +125,20 @@ func run():
 	check(a.incoming.size() == 3 and c.incoming.size() == 3, "host team excluded both opponents")
 	game.set_teams(Game.TWO_TEAMS, 4)
 	check(a.has_team() and host.has_team(), "both teams available")
+	var enemies := [host.incoming.size(), b.incoming.size()]
+	host._next.clear()
+	a._request.rpc_id(1, true, "/pin 420 210")
+	if check(await until(func(): return c._messages[0].has("pin") and a._messages[0].has("pin")), "ally and sender receive pin"):
+		check(c._messages[0].pin == Vector2i(420, 210) and c._messages[0].seat == 1, "authenticated point and author")
+	check(enemies == [host.incoming.size(), b.incoming.size()], "other team including host gets no pin delivery")
+	for bad in ["/pin 840 2", "/pin -1 6", "/pin 5 480", "/pin 1e5 0", "/pin 2 3 4", "/pin 999999999999999999 2"]:
+		a._receive(3, true, bad)
+		check(not a._messages[0].has("pin"), "reject invalid map position")
+	a._receive(0, false, "/pin 1 1")
+	check(not a._messages[0].has("pin"), "public text cannot create a signal")
+	a._muted[3] = true
+	a._receive(3, true, "/pin 1 1")
+	check(not a._messages[0].has("pin"), "mute applies to map signals")
 	c.link._peer.disconnect_peer(1)
 	check(await until(func(): return not a.has_team()), "lost last ally")
 	check(host.has_team() and b.has_team(), "remaining allies")

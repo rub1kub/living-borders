@@ -1,6 +1,8 @@
 {
   "army.above": "Recruitment paused",
   "army.capacity": "5 base, %d from towns, %d from bonuses",
+  "campaign.march_blocked": "Cannot march yet",
+  "campaign.militia_target": "Need %d attack vs militia",
   "deal.all": "Full deck",
   "deal.can": "Unlocks a set",
   "deal.changed": "The hand has changed. Pick a card from the new deal.",

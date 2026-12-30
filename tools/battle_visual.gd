@@ -40,6 +40,7 @@ func run():
 		await volleys()
 		await meeting()
 		await colours()
+		await patrols()
 		if OS.has_environment("BATTLE_PREVIEW"):
 			backdrop = true
 			await strip(0, 3, 1, "advance")
@@ -463,6 +464,89 @@ func verdict():
 	check(painter._returning(sea, report, report.time + .5) == null, "no entry after the town changes hands")
 
 
+func patrols():
+	battle(0, 3, 1)
+	var s = game.s
+	s.jobs.clear()
+	s.wars.clear()
+	s.t = 98
+	for cell in game.frontier.grid.disc(game.positions[3], 49.):
+		game.frontier.place(s, cell, 1)
+	s.land_rev += 1
+	sea.focus = game.positions[0].lerp(game.positions[3], .5)
+	sea.zoom = 3.8
+	sea.change()
+	var road: Dictionary = sea.paths[sea.path_id(0, 3)]
+	check(road in sea._visible_roads and not road.water, "visible land road")
+	# The isolated render contains only the units. A cached point alone
+	# cannot pass this test if the visible road iterator misses the front.
+	sea.measure_routes = true
+	backdrop = false
+	var blank := (await frame(.1)).get_data()
+	check(game.act(0, Game.TREATY, 1, game.treaties.WAR), "open the land front")
+	var guard := (await frame(.1)).get_data()
+	check(guard != blank, "war puts patrols onto the actual map")
+	options.day = true
+	check((await frame(.1)).get_data() != guard, "night patrol carries a lantern")
+	backdrop = true
+	await frame(.1, "border_night")
+	options.day = false
+	await frame(.1, "border_day")
+	backdrop = false
+	var mid: int = game.frontier.grid.index_of(game.positions[0].lerp(game.positions[3], .5))
+	var prior: int = s.land[mid] - 1
+	game.frontier.place(s, mid, 2)
+	s.land_rev += 1
+	check((await frame(.1)).get_data() == blank, "a third country blocks a road behind its line")
+	game.frontier.place(s, mid, prior)
+	s.land_rev += 1
+	check((await frame(.1)).get_data() == guard, "reopened front reuses the correct side")
+	s.who[3] = 0
+	s.who[8] = 1
+	check((await frame(.1)).get_data() == blank, "no guard on a road to a friendly town after a transfer")
+	var ferry: Dictionary = sea.paths[sea.path_id(3, 8)]
+	sea.focus = game.positions[3].lerp(game.positions[8], .5)
+	sea.change()
+	check(ferry in sea._visible_roads and ferry.water and (await frame(.1)).get_data() == blank,
+		"no patrol across water")
+	sea.focus = game.positions[0].lerp(game.positions[3], .5)
+	sea.change()
+	s.who[3] = 1
+	s.who[8] = -1
+	check(game.act(0, Game.TREATY, 1, game.treaties.PEACE)
+		and game.act(1, Game.TREATY, 0, game.treaties.ACCEPT)
+		and (await frame(.1)).get_data() == blank, "a peace treaty withdraws the patrols")
+	# Temporary guards answer to the capture clock, independently of a
+	# patrol on the border. No earlier rendered battle is required.
+	s.who[3] = 0
+	for cell in game.frontier.grid.disc(game.positions[3], 49.):
+		game.frontier.place(s, cell, 0)
+	s.land_rev += 1
+	var v = s.villages[3]
+	v.watch_owner = 0
+	v.watch_until = s.t + 15
+	v.watch = 1
+	var one := (await frame(.1)).get_data()
+	v.watch = 2
+	var two := (await frame(.1)).get_data()
+	check(one != blank and two != one, "an occupied gate displays the real defence bonus")
+	sea.clock += 80.
+	check((await frame(.1)).get_data() == two, "paused match preserves the watch")
+	sea.clock -= 80.
+	sea.Heraldry.apply(game, PackedInt32Array([143, 1]), [])
+	sea.sync_identity(game)
+	check((await frame(.1)).get_data() != two, "even a custom dye reaches the sentries")
+	s.who[3] = 1
+	check((await frame(.1)).get_data() == blank, "a new owner never inherits the former guard")
+	s.who[3] = 0
+	s.t = v.watch_until - 1
+	check((await frame(.3)).get_data() != blank, "guards still visible as they return inside")
+	s.t = v.watch_until
+	check((await frame(.0)).get_data() == blank, "guards leave at the public deadline")
+	sea.measure_routes = false
+	backdrop = true
+
+
 func colours():
 	var j := battle(0, 3, 1)
 	var flag := PackedByteArray()
@@ -564,7 +648,7 @@ func fronts():
 	for dim in [Vector2(1440, 810), Vector2(960, 540)]:
 		size = dim
 		view.size = Vector2i(size)
-		for scale in [.17, .6, 1.65]:
+		for scale in [.17, .6, .85, 1.65]:
 			sea.focus = target.lerp(source, .42)
 			sea.zoom = world.scale * scale
 			sea.change()
@@ -586,6 +670,8 @@ func fronts():
 					var at: Vector2 = painter._column(sea, j, painter._incoming[j.b], road, u)
 					check(at == front.point, "trail meets marching column")
 			check(guides.size() <= (4 if size.x < 1000 else 6), "no web of distant wars")
+			if scale == .85 and size.x == 1440:
+				await cost("tactical map, %d contested roads," % painter._watch._lines.size())
 	sea.active = job.b
 	await frame(.15, "front_selected")
 	check(painter._guides.has(job.b), "selection keeps the attack")

@@ -14,6 +14,40 @@ var _inspected := Vector3i(-1, -1, -1)
 var _selected_start := -1
 var current := -1
 var next := -1
+const DOUBLE_TAP := .35
+var _order_world := -1
+var _order_point := Vector2.INF
+var _repeat_until := 0.
+var _pending := ""
+var _pending_until := 0.
+
+
+# The warning can switch towns (or disappear) immediately after release.
+# Protect only the original pointer location, never the next front's hotkey.
+func sent(a, key: String):
+	_order_world = a.game.get_instance_id()
+	_order_point = a.down if a.pressed and a.pressed_id == key else Vector2.INF
+	_repeat_until = a.time + DOUBLE_TAP
+	_pending = key if a.net.mode == a.net.CLIENT else ""
+	_pending_until = a.time + 1.25
+
+
+func repeated(a, point: Vector2) -> bool:
+	return (a.time < _repeat_until and _order_world == a.game.get_instance_id()
+		and _order_point.distance_to(point) * a.get_viewport_transform().x.x <= 12.)
+
+
+# A guest sends before the next snapshot. Don't advertise the unchanged
+# order twice. Give it back promptly if the host rejected or missed it.
+func _waiting(a, action: String) -> bool:
+	if not _pending:
+		return false
+	if a.time < _pending_until and _order_world == a.game.get_instance_id():
+		if action == _pending:
+			return true
+		_repeat_until = a.time + DOUBLE_TAP
+	_pending = ""
+	return false
 
 
 func _help(a, j: Dictionary, key: String) -> Dictionary:
@@ -104,6 +138,7 @@ func danger(app) -> Dictionary:
 	for item in ranks:
 		_queue.append(g.s.jobs[item.z])
 	if not _queue:
+		_waiting(app, "")
 		current = -1
 		next = -1
 		_selected_start = -1
@@ -112,6 +147,7 @@ func danger(app) -> Dictionary:
 
 
 func focus(app, site: int):
+	_order_point = Vector2.INF
 	_selected_start = -1
 	if not _queue:
 		return
@@ -128,6 +164,20 @@ func _page(app, first: Dictionary) -> int:
 				return n
 	_selected_start = -1
 	return 0
+
+
+func _support_label(own: bool, gap: int, strength: int) -> String:
+	if not own and gap > strength:
+		return L.t("war.partial") % [strength, gap]
+	return L.t("war.counter" if own else "war.gather") % strength
+
+
+func _status(j: Dictionary, now: int, state: Dictionary, automatic: bool) -> String:
+	# The forecast already includes guards travelling to this battle.
+	if state.wins and not automatic and j.has("relief"):
+		return L.t("war.lacking") % state.gap
+	var journey := _journey(j, now)
+	return journey if journey else L.t("battle.auto" if automatic else "combat.at_risk" if state.wins else "battle.holding")
 
 
 func warning(app, first: Dictionary):
@@ -162,23 +212,23 @@ func warning(app, first: Dictionary):
 		for k in range(-2, 3):
 			app.draw_rect(Rect2(cycle.end.x - (11 + 3 * absi(k)) * factor, 45 + 3 * k, 3, 3), app.BONE)
 		start += 78 * factor
-	var over: bool = app.target(Rect2(start, 17, 286 * factor, 59), target)
+	var key := "relief" + str(j.b)
+	var plan := _help(app, j, key) if own or (state.wins and not automatic and not manual) else {}
+	var action := key if plan else "rally" + str(j.b) if manual else ""
+	# Without an action the entire warning opens just one town.
+	var over: bool = app.target(Rect2(start, 17, 286 * factor if action else b.end.x - start, 59), target)
 	var place: String = L.t("battle.capital") if j.b == g.capital(app.me) else g.title(j.b)
 	var clash: bool = g.s.t >= j.clash
 	var label := L.t("battle.danger" if clash else "battle.approach") % [place, (j.end if clash else j.clash) - g.s.t]
 	app.text_at(start + 13 * factor, 53, label, 20 * factor, app.BONE if over else tone, app.bold, 0, 266 * factor)
-	var key := "relief" + str(j.b)
-	var plan := _help(app, j, key) if own or (state.wins and not automatic and not manual) else {}
 	var button := Rect2(b.end.x - 198 * factor, 23, 192 * factor, 47)
-	if plan:
-		app.btn(button, key, L.t("war.counter" if own else "war.gather") % plan.strength, true, 17 * factor)
-	elif manual:
-		app.btn(button, "rally" + str(j.b), L.t("battle.rally"), true, 17 * factor)
+	if _waiting(app, action):
+		app.btn(button, "block", L.t("war.sent"), false, 17 * factor, true)
+	elif action:
+		var label_text := _support_label(own, state.gap, plan.strength) if plan else L.t("battle.rally")
+		app.btn(button, action, label_text, true, 17 * factor)
 	else:
-		var status := "battle.auto" if automatic else "combat.at_risk" if state.wins else "battle.holding"
-		var journey := _journey(j, g.s.t)
-		app.target(button, target)
-		app.text_at(button.end.x - 9 * factor, 53, journey if journey else L.t(status), 18 * factor, tone, app.bold, 2, 186 * factor)
+		app.text_at(button.end.x - 9 * factor, 53, _status(j, g.s.t, state, automatic), 18 * factor, tone, app.bold, 2, 186 * factor)
 
 
 func receipt(a, line: String, record: Dictionary):
@@ -273,31 +323,94 @@ func _origin(a, d, site: int, left: float, top: float, clock: String, color: Col
 	d.text_at(left, top + 140, clock, 18, color, a.bold, 0, 254)
 
 
-func _outlook(a, state: Dictionary) -> Array:
+func assault_risk(state: Dictionary) -> String:
 	if state.gap == 0:
-		return [L.t("battle.tie_short"), a.RED]
+		return L.t("battle.tie_short")
 	if not state.wins:
-		return [L.t("battle.fort_due") if state.fort_due else L.t("combat.behind") % -state.gap, a.RED]
+		return L.t("battle.fort_due") if state.fort_due else L.t("combat.behind") % -state.gap
 	if state.militia:
+		# Militia adds two. A tie still belongs to the defender.
+		return L.t("campaign.militia_target") % (state.defence + 3)
+	return ""
+
+
+func _outlook(a, state: Dictionary, underway := false) -> Array:
+	if underway and state.militia:
 		return [L.t("combat.standby"), a.GOLD]
+	var risk := assault_risk(state)
+	if risk:
+		return [risk, a.GOLD if state.militia else a.RED]
 	return [L.t("combat.lead"), a.MINT]
 
 
-func _declaration(a, d, i: int, f: int, x: float, top: float):
+# Show the same expedition the player would see after declaring. Never turn
+# this estimate into march terms or inspect the opponent's mobilisation orders.
+func _war_preview(a, i: int) -> Dictionary:
+	var g = a.game
+	var r: Dictionary = g.rate(a.me, i, Game.ATTACK, a.assault_extra, a.march_origin)
+	if r.a < 0:
+		var alternative: bool = a.march_origin >= 0 and g.route(a.me, i) >= 0
+		var reason: String = r.err if r.err and r.err != L.t("rules.no_route_to_the_capital") else L.t("combat.route_hint")
+		return {
+			"offer": r, "tone": a.GOLD,
+			"blocked": L.t("combat.lost_route" if alternative else "combat.too_far"),
+			"detail": L.t("combat.alternative") if alternative else reason
+		}
+	var state: Dictionary = g.forecast(i, r.power, g.s.t + r.time)
+	var risk := assault_risk(state)
+	return {
+		"offer": r, "state": state,
+		"detail": r.err if r.err else risk if risk else _stakes(g, i),
+		"tone": a.RED if r.err or not state.wins else a.GOLD if risk else a.LOW
+	}
+
+
+func _war_cost(a, d, preview: Dictionary, left: float, top: float):
+	var r: Dictionary = preview.offer
+	if r.a < 0:
+		d.text_at(left, top + 108, preview.blocked, 19, a.GOLD, a.bold, 0, 254)
+		return
+	var score := L.t("battle.incoming") % [r.power, preview.state.defence]
+	d.text_at(left, top + 108, score, 19, a.BONE, a.bold, 0, 254)
+	var tx := left + 11.
+	for pair in [["guard", "u"], ["food", "g"], ["wood", "w"]]:
+		var n: int = r[pair[1]]
+		if n:
+			d.icon(pair[0], tx, top + 137, 22)
+			var tint: Color = a.RED if a.game.s.f[a.me][pair[1]] < n else a.BONE
+			d.text_at(tx + 15, top + 143, str(n), 17, tint, a.bold, 0, 32)
+			tx += 53.
+	if r.get("mobile", 0):
+		a.sea.structures.icon(a, Game.Works.BATTERY, d.point(Vector2(tx, top + 137)), 22. * d.scale)
+		d.text_at(tx + 15, top + 143, "1", 17, a.BONE, a.bold)
+	d.text_at(left + 254, top + 143, str(r.time) + L.t("hud.s"), 17, a.LOW, a.body, 2, 52)
+
+
+func _declaration(a, d, i: int, f: int, left: float, x: float, top: float):
 	var g = a.game
 	var can: bool = g.can_declare(a.me, f)
 	var prompt: bool = can and a.war_prompt == f
-	var remote: bool = g.route(a.me, i) < 0
 	var title := L.t("combat.required")
 	var hint := L.t("envoy.war_effect")
 	var key := "declare_" + str(f)
-	var detail := L.t("combat.route_hint") if remote else ""
+	var detail := ""
+	var tone: Color = a.LOW
+	if can:
+		var preview := _war_preview(a, i)
+		_war_cost(a, d, preview, left, top)
+		if not prompt:
+			if preview.offer.err:
+				title = L.t("campaign.march_blocked")
+			detail = preview.detail
+			tone = preview.tone
 	if prompt:
 		title = L.t("combat.enemy") % g.country(f)
 		hint = L.t("envoy.war_cost")
 		detail = L.t("envoy.war_offer" if g.edge(a.me, f) in g.s.offers else "combat.separate")
 	elif not can:
 		var id = g.edge(a.me, f)
+		if g.route(a.me, i) < 0:
+			detail = L.t("combat.route_hint")
 		if g.treaties.alliance(g, a.me, f):
 			title = L.t("envoy.pact_end") % a.fmt(g.s.alliances[id][2] - g.s.t)
 			hint = L.t("combat.ally_hint")
@@ -310,7 +423,7 @@ func _declaration(a, d, i: int, f: int, x: float, top: float):
 	d.text_at(x, top + 36, d.fit_name(title, a.bold, 21, 444), 21, a.GOLD, a.bold, 0, 444)
 	d.text_at(x, top + 68, hint, 18, a.RED if prompt else a.BONE, a.body, 0, 476)
 	if detail:
-		d.text_at(x, top + 93, detail, 17, a.LOW, a.body, 0, 476)
+		d.text_at(x, top + 93, detail, 17, tone, a.body, 0, 476)
 	# A second click at the same point must cancel, never start a war.
 	var first := Rect2(x, top + 110, 236, 46)
 	var second := Rect2(x + 246, top + 110, 236, 46)
@@ -328,7 +441,7 @@ func attack(a, d, i: int, left: float, x: float, top: float):
 	var f: int = g.s.who[i]
 	if f >= 0 and not g.at_war(a.me, f):
 		shown = PackedInt64Array()
-		_declaration(a, d, i, f, x, top)
+		_declaration(a, d, i, f, left, x, top)
 		return
 	var r: Dictionary = g.rate(a.me, i, Game.ATTACK, a.assault_extra, a.march_origin)
 	shown = g.march_terms(i, r)
@@ -431,7 +544,7 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 	elif support and not plan:
 		d.text_at(x, top + 67, _squads(j.units) + "   " + support, 18, a.BONE, a.body, 0, 480)
 	if g.s.who[i] != a.me:
-		var outlook := _outlook(a, state)
+		var outlook := _outlook(a, state, true)
 		d.text_at(x, top + (102 if support or journey else 83), outlook[0], 19, outlook[1] if j.f == a.me else a.BONE, a.bold, 0, 475)
 		d.text_at(x, top + 134, _stakes(g, i), 18, a.LOW, a.body, 0, 475)
 		return

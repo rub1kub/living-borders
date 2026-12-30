@@ -243,15 +243,25 @@ func _trail(grid, cells: PackedInt32Array) -> PackedVector2Array:
 	return path
 
 
-func _man(sea, battle, pos: Vector2, f: int, left: bool, phase: float, guard: bool):
-	if not sea.visible_world.has_point(pos) or sea._water(Vector2i(pos)):
-		return
-	var pose := 0 if guard and sin(phase) < .25 else int(phase * 2.) % 2
-	var tex: Texture2D = battle._figure(sea, f, pose, false, guard, sea.detail < 1.)
-	var size := tex.get_size()
+func _sentry(sea, pos: Vector2, f: int, left: bool, phase: float, night: float,
+		lamp: bool, alpha := 1.):
+	# Off the battlefield these are the same seven-pixel figures as the
+	# watch at a fort. The world has already received its night wash.
+	var pose := 0 if sin(phase) < .25 else int(phase * 2.) % 2
 	var foot := pos.round()
-	sea.line(foot + Vector2.LEFT * 2, foot + Vector2.RIGHT * 2, Color("25302380"), 1.5)
-	sea.draw_texture_rect(tex, Rect2(foot - size * Vector2(.5, 1.), size * Vector2(-1 if left else 1, 1)), false)
+	var light := Color(Color.WHITE.lerp(sea.day.NIGHT, .18 * night), alpha)
+	var dye: Color = sea.INKS[f] * light
+	sea.draw_rect(Rect2(foot - Vector2(2, 0), Vector2(5, 1)), Color("16251f", .5 * alpha))
+	sea.sprite("person" + str(pose), foot, light, left)
+	sea.draw_rect(Rect2(foot - Vector2(1, 6), Vector2(3, 1)), dye)
+	sea.draw_rect(Rect2(foot - Vector2(1, 3), Vector2(3, 1)), dye)
+	var hand := foot + Vector2(-3 if left else 1, -4)
+	sea.draw_rect(Rect2(hand, Vector2(3, 3)), Color("202b2e", alpha))
+	sea.draw_rect(Rect2(hand + Vector2.ONE, Vector2(1, 2)), dye)
+	if lamp and night > .1:
+		var wick := hand + Vector2(-1 if left else 3, 1)
+		sea.day._glow(sea, wick, 7, .32 * night * alpha)
+		sea.draw_rect(Rect2(wick, Vector2.ONE), Color("ffce6a", night * alpha))
 
 
 func _patrol(sea, battle, claim: Dictionary, cache: Dictionary):
@@ -274,16 +284,23 @@ func _patrol(sea, battle, claim: Dictionary, cache: Dictionary):
 		sea.draw_circle(front, 3.5 / sea.factor, sea.INKS[claim.f])
 		return
 	var axis := path[maxi(k - 3, 0)].direction_to(path[mini(k + 3, path.size() - 1)])
+	var pose := int(sea.clock * 8.) % 2
+	var tex: Texture2D = battle._figure(sea, claim.f, pose, false, false, sea.detail < 1.)
+	var size := tex.get_size()
 	for i in range(-1, 2):
-		var p := front + i * axis.orthogonal() * 7. - axis * absf(i) * 4.
-		_man(sea, battle, p, claim.f, axis.x < 0., sea.clock * 4. + i + 2., false)
+		var p := (front + i * axis.orthogonal() * 7. - axis * absf(i) * 4.).round()
+		if not sea.visible_world.has_point(p) or sea._water(Vector2i(p)):
+			continue
+		sea.line(p + Vector2.LEFT * 2, p + Vector2.RIGHT * 2, Color("253023", .5), 1.5)
+		sea.draw_texture_rect(tex, Rect2(p - size * Vector2(.5, 1.),
+			size * Vector2(-1 if axis.x < 0. else 1, 1)), false)
 	sea.flag(front + Vector2(2, -8), claim.f, false)
 
 
 func draw(sea, battle):
 	var g = sea.model
 	var s = g.s
-	var key := [g.get_instance_id(), s.land_rev]
+	var key := [g.get_instance_id(), s.land_rev, g.plot_revision]
 	if _revision != key:
 		if not _revision or _revision[0] != key[0]:
 			_trails.clear()
@@ -294,40 +311,84 @@ func draw(sea, battle):
 		for claim in s.claims:
 			_patrol(sea, battle, claim, current)
 		_trails = current
-	if sea.overview or sea.detail < .72 or not s.get("wars", {}):
+	if sea.overview or sea.detail < .62:
 		return
-	for lane in sea.visible_lanes:
+	var now: float = clampf(sea.app.now(), s.t, s.t + .99999)
+	var night: float = sea.day.sky(now).z if sea.app.options.day and (sea.app.running or sea.app.page == "watch") else 0.
+	var fighting := {}
+	for order in s.jobs:
+		if order.kind == g.ATTACK:
+			fighting[order.b] = true
+	# An occupation can outlast the public report and the war itself.
+	for i in sea.visible_sites:
+		if s.who[i] >= 0 and i != g.BEACON and i not in fighting and i not in sea.moving:
+			var count: int = g.occupation(i, s.t)
+			if count:
+				_garrison(sea, i, count, now, night)
+	if sea.detail < .72 or not s.get("wars", {}):
+		return
+	for lane in sea._visible_roads:
 		if lane.water or lane.steps < 68:
 			continue
 		var owner: int = s.who[lane.from]
 		var rival: int = s.who[lane.to]
 		if owner < 0 or rival < 0 or owner == rival or not g.at_war(owner, rival):
 			continue
-		if g.job_at(lane.from).get("kind", -1) == g.ATTACK or g.job_at(lane.to).get("kind", -1) == g.ATTACK:
+		if lane.from in fighting or lane.to in fighting or lane.from in sea.moving or lane.to in sea.moving:
 			continue
-		_watch(sea, battle, lane, lane.from, lane.to, owner)
-		_watch(sea, battle, lane, lane.to, lane.from, rival)
+		var pair := Vector3i(lane.from, lane.to, owner * g.seats + rival)
+		if not _lines.has(pair):
+			# An atlas edge can skip a border town. Consult both sides
+			# once per border revision, using the host's access rule.
+			var open: bool = (g.front_access.allows(g, rival, lane.to, lane.from)
+				and g.front_access.allows(g, owner, lane.from, lane.to))
+			_lines[pair] = [contact(sea, lane, lane.to, owner),
+				contact(sea, lane, lane.from, rival)] if open else []
+		var posts: Array = _lines[pair]
+		if posts:
+			_watch(sea, battle, posts[0], lane.from, owner, now, night)
+			_watch(sea, battle, posts[1], lane.to, rival, now, night)
 
 
-func _watch(sea, battle, lane, i: int, other: int, owner: int):
+func _garrison(sea, i: int, count: int, now: float, night: float):
 	var g = sea.model
-	var key := Vector2i(i, other)
-	if not _lines.has(key):
-		_lines[key] = contact(sea, lane, other, owner)
-	var at: Vector2 = _lines[key]
+	var remaining: float = g.s.villages[i].watch_until - now
+	var age: float = g.HOLD_GROUND - remaining
+	# Let the victorious column file into the gate, then take up one post
+	# per actual point of defence. Retrace those steps at the end of duty.
+	var gate: Vector2 = sea.sites[i] + Vector2(0, 2)
+	for n in count:
+		var leg := smoothstep(1.2, 2.4, age - .2 * n) * smoothstep(0., 1.25, remaining)
+		if leg <= .01:
+			continue
+		var side := -1 if n == 0 else 1
+		var pos := gate + Vector2(side * 7, 5) * leg
+		if not sea.parish._walkable(sea, i, pos):
+			pos = gate + Vector2(side * 4, 1) * leg
+			if not sea.parish._walkable(sea, i, pos):
+				continue
+		var phase := now * 4. if leg < 1. else 0.
+		_sentry(sea, pos, g.s.who[i], (side < 0) != (remaining < 1.25), phase,
+			night, true, smoothstep(0., .46, leg))
+
+
+func _watch(sea, battle, at: Vector2, i: int, owner: int, now: float, night: float):
+	var g = sea.model
 	if not at.is_finite() or not sea.visible_world.has_point(at):
 		return
 	var axis := at.direction_to(sea.sites[i])
 	var base := at + axis * 8.
 	if base.distance_to(sea.sites[i]) < 21.:
 		return
+	var swing := 4. * sin(now * .52 + i)
+	var lamp := true
 	for n in [-1, 1]:
-		var pos: Vector2 = base + axis.orthogonal() * (n * 6. + 4. * sin(sea.clock * .52 + i))
-		var cell: int = g.frontier.grid.index_of(pos)
-		if cell >= 0 and g.s.land[cell] == owner + 1:
-			_man(sea, battle, pos, owner, axis.x > 0., sea.clock + i + n + 2, true)
+		var pos: Vector2 = base + axis.orthogonal() * (n * 6. + swing)
+		if sea.parish._walkable(sea, i, pos):
+			_sentry(sea, pos, owner, axis.x > 0., now + i + n + 2, night, lamp)
+			lamp = false
 	if g.Works.active(g, i, g.Works.BATTERY):
 		var pos := (base + axis * 12.).round()
-		if not sea._water(Vector2i(pos)):
+		if sea.parish._walkable(sea, i, pos):
 			battle._draw_train(sea, {"pos": pos, "side": -1. if axis.x > 0. else 1., "team": owner,
-				"gun": true, "wet": false, "opacity": 1., "age": -1.}, sea.clock)
+				"gun": true, "wet": false, "opacity": 1., "age": -1.}, now)

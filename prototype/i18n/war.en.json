@@ -24,6 +24,8 @@
   "war.survey": "Troops will occupy only unclaimed land",
   "war.truce": "A truce is in force",
   "war.gather": "Rally guards +%d",
+  "war.partial": "Send +%d · need %d",
+  "war.sent": "Order sent",
   "war.dispatch": "Rally +%d defence in %ds",
   "war.loan": "%s defence until the battle ends",
   "war.help_due": "Guards in %ds",

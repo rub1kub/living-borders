@@ -5,7 +5,7 @@
     ./tools/test_lobby.ps1 -Godot godot4
 #>
 [CmdletBinding()]
-param([string]$Godot = $env:GODOT)
+param([string]$Godot = $env:GODOT, [switch]$Capture, [switch]$CoopOnly)
 
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Godot)) { $Godot = 'godot' }
@@ -17,9 +17,14 @@ Write-Host "Lobby UI test logs: $logs"
 
 function Start-LobbyPeer([string]$Role, [int]$Bots) {
     $prefix = Join-Path $logs "$Role-$Bots"
-    $arguments = @('--headless', '--max-fps', '30', '--path', 'prototype', '--log-file', ('"{0}.log"' -f $prefix))
+    $graphics = $Capture -and $Role -ne 'import'
+    $arguments = if ($graphics) {
+        @('--windowed', '--position', '-3200,-3200', '--resolution', '960x540', '--rendering-method', 'gl_compatibility', '--audio-driver', 'Dummy')
+    } else { @('--headless') }
+    $arguments += @('--max-fps', '30', '--path', 'prototype', '--log-file', ('"{0}.log"' -f $prefix))
     if ($Role -eq 'import') { $arguments += '--import' }
     else { $arguments += @('--script', '../tools/lobby_input.gd', '--', $Role, "$Bots", '--silent') }
+    if ($graphics) { $arguments += @("--shots", "--small") }
     $start = @{
         FilePath = $editor
         WorkingDirectory = $root
@@ -70,7 +75,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $root 'prototype/.godot/imported')))
     $import = Start-LobbyPeer 'import' 0
     try { Wait-LobbyPeer $import '' 180 } finally { Close-LobbyPeer $import }
 }
-foreach ($bots in 0, 3) {
+$cases = if ($CoopOnly) { @(3) } else { @(0, 3) }
+foreach ($bots in $cases) {
     $probe = [Net.Sockets.UdpClient]::new()
     try { $probe.Client.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 28741)) }
     catch { throw 'Loopback UDP 28741 is in use. Close the other match or test first.' }
@@ -85,4 +91,4 @@ foreach ($bots in 0, 3) {
     }
     finally { foreach ($peer in $peers) { Close-LobbyPeer $peer } }
 }
-Write-Host 'PASS 2/2 lobby input tests'
+Write-Host "PASS $($cases.Count)/$($cases.Count) lobby input tests"

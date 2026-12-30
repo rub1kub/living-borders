@@ -872,6 +872,7 @@ func _draw():
 	else:
 		layers.marks(self)
 		world_marks()
+		net.comms.draw_marks(self)
 		if (sketching or quote) and march.target < 0:
 			draw_claim_outline()
 		hud()
@@ -1450,6 +1451,8 @@ func tap(key, p):
 		if not net.play(Game.RELIEF, site, 0, order):
 			toast(L.t("battle.recheck"))
 		else:
+			if key.begins_with("relief"):
+				combat.sent(self, key)
 			play_fx("march")
 		return
 	if running and (key.begins_with("alert") or key.begins_with("rally") or key.begins_with("front_next")):
@@ -1457,7 +1460,8 @@ func tap(key, p):
 		if site < 0 or site >= game.positions.size():
 			return
 		if key.begins_with("rally"):
-			issue(Game.MILITIA, site)
+			if issue(Game.MILITIA, site):
+				combat.sent(self, key)
 		else:
 			if page != "":
 				close_menu()
@@ -1722,6 +1726,9 @@ func tap(key, p):
 
 # Right drag pans. A tap on neutral ground never opens the system menu.
 func context_at(p: Vector2):
+	if net.comms.marking:
+		net.comms.handle(self, "chat_back")
+		return
 	if march.choosing:
 		march.reset()
 		return
@@ -1767,6 +1774,8 @@ func start_input(p, button = 0, outline := false):
 	down = p
 	pointer = p
 	pressed_id = hit(p) if button == 0 else ""
+	if not button and running and combat.repeated(self, p):
+		pressed_id = "block"
 	combat.held_support = combat.support_terms.get(pressed_id, PackedInt64Array())
 	_pressed_draft = game.s.f[me].draft if pressed_id.begins_with("take") else -1
 	_pressed_training = (

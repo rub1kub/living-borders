@@ -4,16 +4,13 @@ const L = preload("res://i18n/catalog.gd")
 const ROOM := "room"
 const LIMIT := 80
 const INTERVAL := 1000
-const WIDTH := 452
-const TEXT_INSET := 34
-const LINE_WIDTH := WIDTH - TEXT_INSET - 20
-const ROWS := 4
-const PREVIEW_MS := 8000
-const ORIGIN := Vector2(22, 130)
+const View = preload("res://ui/chat.gd")
+
 
 var link
 var opened := false
 var unread := 0
+var marking := false
 var _field: LineEdit
 # Keep each draft, selection and native undo history in its own channel.
 var _editors := {}
@@ -150,6 +147,12 @@ func _receive(sender: int, team: bool, text: String):
 	if sender == app.me:
 		_send_after = now + INTERVAL
 	var msg := {"seat": sender, "team": team, "text": text, "time": now}
+	if team and text.begins_with("/pin "):
+		var point := _parse_point(app.game, text)
+		if point != Vector2i(-1, -1):
+			msg.pin = point
+			msg.action = "chat_show_%d_%d" % [sender, now]
+			msg.flash = now
 	if in_room():
 		if sender >= link.member_names.size():
 			return
@@ -159,7 +162,7 @@ func _receive(sender: int, team: bool, text: String):
 		if not opened:
 			unread = mini(99, unread + 1)
 	_messages.push_front(msg)
-	if _messages.size() > ROWS:
+	if _messages.size() > View.ROWS:
 		_messages.pop_back()
 
 
@@ -177,6 +180,7 @@ func clear():
 func close():
 	set_process(false)
 	opened = false
+	marking = false
 	_players = false
 	_page = 0
 	_field = null
@@ -200,6 +204,7 @@ func _available(app) -> bool:
 
 
 func _open(app):
+	marking = false
 	unread = 0
 	if _team and not has_team():
 		if opened:
@@ -218,49 +223,97 @@ func _open(app):
 		_field.context_menu_enabled = false
 		_field.add_theme_font_override("font", app.body)
 		app.profile._style(app, _field)
-		_field.position = ORIGIN + Vector2(10, 166)
-		_field.size = Vector2(WIDTH - 143, 40)
 		_field.text_submitted.connect(_submit.bind(_field))
 		add_child(_field)
 	opened = true
 	set_process(true)
 	_players = false
+	_field.position = View.ORIGIN + Vector2(10, 166)
+	_field.size = Vector2(View.WIDTH - (241 if _team else 143), 40)
 	_field.placeholder_text = L.t("chat.message")
 	_field.add_theme_font_size_override("font_size", app.font_pixels(17))
 	_field.show()
 	_field.grab_focus()
 
 
+func _send(team: bool, text: String) -> bool:
+	var now := Time.get_ticks_msec()
+	if now < _send_after or (team and not has_team()):
+		return false
+	var room := in_room()
+	if room and (link.humans < 2 or team):
+		return false
+	var channel: Variant = ROOM if room else team
+	if link.mode == link.HOST:
+		if not _route(1, channel, text):
+			return false
+	elif rpc_id(1, &"_request", channel, text) != OK:
+		return false
+	_send_after = now + INTERVAL
+	return true
+
+
 func _submit(raw: String, editor: LineEdit = null):
 	if editor and editor != _field:
 		return
 	var text := _clean(raw)
-	if not opened or _players or not _available(link.app) or text.is_empty():
+	if not opened or _players or marking or not _available(link.app) or text.is_empty():
 		return
 	if _team and not has_team():
 		close()
 		return
-	var now := Time.get_ticks_msec()
-	if now < _send_after:
+	if _send(_team, text):
+		_field.clear()
+		_field.grab_focus()
+
+
+# Keep existing team routing, rate limits and mutes. Older clients get
+# plain coordinates. Only map points in the team channel are actionable.
+static func _parse_point(g, text: String) -> Vector2i:
+	var none := Vector2i(-1, -1)
+	var parts := text.split(" ")
+	if parts.size() != 3 or parts[0] != "/pin":
+		return none
+	for i in [1, 2]:
+		if parts[i].length() > 5 or not parts[i].is_valid_int():
+			return none
+	var point := Vector2i(int(parts[1]), int(parts[2]))
+	var size: Vector2i = Vector2i(g.World.W, g.World.H) * (3 * g.map_data.scale)
+	return point if Rect2i(Vector2i.ZERO, size).has_point(point) else none
+
+
+func _pin(app):
+	if not has_team():
+		app.toast(L.t("voice.no_team"))
 		return
-	var room := in_room()
-	if room and link.humans < 2:
+	var pos: Vector2 = app.sea.world(app.pointer)
+	if app.hit(app.pointer) or not Rect2(Vector2.ZERO, app.size).has_point(app.pointer) or not Rect2(Vector2.ZERO, app.sea.world_size).has_point(pos):
+		app.toast(L.t("chat.off_map"))
 		return
-	var channel: Variant = ROOM if room else _team
-	if link.mode == link.HOST:
-		if not _route(1, channel, text):
+	if _send(true, "/pin %d %d" % [floori(pos.x), floori(pos.y)]) and marking:
+		if _editors.values().any(func(field): return not field.text.is_empty()):
+			_open(app)
+		else:
+			close()
+
+
+func _jump(app, key: String):
+	for msg in _messages:
+		if msg.get("action") == key:
+			msg.flash = Time.get_ticks_msec()
+			app.zoom_to(Vector2(msg.pin))
 			return
-	elif rpc_id(1, &"_request", channel, text) != OK:
-		return
-	_send_after = now + INTERVAL
-	_field.clear()
-	_field.grab_focus()
 
 
 func input(app, e: InputEventKey, action := "") -> bool:
 	if opened:
 		if app.hotkeys.physical(e) == KEY_ESCAPE:
-			close()
+			if marking:
+				_open(app)
+			else:
+				close()
+			return true
+		if marking:
 			return true
 		if app.hotkeys.physical(e) == KEY_TAB:
 			if _field and _field.visible:
@@ -270,6 +323,9 @@ func input(app, e: InputEventKey, action := "") -> bool:
 		return e.echo and app.hotkeys.physical(e) == KEY_ENTER
 	if not _available(app) or app.pressed or e.echo:
 		return false
+	if action == "chat_pin":
+		_pin(app)
+		return true
 	if action == "chat_team_open" and not has_team():
 		app.toast(L.t("voice.no_team"))
 		return true
@@ -281,6 +337,17 @@ func input(app, e: InputEventKey, action := "") -> bool:
 
 
 func handle(app, key: String) -> bool:
+	if marking:
+		if not _available(app) or not has_team():
+			close()
+		elif key == "":
+			_pin(app)
+		elif key in ["esc", "chat_back"]:
+			_open(app)
+		elif key != "block":
+			close()
+			return false
+		return true
 	if not key.begins_with("chat_"):
 		if opened and key != "block":
 			close()
@@ -290,6 +357,8 @@ func handle(app, key: String) -> bool:
 		return true
 	if key == "chat_open":
 		_open(app)
+	elif key.begins_with("chat_show_"):
+		_jump(app, key)
 	elif opened:
 		match key:
 			"chat_close":
@@ -298,6 +367,10 @@ func handle(app, key: String) -> bool:
 				if key == "chat_all" or has_team():
 					_team = key == "chat_team"
 					_open(app)
+			"chat_pin":
+				if _team and has_team() and not _players:
+					marking = true
+					_field.hide()
 			"chat_send":
 				_submit(_field.text)
 			"chat_players":
@@ -319,134 +392,16 @@ func handle(app, key: String) -> bool:
 	return true
 
 
-func _draw_players(app, x: float, y: float):
-	var people := _others()
-	var last := maxi(0, ceili(people.size() / 3.) - 1)
-	_page = clampi(_page, 0, last)
-	for i in mini(3, people.size() - _page * 3):
-		var seat: int = people[i + _page * 3]
-		var top := y + i * 49
-		app.sea.draw_banner(app, seat, Rect2(x, top + 12, 30, 18))
-		app.text_at(x + 40, top + 27, _name(app, seat), 17, app.BONE, app.bold, 0, 187)
-		var label := L.t("chat.unmute") if seat in _muted else L.t("chat.mute")
-		app.btn(Rect2(x + 236, top, 128, 42), "chat_mute_" + str(seat), label, false, 16)
-	if last:
-		app.btn(Rect2(x + 378, y, 54, 42), "chat_prev", "‹", false, 24, _page == 0)
-		app.btn(Rect2(x + 378, y + 98, 54, 42), "chat_next", "›", false, 24, _page == last)
-		app.center(x + 405, y + 76, "%d/%d" % [_page + 1, last + 1], 16)
-
-
-func _name(app, seat: int) -> String:
-	# Two players may have exactly the same nickname.
-	return "%d · %s" % [seat + 1, app.game.country(seat)]
-
-
-func _wrap(app, msg: Dictionary, width: float = LINE_WIDTH, size := 16.):
-	var px: int = app.font_pixels(size)
-	if msg.get("px") == px and msg.locale == L.current and msg.width == width:
-		return
-	var value: String
-	if msg.has("author"):
-		var nick: String = msg.author if msg.author else L.t("room.player")
-		value = "%d · %s — %s" % [msg.seat + 1, nick, msg.text]
-	else:
-		var channel := L.t("chat.team") if msg.team else L.t("chat.all")
-		value = "%s · %s — %s" % [channel, _name(app, msg.seat), msg.text]
-	msg.width = width
-	var paragraph := TextParagraph.new()
-	paragraph.width = width
-	paragraph.break_flags = TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-	paragraph.add_string(value, app.body, px)
-	msg.px = px
-	msg.locale = L.current
-	msg.lines = []
-	var count := mini(7 if msg.has("author") else ROWS, paragraph.get_line_count())
-	for i in count:
-		var bounds := paragraph.get_line_range(i)
-		msg.lines.append(value.substr(bounds.x, -1 if i == count - 1 else bounds.y - bounds.x))
-
-
-func _draw_lines(app, x: float, y: float):
-	var rows := 0
-	var visible := 0
-	for msg in _messages:
-		if not opened and Time.get_ticks_msec() - msg.time > PREVIEW_MS:
-			break
-		_wrap(app, msg)
-		if rows + msg.lines.size() > ROWS:
-			break
-		rows += msg.lines.size()
-		visible += 1
-	if opened:
-		y += 25 * (ROWS - rows)
-	elif visible:
-		var preview := Rect2(x - 10, y - 5, WIDTH, 10 + 25 * rows)
-		app.panel(preview, Color("10232af0"), app.LINE)
-		app.target(preview, "chat_open")
-	for i in range(visible - 1, -1, -1):
-		var msg: Dictionary = _messages[i]
-		app.sea.draw_banner(app, msg.seat, Rect2(x + 1, y + 6, 25, 15))
-		for line in msg.lines:
-			app.text_at(x + TEXT_INSET, y + 19, line, 16, app.MINT if msg.team else app.BONE, app.body, 0, LINE_WIDTH)
-			y += 25
-
-
-# Reuse the map rectangle instead of covering the guest list or Start.
 func draw_room(app, ui, rect: Rect2):
-	if not opened or not _field or not in_room():
-		return
-	var x := rect.position.x
-	var bottom := rect.end.y
-	ui.panel(rect, app.DARK, app.LINE, 5, false)
-	ui.target(Rect2(rect.position, Vector2(rect.size.x - 146, rect.size.y)), "block")
-	var input_box: Rect2 = ui.box(Rect2(x + 12, bottom - 58, rect.size.x - 166, 46))
-	_field.position = input_box.position
-	_field.add_theme_font_size_override("font_size", app.font_pixels(18. * ui.scale))
-	_field.size = input_box.size
-	var alone: bool = link.humans < 2
-	var disabled: bool = alone or Time.get_ticks_msec() < _send_after or _clean(_field.text).is_empty()
-	ui.btn(Rect2(rect.end.x - 142, bottom - 58, 130, 46), "chat_send", L.t("chat.send"), false, 18, disabled)
-	var width := rect.size.x - 36
-	var y := bottom - 81
-	if not _messages or alone:
-		var key := "chat.wait" if alone else "chat.room_hint"
-		ui.center(rect.get_center().x, y, L.t(key), 18, app.LOW, app.body, width)
-		y -= 32
-	for msg in _messages:
-		_wrap(app, msg, width * ui.scale, 18. * ui.scale)
-		var height: int = msg.lines.size() * 27
-		if y - height < rect.position.y:
-			break
-		var row_y := y - height + 27
-		for line in msg.lines:
-			ui.text_at(x + 18, row_y, line, 18, app.MINT if msg.seat == app.me else app.BONE, app.body, 0, width)
-			row_y += 27
-		y -= height + 8
+	if opened and _field and in_room():
+		View.draw_room(app, self, ui, rect)
+
+
+func draw_marks(app):
+	if link._active and app.game.s.teams and not _messages.is_empty():
+		View.draw_marks(app, _messages)
 
 
 func draw(app):
-	if not _available(app):
-		return
-	var x := ORIGIN.x
-	var y := ORIGIN.y
-	if not opened:
-		if app.ledger.bounds.has_point(app.pointer):
-			return  # The resource tooltip occupies this spot.
-		app.btn(Rect2(x, y, 90, 40), "chat_open", L.t("chat.open"), false, 17)
-		_draw_lines(app, x + 10, y + 52)
-		return
-	var box := Rect2(x, y, WIDTH, 216)
-	app.panel(box)
-	app.target(box, "block")
-	var teams := has_team()
-	app.btn(Rect2(x + 10, y + 10, 88 if teams else 207, 40), "chat_all", L.t("chat.all"), not _team, 16)
-	if teams:
-		app.btn(Rect2(x + 105, y + 10, 112, 40), "chat_team", L.t("chat.team"), _team, 16)
-	app.btn(Rect2(x + 224, y + 10, 107, 40), "chat_players", L.t("chat.players"), _players, 16)
-	app.btn(Rect2(x + 338, y + 10, 104, 40), "chat_close", L.t("chat.close"), false, 16)
-	if _players:
-		_draw_players(app, x + 10, y + 62)
-	else:
-		_draw_lines(app, x + 10, y + 58)
-		var wait := Time.get_ticks_msec() < _send_after
-		app.btn(Rect2(x + 327, y + 166, 115, 40), "chat_send", L.t("chat.send"), false, 16, wait)
+	if _available(app):
+		View.draw(app, self)

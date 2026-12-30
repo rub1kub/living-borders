@@ -2,6 +2,18 @@ extends "first_input.gd"
 ## godot --headless --fixed-fps 30 --path prototype --script ../tools/defence_input.gd -- --silent
 ## Prepare deterministic opponents in the bay. Only player input can mobilize our militia.
 const Game = preload("res://game.gd")
+
+
+# Simulate the gap between sending a command and seeing the host's snapshot.
+# Never start a transport or connect the test profile to a room.
+class DelayedGuest extends "res://net.gd":
+	var orders := []
+
+	func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
+		orders.append([kind, i, opt, terms])
+		return true
+
+
 func shield() -> Vector2:
 	var r: Rect2 = app.ledger.bounds
 	return Vector2(r.end.x - (r.size.x - 53.) / 8., r.get_center().y)
@@ -119,6 +131,125 @@ func live_rally():
 	await advance(g, battle.end)
 	check(g.s.who[1] == 0 and not g.job_at(1) and not app.danger(), "Garrison held the town")
 	await key(KEY_ESCAPE)
+
+
+func repeated_warning():
+	var g = await fixture()
+	if not check(g.act(3, Game.ATTACK, 1) and g.act(1, Game.ATTACK, 2), "Two simultaneous calls for militia"):
+		return
+	await frame()
+	var first: int = app.combat.current
+	var other: int = app.combat.next
+	var point := Vector2.INF
+	for b in app.buttons:
+		if b[1] == "rally" + str(first):
+			point = b[0].get_center()
+	if not check(point.is_finite(), "First warning offers a direct call"):
+		return
+	await click(point)
+	check(g.s.f[0].u == 4 and g.job_at(first).get("militia", false) and app.hit(point) == "rally" + str(other),
+		"The other town now occupies the same button")
+	await _finger(0, point + Vector2(2, 1), true)
+	await _finger(0, point + Vector2(2, 1), false)
+	check(g.s.f[0].u == 4 and not g.job_at(other).get("militia", false),
+		"A quick repeat cannot call up the other town's militia")
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = KEY_R
+		e.physical_keycode = KEY_R
+		e.shift_pressed = true
+		e.pressed = down
+		Input.parse_input_event(e)
+		await frame()
+	check(g.s.f[0].u == 2 and g.job_at(other).get("militia", false), "Shift+R still answers the next warning")
+	await create_timer(.55).timeout
+
+
+func delayed_warning():
+	var g = await fixture()
+	g.s.f[0].u = 0
+	if not check(g.act(3, Game.ATTACK, 1) and g.act(1, Game.ATTACK, 2), "Two simultaneous requests for guards"):
+		return
+	var link = app.net
+	var guest := DelayedGuest.new()
+	guest.app = app
+	guest.mode = guest.CLIENT
+	guest.comms = link.comms
+	guest.voice = link.voice
+	app.net = guest
+	await frame()
+	var first: int = app.combat.current
+	var other: int = app.combat.next
+	var point := Vector2.INF
+	for b in app.buttons:
+		if b[1] == "relief" + str(first):
+			point = b[0].get_center()
+	if check(point.is_finite(), "Guest sees the guards offered by the host"):
+		await _finger(0, point, true)
+		await _finger(0, point, false)
+		await create_timer(.42).timeout
+		check(app.hit(point) == "block" and not g.job_at(first).has("relief"), "The old snapshot cannot offer the same order again")
+		await _finger(0, point, true)
+		await _finger(0, point, false)
+		if check(guest.orders.size() == 1, "Only one order before the delayed reply"):
+			var order: Array = guest.orders[0]
+			check(g.act(0, order[0], order[1], order[2], order[3]), "Host accepts the displayed support")
+			await frame()
+			check(app.hit(point) == "relief" + str(other), "A different town needs support after the reply")
+			await _finger(0, point, true)
+			await _finger(0, point, false)
+			check(guest.orders.size() == 1, "A repeat at the moment of the delayed switch is ignored")
+			await touch_warning("alert" + str(other))
+			await touch_warning("relief" + str(other))
+			check(guest.orders.size() == 2 and guest.orders[1][1] == other, "Inspecting the other town allows its own order")
+	app.net = link
+	guest.free()
+	await create_timer(.55).timeout
+	if app.selected >= 0:
+		await key(KEY_ESCAPE)
+	await button("normal")
+
+
+func partial_help():
+	var g = Game.new(143, app.chosen_world)
+	g.s.beacon = false
+	g.s.t = 34
+	g.s.next = 120
+	for order in [[0, 4], [3, 16], [3, 19]]:
+		if not check(g.act(order[0], Game.SETTLE, order[1]), "Set up the two-town defence"):
+			return
+	for tick in 27:
+		g.tick([])
+	g.s.f[0].u = 0
+	g.s.f[0].w = Game.Works.COST[Game.Works.FORT]
+	g.s.f[3].u = g.cap(3)
+	app.game = g
+	if not check(g.act(3, Game.TREATY, 0, g.treaties.WAR) and g.act(3, Game.ATTACK, 4, 2),
+			"A reinforced march on our only village"):
+		return
+	await frame()
+	var j: Dictionary = g.job_at(4)
+	var plan := Game.Relief.offer(g, 0, 4)
+	var state: Dictionary = g.forecast(4, j.power, j.end)
+	check(visible_button("relief4") and plan.strength == 2 and state.gap == 3
+		and app.combat._support_label(false, state.gap, plan.strength) == app.L.t("war.partial") % [2, 3],
+		"The warning compares available guards with the full shortfall")
+	await capture_frame("partial_help")
+	await button("relief4")
+	state = g.forecast(4, j.power, j.end)
+	check(g.defence(0) == 3 and state.gap == 1 and Game.Relief.in_transit(j, g.s.t) == 3
+		and app.combat._status(j, g.s.t, state, false) == app.L.t("war.lacking") % 1,
+		"While guards travel, the warning shows the remaining deficit")
+	await button("alert4")
+	await button("reinforce")
+	await button("plan_ok")
+	await advance(g, j.end)
+	var report: Dictionary = g.s.f[0].reports[0]
+	check(g.s.who[4] == 0 and report.defence == 6 and report.relief == 2 and g.defence(0) == 7,
+		"Guards save the village 6 to 5, then return to the capital under the same fort")
+	if app.selected >= 0:
+		await key(KEY_ESCAPE)
+	await button("normal")
 
 
 func simultaneous():
@@ -1029,6 +1160,9 @@ func run():
 		app.set_option("language", "en")
 	await frame()
 	await live_rally()
+	await repeated_warning()
+	await delayed_warning()
+	await partial_help()
 	await rally_towns()
 	await simultaneous()
 	await rescue_attack()

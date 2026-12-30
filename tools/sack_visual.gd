@@ -193,6 +193,12 @@ func _capture() -> void:
 	_check(view._events(sea, report.time - .05, [report]).is_empty(), "future report")
 	await _shot("capture", 4.75, report.time + 2.15)
 	await _shot("repair", 4.75, report.time + 5.24)
+	var end: int = report.time + Game.HOLD_GROUND
+	_check(game.occupation(3, end - 1) == 2 and not game.occupation(3, end), "two guards until expiry")
+	await _shot("garrison", 3.25, report.time + 10.5)
+	await _shot("garrison_far", 1., report.time + 10.5)
+	await _shot("garrison_exit", 3.25, end - .7)
+	await _shot("garrison_gone", 3.25, end)
 	game.s.who[3] = 1
 	_check(_events(report.time + 6.).is_empty(), "outdated owner")
 

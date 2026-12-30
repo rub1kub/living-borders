@@ -189,6 +189,20 @@ func run():
 	chat.clear()
 	await frame()
 	await channel_drafts()
+	await button("chat_open")
+	await type_keys("Восток")
+	await touch("chat_pin")
+	check(chat.marking and not chat._field.visible, "Tap to aim at the map")
+	await touch("chat_back")
+	check(not chat.marking and chat._field.text == "Восток", "Return without losing a team draft")
+	await touch("chat_pin")
+	app.net._seats.erase(13)
+	await frame()
+	check(not chat.marking and closed(), "Losing the last ally cancels placement and destroys the draft")
+	app.net._seats[13] = 2
+	chat.clear()
+	app.last_touch = -1.
+	await frame()
 	for scale in [[65, 90], [110, 115]]:
 		app.options.text = scale[1]
 		root.content_scale_size = Vector2i((Vector2(1440, 840) * 100. / scale[0]).round())
@@ -243,7 +257,7 @@ func run():
 	await frame()
 	check(chat._messages.size() == 4 and chat._messages[0].text == "7", "Four recent entries only")
 	for msg in chat._messages:
-		msg.time -= chat.PREVIEW_MS
+		msg.time -= chat.View.PREVIEW_MS
 	await frame()
 	check(app.hit(Vector2(45, 190)) == "", "Expired preview releases the map")
 	chat.clear()

@@ -346,6 +346,49 @@ func quick_orders():
 		"The selected point is occupied and the patrol returns")
 
 
+func risky_expedition():
+	await button("normal")
+	var g = await fixture()
+	app.notice = ""
+	var player = g.s.f[0]
+	player.u = 4
+	var before := funds(player)
+	var target := town(TARGET)
+	var event := InputEventMouseMotion.new()
+	event.position = root.get_final_transform() * app.get_global_transform_with_canvas() * target
+	event.global_position = event.position
+	Input.parse_input_event(event)
+	await frame()
+	var order: Dictionary = app.orders.hover
+	if not check(order.has("state") and order.state.militia and order.q.power == 3 and order.state.defence == 2
+			and app.combat.assault_risk(order.state) == app.L.t("campaign.militia_target") % 5,
+			"Hover explains that even 4 against 2 can be stopped by militia"):
+		return
+	await capture_frame("risk_hover")
+	await _finger(0, target, true)
+	await _finger(0, target, false)
+	check(app.selected == TARGET and visible_button("confirm") and app.combat.shown == order.terms
+			and funds(player) == before and not g.s.jobs, "A risky touch opens the advertised plan without spending")
+	await capture_frame("risk_touch")
+	for b in app.buttons:
+		if b[1] == "confirm":
+			var p: Vector2 = b[0].get_center()
+			await _finger(0, p, true)
+			await _finger(0, p, false)
+			break
+	check(g.job_at(TARGET).get("power", 0) == 3 and funds(player) == before - funds(order.q),
+		"Explicit touch confirmation sends the chosen expedition exactly once")
+	await advance(g, g.s.t + 3)
+	check(g.job_at(TARGET).get("militia", false) and g.defence(TARGET) == 4,
+		"The predicted militia threshold matches the actual defence")
+	await create_timer(.6).timeout
+	g = await fixture()
+	g.s.f[0].u = 4
+	await click(town(TARGET))
+	check(g.job_at(TARGET).get("power", 0) == 3 and funds(g.s.f[0]) == before - funds(order.q),
+		"Mouse still gives a quick order when militia could respond")
+
+
 func run():
 	if not isolate_profile():
 		quit(1)
@@ -383,6 +426,7 @@ func run():
 	await fixture()
 	await selected_ground()
 	await quick_orders()
+	await risky_expedition()
 	await regular_clicks()
 	await shortcuts()
 	await from_army()

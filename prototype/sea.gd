@@ -55,7 +55,7 @@ var cell_size := 3
 var world_size := Vector2(840, 480)
 var visible_world := Rect2()
 var visible_sites := PackedInt32Array()
-var visible_lanes := []
+var _visible_ferries := []
 var moving := {}
 var overview := false
 var detail := 1.0
@@ -534,13 +534,13 @@ func change():
 	for i in sites.size():
 		if visible_world.has_point(sites[i]):
 			visible_sites.append(i)
-	visible_lanes.clear()
+	_visible_ferries.clear()
 	_visible_roads.clear()
 	for route in paths.values():
 		if visible_world.intersects(route.bounds):
 			_visible_roads.append(route)
 			if route.water:
-				visible_lanes.append(route)
+				_visible_ferries.append(route)
 
 
 # HUDs use the same flag as the map, including the player's own design.
@@ -1028,7 +1028,7 @@ func _draw():
 	parish.begin(self)
 	if not overview:
 		_plot_roads(s)
-	for path in visible_lanes if active >= 0 or detail >= .8 else []:
+	for path in _visible_ferries if active >= 0 or detail >= .8 else []:
 		if s.who[path.from] < 0 or s.who[path.to] < 0:
 			continue
 		var emph = active == path.from or active == path.to

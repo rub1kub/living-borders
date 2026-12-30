@@ -14,6 +14,11 @@ class Receipts:
 	var host_waiting := false
 	var reports := []
 	var matched := false
+	var ready_for_pin := false
+
+	@rpc("authority", "call_remote", "reliable")
+	func on_map():
+		ready_for_pin = true
 
 	@rpc("any_peer", "call_remote", "reliable")
 	func lobby_seen():
@@ -131,6 +136,8 @@ func create_room() -> bool:
 	if not check(app.room.get("bind_ip") != null, "Loopback bind override available"):
 		return false
 	app.room.bind_ip = LOOPBACK
+	if bots > 0:
+		await button("team_2")
 	await button("host")
 	if not await expect(func(): return app.page == "lobby", "Host opened a lobby"):
 		return false
@@ -339,6 +346,58 @@ func draw_border(home: Vector2) -> bool:
 	return check(app.game.s.land.count(app.me + 1) > before, "Guest territory grew")
 
 
+func check_pins(home: Vector2) -> bool:
+	var chat = app.net.comms
+	var before: Vector2 = app.sea.focus
+	var orders: int = app.game.s.jobs.size() + app.game.s.claims.size()
+	if not check(chat.has_team() and app.game.s.teams, "Cooperative pin test"):
+		return false
+	if hosting:
+		receipts.on_map.rpc_id(receipts.reviewer)
+		if not await expect(func(): return not chat._messages.is_empty(), "Guest flagged a spot"):
+			return false
+		var msg: Dictionary = chat._messages.front()
+		if not check(msg.has("pin") and msg.seat == 1 and app.sea.focus == before, "Incoming signal leaves camera alone"):
+			return false
+		var point := Vector2(msg.pin)
+		check(point.distance_to(app.game.positions[app.game.capital(1)]) < 3., "Same point on huge map")
+		await button(msg.action)
+		check(app.sea.screen(point).distance_to(app.size * .5) < app.size.x * .22, "Follow the signal by choice")
+		await capture_frame("host_ally_pin")
+		await button("chat_open")
+		await capture_frame("host_team")
+		await button("chat_pin")
+		if not check(chat.marking, "Team chat enters point selection"):
+			return false
+		await key(KEY_ESCAPE)
+		if not check(chat.opened and not chat.marking, "Cancel without submitting"):
+			return false
+		await button("chat_pin")
+		await capture_frame("host_aim")
+		var tap: Vector2 = root.get_final_transform() * app.get_global_transform_with_canvas() * app.sea.screen(point)
+		for down in [true, false]:
+			var event := InputEventScreenTouch.new()
+			event.position = tap
+			event.pressed = down
+			Input.parse_input_event(event)
+			await frame()
+		return check(not chat.opened and chat._messages[0].seat == 0 and chat._messages[0].has("pin") and
+			app.selected < 0 and app.game.s.jobs.size() + app.game.s.claims.size() == orders, "Reply over a town without an order")
+	if not await expect(func(): return receipts.ready_for_pin, "Host is on the map"):
+		return false
+	var motion := InputEventMouseMotion.new()
+	motion.position = root.get_final_transform() * app.get_global_transform_with_canvas() * app.sea.screen(home)
+	motion.global_position = motion.position
+	Input.parse_input_event(motion)
+	await frame()
+	await key(KEY_H)
+	if not await expect(func(): return chat._messages.size() == 2, "Both players see the reply"):
+		return false
+	await capture_frame("guest_reply")
+	return check(chat._messages[0].has("pin") and chat._messages[0].seat == 0 and app.sea.focus == before,
+		"Reply reached the right seat, no unwanted camera move")
+
+
 func inspect_match() -> bool:
 	if not await expect(func(): return app.page == "" and app.running, "Started through the host button"):
 		return false
@@ -376,6 +435,8 @@ func inspect_match() -> bool:
 	await button("home")
 	check(app.selected == capital, "Home button opens the player's capital")
 	await button("close")
+	if bots > 0 and not await check_pins(home):
+		return false
 	if hosting:
 		if not await same_state(0):
 			return false
@@ -444,12 +505,17 @@ func run():
 	if not isolate_profile():
 		quit(1)
 		return
-	root.size = Vector2i(1440, 840)
+	root.mode = Window.MODE_WINDOWED
+	var viewport := Vector2i(960, 540) if "--small" in args else Vector2i(1440, 840)
+	root.size = viewport
 	receipts.name = "LobbyReceipts"
 	root.add_child(receipts)
 	app = scene.instantiate()
 	root.add_child(app)
 	await frame()
+	if "--shots" in args and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().get_size() == viewport, "Actual lobby viewport")
 	if not check(
 		(
 			app.page == "title"

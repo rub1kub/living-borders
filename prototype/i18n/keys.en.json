@@ -96,6 +96,7 @@
   "keys.section.players": "Players",
   "keys.action.chat_open": "Open chat",
   "keys.action.chat_all_open": "All chat",
+  "keys.action.chat_pin": "Ping the map for your team",
   "keys.action.chat_team_open": "Team chat",
   "keys.action.voice_all": "Talk to all · hold",
   "keys.action.voice_team": "Talk to allies · hold",

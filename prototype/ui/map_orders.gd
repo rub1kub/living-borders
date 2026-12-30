@@ -69,7 +69,8 @@ func _read(a, p: Vector2, refresh := false) -> Dictionary:
 		var opt: int = g.suggest_attack(a.me, site)
 		var q: Dictionary = g.rate(a.me, site, g.ATTACK, opt)
 		if not q.err:
-			_cached.merge({"q": q, "opt": opt, "terms": g.march_terms(site, q)}, true)
+			var state: Dictionary = g.forecast(site, q.power, g.s.t + q.time)
+			_cached.merge({"q": q, "opt": opt, "terms": g.march_terms(site, q), "state": state}, true)
 		return _cached
 	# Only sample the neighbourhood of a border, even on the largest maps.
 	var gap: int = ceili(g.frontier.tile_step * 8.5 / grid.STEP)
@@ -94,6 +95,11 @@ func update(a):
 
 func begin(a, p: Vector2):
 	pressed = _read(a, p, true)
+	# A finger has no hover preview. Remember the input device at press,
+	# before the final finger is removed, without changing the hover cache.
+	if not a.fingers.is_empty() and pressed.has("state") and (not pressed.state.wins or pressed.state.militia):
+		pressed = pressed.duplicate()
+		pressed.review = true
 	hover = pressed
 
 
@@ -111,7 +117,7 @@ func send(a, p: Vector2) -> bool:
 		a.toast(L.t("battle.recheck"))
 		return true
 	if plan.site >= 0:
-		if not plan.terms:
+		if not plan.terms or plan.get("review", false):
 			a.look_at_site(plan.site)
 			return true
 		if not a.net.play(a.Game.ATTACK, plan.site, plan.opt, plan.terms):
@@ -141,17 +147,20 @@ func draw(a):
 	var fight: bool = hover.site >= 0
 	var factor := maxf(1., .73 / maxf(.4, a.get_viewport_transform().y.y))
 	var label := L.t("war.quick") % [q.power, hover.terms[8]] if fight else L.t("war.secure")
+	var risk: String = a.combat.assault_risk(hover.state) if fight else ""
 	var mobile: int = q.get("mobile", 0)
 	var width := ((390. if fight else 350.) + 50. * mobile) * factor
-	var box := Rect2(a.pointer + Vector2(18., 22.) * factor, Vector2(width, 44. * factor))
+	var box := Rect2(a.pointer + Vector2(18., 22.) * factor, Vector2(width, (70. if risk else 44.) * factor))
 	if box.end.x > a.size.x - 12.:
 		box.position.x = maxf(12., a.pointer.x - 18. * factor - width)
 	if box.end.y > a.builder.shelf_top(a) - 8.:
-		box.position.y = a.pointer.y - 66. * factor
+		box.position.y = a.pointer.y - box.size.y - 22. * factor
 	var tone: Color = a.RED if q.err or (fight and q.power <= hover.terms[8]) else a.GOLD
 	a.panel(box, Color("11232bf2"), tone, 5)
 	var x := box.position.x + 13. * factor
-	var y := box.get_center().y
+	var y := box.position.y + 22. * factor
+	if risk:
+		a.text_at(x, box.end.y - 12. * factor, risk, 17 * factor, a.RED, a.bold, 0, width - 26. * factor)
 	if q.err:
 		a.center(box.get_center().x, y + 6. * factor, q.err, 17 * factor, tone, a.bold, width - 20.)
 		return

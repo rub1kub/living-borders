@@ -26,6 +26,63 @@ func route_preview():
 	check(not app.builder.active and not app.popup and app.selected < 0, "Cancel manual placement")
 
 
+func before_war():
+	var g = app.game
+	await advance(g, 51)
+	var capital: int = g.capital(1)
+	await button("normal")
+	await click(app.sea.screen(g.positions[capital]))
+	var far: Dictionary = app.combat._war_preview(app, capital)
+	check(far.offer.a < 0 and not far.has("state") and far.detail == app.L.t("combat.route_hint")
+			and visible_button("declare_1") and not visible_button("confirm") and app.combat.shown.is_empty(),
+		"A distant capital explains the missing route before the player declares war")
+	await capture_frame("war_distant")
+	await button("close")
+	g = await fixture(false)
+	await button("normal")
+	var player = g.s.f[0]
+	var before := funds(player)
+	await click(app.sea.screen(g.positions[2]))
+	await click(app.sea.screen(g.positions[3]))
+	var preview: Dictionary = app.combat._war_preview(app, 3)
+	var r: Dictionary = preview.offer
+	if not check(app.selected == 3 and r.a == 2 and not r.err and preview.has("state")
+			and preview.state == g.forecast(3, r.power, g.s.t + r.time)
+			and app.combat.shown.is_empty() and not visible_button("confirm"),
+			"Pre-war cost and outcome use the chosen origin, without authorising an attack"):
+		return
+	await capture_frame("war_preview")
+	player.u = 4
+	app.look_at_site(3, 2)
+	var risky: Dictionary = app.combat._war_preview(app, 3)
+	check(risky.state.militia and risky.detail == app.L.t("campaign.militia_target") % 5,
+		"Possible militia is visible before declaring war")
+	await capture_frame("war_risk")
+	var rival = g.s.f[1]
+	var old_reserve: int = rival.u
+	var old_guard: bool = rival.guard
+	rival.u = 0
+	rival.guard = not old_guard
+	check(app.combat._war_preview(app, 3) == risky, "Enemy reserve and guard orders remain private")
+	rival.u = old_reserve
+	rival.guard = old_guard
+	player.u = before.z
+	app.look_at_site(3, 2)
+	player.g = 0
+	var blocked: Dictionary = app.combat._war_preview(app, 3)
+	check(blocked.offer.err and blocked.detail == blocked.offer.err, "Missing food replaces the benefit, before war")
+	player.g = before.x
+	await button("declare_1")
+	check(not g.at_war(0, 1) and visible_button("war_back") and app.combat.shown.is_empty(),
+		"The first click still asks for confirmation")
+	await capture_frame("war_confirm")
+	await button("declare_1")
+	check(g.at_war(0, 1) and not g.s.jobs and funds(player) == before
+			and visible_button("confirm") and app.combat.shown == g.march_terms(3, r),
+		"Declaring does not spend a squad and preserves the advertised expedition")
+	await button("close")
+
+
 func run():
 	var clean := OS.get_environment("TIDE_QA_USER").replace("\\","/")
 	if clean == "" or not ProjectSettings.globalize_path("user://").replace("\\","/").begins_with(clean + "/"):
@@ -52,6 +109,7 @@ func run():
 		await button("pause")
 	check(app.paused, "Controlled clock for production and combat")
 	await route_preview()
+	await before_war()
 	var g = await fixture()
 	var p = g.s.f[0]
 	app.sea.focus = g.positions[1].lerp(g.positions[2],.5)

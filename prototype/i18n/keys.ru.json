@@ -96,6 +96,7 @@
   "keys.section.players": "Общение",
   "keys.action.chat_open": "Открыть чат",
   "keys.action.chat_all_open": "Общий чат",
+  "keys.action.chat_pin": "Поставить метку команде",
   "keys.action.chat_team_open": "Командный чат",
   "keys.action.voice_all": "Голос всем · держать",
   "keys.action.voice_team": "Голос союзникам · держать",
