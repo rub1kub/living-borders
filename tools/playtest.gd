@@ -124,12 +124,12 @@ func probes():
 				if f == 0:
 					if p.pin >= 0:
 						assert(p.pin in p.hand)
-					g.act(0, Game.PICK, p.hand[0], p.draft)
+					assert(g.act(0, Game.PICK, p.pin if p.pin >= 0 else p.hand[0], p.draft))
 					if p.pin == -1:
 						g.act(0, Game.PIN, p.cards.find(1))
 				if f == 1:
 					g.act(f, Game.PICK, p.auto, p.draft)
-	print("long, pin ", g.s.f[0].cards, " normal ", g.s.f[1].cards)
+	print("long, pin ", g.s.f[0].cards.max(), " normal ", g.s.f[1].cards.max())
 	assert(g.s.f[0].cards.max() == g.s.deal and g.s.deal == 1 + int((10000 - Game.FIRST) / Game.INTERVAL))
 	g = Game.new(3)
 	g.s.who[3] = 0
@@ -231,9 +231,9 @@ func villagers():
 	assert(g.act(0, Game.PICK, 7, g.s.f[0].draft))
 	var village = g.s.villages[2]
 	var before = village.duplicate(true)
-	var names = []
+	var roles = []
 	for h in before.n:
-		names.append(Hearth.name_for(village, h))
+		roles.append(Hearth.role(village, h))
 	assert(g.act(0, Game.MOVE, 3, 2))
 	for t in 12:
 		g.tick([])
@@ -241,8 +241,8 @@ func villagers():
 	assert(before.born == village.born and before.origin == village.origin and before.n == village.n)
 	assert(before.n > 5 and before.prosper == village.prosper and village.saved >= before.saved)
 	for h in before.n:
-		assert(names[h] == Hearth.name_for(g.s.villages[3], h))
-	print("moved from 2 to 3 at ", g.s.t, ", retained ", village.n, " people ", names)
+		assert(roles[h] == Hearth.role(g.s.villages[3], h))
+	print("moved from 2 to 3 at ", g.s.t, ", retained ", village.n, " roles ", roles)
 	assert(g.act(1, Game.ATTACK, 3))
 	assert(g.act(0, Game.MILITIA, 3))
 	before = village.duplicate(true)
@@ -260,7 +260,7 @@ func villagers():
 			)
 		)
 		assert(Hearth.phase(village, 0, g.s.t) == frozen)
-	assert(Hearth.task(village, 0, g.s.t) == "Ждёт конца нападения")
+	assert(village.alert >= 0 and village.paused == duration - 1)
 	g.tick([])
 	assert(g.s.who[3] == 0 and village.alert == -1 and village.safe == g.s.t)
 	for t in 90:
@@ -329,6 +329,9 @@ func _initialize():
 	villagers()
 	stalemate()
 	probes()
+	if "--probes-only" in OS.get_cmdline_user_args():
+		quit()
+		return
 	for mode in ["bot", "watch", "wait", "fort", "rush"]:
 		run(mode)
 	quit()

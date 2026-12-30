@@ -2,15 +2,19 @@ extends Sprite2D
 ## Country borders and the pending claim share the terrain's native pixel grid.
 ## Ownership always uses 3x3 world pixels per cell, independently of the biome grid.
 const BASE_SIZE := Vector2i(280, 160)
+const Forest = preload("res://forest.gd")
 const SHADER := """
 shader_type canvas_item;
+""" + Forest.SHADER + """
 uniform sampler2D holdings : filter_nearest, repeat_disable;
 uniform sampler2D pending : filter_nearest, repeat_disable;
 uniform vec4 inks[16] : source_color;
 uniform float overview = 1.0;
+uniform int layer = 0;
 const int cell_size = 3;
 uniform int stroke = 1;
 uniform bool preview = false;
+uniform vec4 seasons = vec4(1.0, 0.0, 0.0, 0.0);
 
 float cell(sampler2D grid, ivec2 p) {
 	if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, textureSize(grid, 0)))) {
@@ -69,6 +73,7 @@ void fragment() {
 		float falloff = smoothstep(0.0, band * 4.0, max(outside.x, outside.y));
 		COLOR.rgb = mix(COLOR.rgb, vec3(.062, .19, .275), falloff * .7);
 	} else if (all(greaterThanEqual(pixel, ivec2(0)))) {
+		int depth = 0;
 		// Average tiny crowns and rocks when several terrain pixels occupy
 		// one screen pixel. Claims and borders below stay pixel-sharp.
 		if (footprint.x > 1.65 * TEXTURE_PIXEL_SIZE.x) {
@@ -76,15 +81,40 @@ void fragment() {
 			COLOR = (texture(TEXTURE, UV + delta) + texture(TEXTURE, UV - delta)
 				+ texture(TEXTURE, UV + vec2(delta.x, -delta.y))
 				+ texture(TEXTURE, UV - vec2(delta.x, -delta.y))) * .25;
+		} else if (forest_air.w > 0.0) {
+			ivec2 branch_px = foliage(texel - vec2(150.), depth);
+			if (branch_px.x != pixel.x) {
+				COLOR = texelFetch(TEXTURE, branch_px + ivec2(150), 0);
+			}
 		}
+		// Recolour foliage before claims. Sand, surf, snow and team inks keep their hue.
+		vec3 base = COLOR.rgb;
+		float leaf = smoothstep(0.045, 0.21, base.g - base.b) * smoothstep(-0.115, 0.055, base.g - base.r);
+		float crown = smoothstep(0.025, 0.12, base.g - base.r);
+		vec3 gold = mix(vec3(0.17, -0.058, -0.06), vec3(0.36, -0.084, -0.08), crown);
+		vec3 hoarfrost = vec3(0.58, 0.62, 0.68) * base.g + vec3(0.20, 0.25, 0.26);
+		vec3 tint = vec3(0.087, 0.015, -0.046) * seasons.y + 0.79 * gold * seasons.z;
+		COLOR.rgb += leaf * (tint + 0.60 * seasons.w * (hoarfrost - base));
+		COLOR.rgb = leaf_light(COLOR.rgb, base, seasons, depth);
 		ivec2 p = pixel / cell_size;
 		ivec2 d = pixel - p * cell_size;
 		float id = cell(holdings, p);
 		vec3 shade = vec3(0.055, 0.13, 0.14);
+		bool political = layer == 1 || layer == 4;
+		if (layer == 5) {
+			// Muted ground leaves the marching colours and the towns legible.
+			float value = dot(COLOR.rgb, vec3(.24, .64, .12));
+			float ground = smoothstep(-.02, .06, COLOR.g - COLOR.b);
+			COLOR.rgb = mix(COLOR.rgb, vec3(value) * vec3(.60, .74, .76), .67 * ground);
+		} else if (political) {
+			float value = dot(COLOR.rgb, vec3(0.26, 0.62, 0.12));
+			COLOR.rgb = mix(COLOR.rgb, vec3(value) * vec3(.74, .88, .92), .62);
+		}
 		if (id > 0.0) {
 			vec3 ink = inks[clamp(int(round(id * 255.0)) - 1, 0, 15)].rgb;
 			vec2 line = rim(holdings, p, d, id);
-			COLOR.rgb = mix(COLOR.rgb, ink, mix(0.045, stroke > 3 ? 0.23 : 0.125, overview));
+			float weight = political ? .61 : mix(0.045, stroke > 3 ? 0.23 : 0.125, overview);
+			COLOR.rgb = mix(COLOR.rgb, ink, layer == 5 ? .29 : weight);
 			COLOR.rgb = mix(COLOR.rgb, shade, line.y * mix(0.20, 0.43, overview));
 			COLOR.rgb = mix(COLOR.rgb, ink, line.x * mix(0.62, 0.98, overview));
 		}
@@ -141,6 +171,15 @@ func set_world(terrain: Texture2D, world_scale: int) -> void:
 	_paint.set_shader_parameter("preview", false)
 	_zoom = 0.0
 	_match_id = 0
+
+
+func set_layer(index: int, colors: PackedColorArray):
+	_paint.set_shader_parameter("layer", index)
+	_paint.set_shader_parameter("inks", colors)
+
+
+func set_seasons(weights: Vector4) -> void:
+	_paint.set_shader_parameter("seasons", weights)
 
 
 func cover(padding: Vector2) -> void:

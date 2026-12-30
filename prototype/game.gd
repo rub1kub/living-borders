@@ -5,9 +5,20 @@ const Places = preload("res://i18n/places.gd")
 const World = preload("res://maps/world.gd")
 var map_data
 var seats: int
+const Deck = preload("res://deck.gd")
+const Chronicle = preload("res://chronicle.gd")
+const TRAIN := 10
+const NAVAL := 11
+const MUSTER := 12
+const Muster = preload("res://muster.gd")
+var _perks := {}
+var _outcomes := {}
+const Economy = preload("res://economy.gd")
 const Hearth = preload("res://hearth.gd")
 const Plots = preload("res://plots.gd")
 const Works = preload("res://works.gd")
+var fleet = preload("res://fleet.gd").new()
+var nomads = preload("res://nomads.gd").new()
 var land_planner = preload("res://bot_land.gd").new()
 # The map in the atlas is a reusable template. The positions in play belong to this match.
 var positions: Array
@@ -100,19 +111,9 @@ const NAMES = [
 	"places.cranefield",
 	"places.dawnwatch"
 ]
-const CARDS = [
-	"cards.white_trail",
-	"cards.shore_ice",
-	"cards.ice_drift",
-	"cards.sacks_of_seed",
-	"cards.forest_post",
-	"cards.dense_thicket",
-	"cards.assembly_bell",
-	"cards.wandering_city",
-	"cards.golden_roofs"
-]
-const FAMILIES = ["suits.winter", "suits.groves", "suits.assembly"]
-const BONUSES = ["rules.winter_road", "rules.the_forest_wakes", "rules.call_to_arms"]
+const CARDS = Deck.CARDS
+const FAMILIES = Deck.FAMILIES
+const BONUSES = Deck.BONUSES
 const KINDS = ["", "rules.mill", "rules.storehouse", "rules.outpost"]
 const CROPS = World.Rules.CROPS
 const BOT_DELAY = 14
@@ -179,17 +180,31 @@ func _init(seed_value = 0, world = null):
 		s.names.append("")
 		s.who[capital(f)] = f
 		s.totals.append(0)
+	preload("res://heraldry.gd").apply(self, PackedInt32Array(), [])
 	Hearth.setup(s, BEACON)
 	for e in map_data.edges:
 		adj[e[0]].append(e[1])
 		adj[e[1]].append(e[0])
 	for f in seats:
+		var cards := []
+		cards.resize(CARDS.size())
+		cards.fill(0)
 		s.f.append(
 			{
+				"gold": 8,
+				"carry": [0, 0, 0],
+				"civic": 0,
 				"w": 9,
 				"g": 9,
 				"u": 3,
-				"cards": [0, 0, 0, 0, 0, 0, 0, 0, 0],
+				"cards": cards,
+				"choices": 0,
+				"era": 0,
+				"tech": 0,
+				"skills": [0, 0, 0],
+				"naval": 0,
+				"production": Muster.create(),
+				"artillery": 0,
 				"hand": [],
 				"pin": -1,
 				"auto": -1,
@@ -204,13 +219,15 @@ func _init(seed_value = 0, world = null):
 		s.f[f].harvest = [0, 0]
 		timers.append(rng.randi_range(6, 12))
 	frontier.setup(self)
+	fleet.setup(self)
+	nomads.setup(self)
 	treaties.setup(self)
 
 
-func claim(f, points: PackedVector2Array):
+func claim(f, points: PackedVector2Array, terms := PackedInt64Array()):
 	if not alive(f):
 		return false
-	return frontier.order(self, f, points)
+	return frontier.order(self, f, points, terms)
 
 
 func capital(f: int) -> int:
@@ -315,9 +332,7 @@ func apply_plots():
 
 
 func is_crop(i: int) -> bool:
-	if s.plots.has(i):
-		return frontier.yields[frontier.grid.index_of(positions[i])] == 0
-	if i <= BEACON:
+	if map_data.classic and i <= BEACON and not s.plots.has(i):
 		return i in CROPS
 	# New villages produce the same resource as the ground at their centre.
 	return frontier.yields[frontier.grid.index_of(positions[i])] == 0
@@ -348,7 +363,7 @@ func event_text(event):
 	for i in event[2].size():
 		var site = event[2][i]
 		var f = map_data.capitals.find(site)
-		var nation = event[1] in ["event.truce", "event.bot", "event.beacon_taken", "event.fallen"]
+		var nation = event[1] in ["event.alliance", "event.alliance_end", "event.truce", "event.bot", "event.beacon_taken", "event.fallen"]
 		args[str(i)] = country(f) if f >= 0 and (nation or (event[1] == "event.captured" and i == 1)) else title(site)
 	return template.format(args)
 
@@ -412,12 +427,57 @@ func iced(a, b):
 	return false
 
 
+func path_index(k: int) -> int:
+	return Deck.path(k)
+
+
+func perk(f: int, key: String) -> int:
+	var p: Dictionary = s.f[f]
+	# Choices increase for repeats too. Network snapshots replace p in full.
+	if not _perks.has(f) or _perks[f].choices != p.choices:
+		_perks[f] = {"choices": p.choices, "value": Deck.effects(p.cards)}
+	return _perks[f].value.get(key, 0) + Chronicle.perk(p, key)
+
+
+func biome(i: int) -> int:
+	var pos: Vector2 = positions[i] / (3. * map_data.scale)
+	var x := clampi(int(pos.x), 0, 279)
+	var y := clampi(int(pos.y), 0, 159)
+	var polar := absf(y - 80.) + 5. * sin(x * .095 + map_data.seed)
+	var heights := 0
+	var trees := 0
+	var sand := 0
+	var water := 0
+	if not map_data.classic:
+		for dy in range(-4, 5, 2):
+			for dx in range(-4, 5, 2):
+				var tile: int = map_data.tiles[clampi(x + dx, 0, 279) + 280 * clampi(y + dy, 0, 159)]
+				heights += int(tile == 3)
+				trees += int(tile == 2 or tile == 5)
+				sand += int(tile == 4)
+				water += int(tile == 0)
+		if heights >= 3:
+			return 2
+		if polar > 62:
+			return 5
+		if sand > 4 and water < 9:
+			return 3
+		if trees > 3 and water > 3:
+			return 4
+		if trees >= 4:
+			return 1
+		return 0
+	return 2 if i in [6, 11, 14] else 4 if i == 13 else int(not is_crop(i))
+
+
 func family(f, k):
 	var c = s.f[f].cards
 	return mini(c[k * 3], mini(c[k * 3 + 1], c[k * 3 + 2]))
 
 
 func desc(id, n):
+	if id >= 9:
+		return Deck.desc(id, n)
 	match id:
 		0:
 			return L.t("rules.after_you_cross_the_ice_road") % (15 * (n + 1))
@@ -441,14 +501,11 @@ func desc(id, n):
 
 
 func bonus(k, n):
-	return (
-		[
-			L.t("rules.free_crossings_and_strength_on_water"),
-			L.t("rules.every_village_yields_food_and_wood"),
-			L.t("rules.all_attacks_gain_strength")
-		][k]
-		% n
-	)
+	match k:
+		0: return L.t("rules.free_crossings_and_strength_on_water") % n
+		1: return L.t("rules.every_village_yields_food_and_wood") % [n, n * 100]
+		2: return L.t("rules.all_attacks_gain_strength") % n
+	return Deck.bonus(k, n)
 
 
 func upgrade(f, id):
@@ -466,78 +523,19 @@ func rand_from(a):
 
 
 func draw(f):
-	var p = s.f[f]
-	var hand = []
-	var taken = []
-	var fresh = []
-	for i in 9:
-		if p.cards[i] > 0:
-			taken.append(i)
-		else:
-			fresh.append(i)
-	if taken.is_empty():
-		for k in 3:
-			hand.append(k * 3 + rng.randi_range(0, 2))
-	else:
-		hand.append(p.pin if p.pin >= 0 and p.pin in taken else rand_from(taken))
-		var best = -1
-		var rank = 0
-		for i in fresh:
-			var k = int(i / 3)
-			var value = 0
-			for j in range(k * 3, k * 3 + 3):
-				value += int(j in taken) * 2
-			if p.last >= 0 and int(p.last / 3) == k:
-				value += 1
-			if value > rank:
-				rank = value
-				best = i
-		if best >= 0 and s.deal % 2 == 0:
-			hand.append(best)
-			fresh.erase(best)
-		while hand.size() < 3:
-			var opts = []
-			for j in fresh if fresh.size() > 0 else taken:
-				if j not in hand:
-					opts.append(j)
-			var choice = rand_from(opts)
-			if hand.size() == 2 and fresh.size() > 0:
-				var others = []
-				for j in opts:
-					if int(j / 3) != int(hand[1] / 3):
-						others.append(j)
-				if others:
-					choice = rand_from(others)
-			if fresh.is_empty():
-				for j in opts:
-					if upgrade(f, j):
-						choice = j
-						break
-			hand.append(choice)
-			fresh.erase(choice)
-	p.hand = hand
-	p.auto = hand[0]
-	for j in hand:
-		if p.cards[j] == 0:
-			p.auto = j
-			break
-	if s.deal % 2 == 0:
-		p.auto = hand[1]
-	for j in hand:
-		if upgrade(f, j):
-			p.auto = j
-			break
-	p.draft = s.deal
+	Deck.draw(self, f)
 
 
 func pick(f, id):
 	var p = s.f[f]
 	if id not in p.hand:
 		return false
-	var mobilize: bool = id >= 6 and upgrade(f, id)
+	var mobilize: bool = id in [6, 7, 8] and upgrade(f, id)
 	if not p.cards[id]:
 		p.last = id
 	p.cards[id] += 1
+	p.choices += 1
+	Deck.on_pick(self, f, id)
 	if mobilize:
 		# Completing another whole set is another call to arms. Never
 		# reduce a reserve made temporarily oversized by loss of supply.
@@ -549,9 +547,9 @@ func pick(f, id):
 	return true
 
 
-func income(f):
+func income(f, commit := false):
 	var p = s.f[f]
-	var v = [2, 2]
+	var v = [2 + perk(f, "food") + 4 * Works.count(self, f, Works.GRANARY), 2 + perk(f, "wood")]
 	for k in 2:
 		v[k] += floori(float(p.harvest[k] + s.area[f][k]) / frontier.harvest_threshold)
 	for i in _network(f).towns:
@@ -568,11 +566,25 @@ func income(f):
 		if s.build[i] in [Works.MILL, Works.STORE]:
 			v[s.build[i] - 1] += 1 if s.villages[i].get("auto_build", 0) else 3
 	Works.production(self, f, v)
-	return v
+	return Economy.production(self, f, v, commit)
+
+
+func gold_income(f: int, commit := false) -> int:
+	var gross := 1 + perk(f, "gold")
+	var mines := perk(f, "mine")
+	for b in s.works:
+		if b.f != f or b.kind not in [Works.MINE, Works.MARKET] or not Works.operational(self, b):
+			continue
+		gross += 2 if b.kind == Works.MARKET else 3 + mines + (2 if biome(b.home) == 2 else 0)
+	return Economy.amount(s.f[f], 2, gross, Economy.capacity(self, f).z, commit)
 
 
 func cap(f):
-	return 5 + _network(f).towns.size()
+	return 5 + _network(f).towns.size() + perk(f, "supply") + 2 * Works.count(self, f, Works.BARRACKS)
+
+
+func recruits(f: int) -> int:
+	return s.f[f].cards[6] + perk(f, "recruit") + Works.count(self, f, Works.BARRACKS)
 
 
 func _defence(i: int, fort: int, militia: bool) -> int:
@@ -582,12 +594,15 @@ func _defence(i: int, fort: int, militia: bool) -> int:
 	var f = s.who[i]
 	if f < 0:
 		return 0
-	var v = 4 if i == capital(f) else 1
+	var v = 4 + treaties.support(self, f) if i == capital(f) else 1
 	if _network(f).linked[i]:
 		v += 1
 	if s.build[i] == 3:
 		v += 2
-	v += fort
+	v += fort + (perk(f, "fort") if fort > 0 else 0)
+	v += perk(f, "defense")
+	if Works.active(self, i, Works.BATTERY):
+		v += 2
 	if not is_crop(i) and i != capital(f):
 		v += s.f[f].cards[5]
 	return v + extra
@@ -635,7 +650,7 @@ func route(f, i):
 
 
 func peace(f, o):
-	return allied(f, o) or s.truce.get(edge(f, o), 0) > s.t
+	return allied(f, o) or treaties.alliance(self, f, o) or s.truce.get(edge(f, o), 0) > s.t
 
 
 func rate(f, i, kind, opt = 0):
@@ -708,7 +723,17 @@ func rate(f, i, kind, opt = 0):
 			res.err = L.t("teams.ally") if allied(f, owner) else L.t("rules.truce_in_effect")
 		if i != BEACON and s.t < 50:
 			res.err = L.t("rules.peace_until_00_50")
-		var extra = family(f, 2) + (p.cards[2] + family(f, 0) if cross(a, i) else 0)
+		var extra: int = perk(f, "attack") + family(f, 2)
+		if cross(a, i):
+			extra += p.cards[2] + family(f, 0)
+			if not iced(a, i):
+				extra += fleet.strength(self, f, i)
+		res.extra = extra
+		res.guns = perk(f, "siege") + (2 if Works.active(self, a, Works.BATTERY) else 0)
+		# A mobile battery is committed only to a deliberately selected siege.
+		if opt == SIEGE and p.get("artillery", 0) > 0:
+			res.mobile = 1
+			res.guns += Muster.SUPPORT
 		var resistance = defence(i)
 		res.u = maxi(1, resistance + 1 - extra)
 		res.power = res.u + extra
@@ -716,11 +741,11 @@ func rate(f, i, kind, opt = 0):
 		if opt == SIEGE:
 			# A timber siege can still be chosen when another squad joins the
 			# ranks. Keep surplus squads at home and show the entire surcharge.
-			if res.u < 4 or p.u < 3:
+			if (res.u < 4 and not res.guns) or p.u < 3:
 				res.err = L.t("rules.unavailable")
 			else:
-				var crew := mini(res.u - 1, p.u)
-				res.siege = res.u + 2 - crew
+				var crew := mini(maxi(3, res.u - 1), p.u)
+				res.siege = maxi(3, res.u + 2 - crew)
 				res.u = crew
 				res.g = 2
 				res.power = crew + extra + res.siege
@@ -732,7 +757,7 @@ func rate(f, i, kind, opt = 0):
 			res.time += 6
 			res.siege = 3
 			res.power = res.u + extra + res.siege
-		elif res.u > cap(f) and p.u >= 3:
+		elif res.u > maxi(cap(f), p.u) and p.u >= 3:
 			# A long siege consumes timber and leaves time to reinforce.
 			# High defence stacks must not make the last capital invulnerable.
 			var siege = resistance + 1 - (p.u + extra)
@@ -741,8 +766,13 @@ func rate(f, i, kind, opt = 0):
 			res.power = resistance + 1
 			res.w += 3 * siege
 			res.time += mini(25, 3 * siege)
-		elif res.u > cap(f):
+		elif res.u > maxi(cap(f), p.u):
 			res.err = L.t("rules.siege_or_troops_needed")
+		if res.siege:
+			res.power += res.guns
+			res.siege += res.guns
+		else:
+			res.guns = 0
 		if opt < 0 or opt > SIEGE:
 			res.err = L.t("rules.unavailable")
 		elif opt != SIEGE:
@@ -764,6 +794,8 @@ func rate(f, i, kind, opt = 0):
 	):
 		res.w += 2
 		res.time += 3
+	if kind == ATTACK and res.time > 0:
+		res.time = maxi(7, ceili(res.time * 100. / (100. + perk(f, "speed"))))
 	if job_at(i):
 		res.err = L.t("rules.order_in_progress")
 	if res.err == "":
@@ -808,7 +840,8 @@ func march_terms(i: int, offer: Dictionary) -> PackedInt64Array:
 		return PackedInt64Array()
 	var battle := forecast(i, offer.power, s.t + offer.time)
 	return PackedInt64Array([
-		i, s.who[i], offer.a, offer.u, offer.power, offer.g, offer.w, offer.time, battle.defence
+		i, s.who[i], offer.a, offer.u, offer.power, offer.g, offer.w, offer.time, battle.defence,
+		offer.get("mobile", 0)
 	])
 
 
@@ -816,6 +849,15 @@ func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
 	if not alive(f) or s.winner >= 0:
 		return false
 	var p = s.f[f]
+	if kind == MUSTER:
+		return Muster.order(self, f, i, opt)
+	if kind == TRAIN:
+		return Chronicle.upgrade(self, f, i)
+	if kind == NAVAL:
+		if i < 0 or i > 2 or p.naval == i:
+			return false
+		p.naval = i
+		return true
 	if kind == GUARD:
 		if opt not in [0, 1]:
 			return false
@@ -824,7 +866,7 @@ func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
 	if kind == PICK:
 		return opt == p.draft and pick(f, i)
 	if kind == PIN:
-		if i < 0 or i > 8 or not p.cards[i]:
+		if i < 0 or i >= CARDS.size() or not p.cards[i]:
 			return false
 		p.pin = i if p.pin != i else -1
 		return true
@@ -842,6 +884,8 @@ func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
 	p.g -= offer.g
 	p.w -= offer.w
 	p.u -= offer.u
+	if offer.get("mobile", 0):
+		p.artillery -= 1
 	if kind == MILITIA:
 		job_at(i).militia = true
 		note("event.militia", [i])
@@ -864,14 +908,28 @@ func start_job(f, kind, i, opt, offer, drawn = false):
 			"units": offer.u,
 			"power": offer.power,
 			"siege": offer.get("siege", 0),
+			"guns": offer.get("guns", 0),
+			"extra": offer.get("extra", 0),
 			"drawn": drawn
 		}
 	)
+	if kind == ATTACK:
+		# Compare against the forecast the player actually approved, including
+		# fortifications that were already due before this march ended.
+		s.jobs.back().initial_defence = forecast(i, offer.power, s.t + offer.time).defence
+
+
+# Mechanics get every result in the tick, independent of the UI history size.
+func outcomes(f: int) -> Array:
+	return _outcomes.get(f, [])
 
 
 # Private, bounded history. Each side keeps its own view even if multiple
 # battles end on the same tick or the public event log rolls over.
 func _remember(f: int, report: Dictionary):
+	if not _outcomes.has(f):
+		_outcomes[f] = []
+	_outcomes[f].push_front(report)
 	var history: Array = s.f[f].reports
 	history.push_front(report)
 	if history.size() > 6:
@@ -885,7 +943,7 @@ func cancel(j, truce := false):
 		if cause == "source":
 			note("event.lost_origin", [j.b, j.a])
 	var p = s.f[j.f]
-	p.u = mini(cap(j.f), p.u + j.units)
+	p.u = maxi(p.u, mini(cap(j.f), p.u + j.units))
 	if j.kind == MOVE:
 		p.move += 1
 	s.jobs.erase(j)
@@ -928,12 +986,14 @@ func finish(j):
 		var report := {
 			"time": s.t, "target": i, "source": j.a, "attacker": f, "defender": old,
 			"won": outcome.wins, "power": j.power, "defence": outcome.defence,
-			"militia": j.get("militia", false)
+			"initial_defence": j.get("initial_defence", outcome.defence),
+			"militia": j.get("militia", false), "extra": j.get("extra", 0),
+			"guns": j.get("guns", 0), "units": j.units, "siege": j.get("siege", 0)
 		}
 		_remember(f, report)
 		if old >= 0:
 			_remember(old, report)
-		p.u = mini(cap(f), p.u + maxi(j.units - 2, 0))
+		p.u = maxi(p.u, mini(cap(f), p.u + maxi(j.units - 2, 0)))
 		if not outcome.wins:
 			note("event.repelled", [i])
 			return
@@ -953,6 +1013,10 @@ func finish(j):
 			note("event.captured", [i, capital(f)])
 	s.who[i] = f
 	frontier.settled(self, j, old)
+	# White Trail follows the crossing actually used. Releasing a custom
+	# plot can put the same site ID on a different shore in the atlas.
+	var trail_from: Vector2 = positions[j.a]
+	var crossed: bool = p.cards[0] > 0 and cross(j.a, i)
 	if j.kind == MOVE and s.plots.erase(j.a):
 		apply_plots()
 	if j.kind == ATTACK and old >= 0 and i == capital(old):
@@ -963,7 +1027,7 @@ func finish(j):
 				changed = true
 		if changed:
 			apply_plots()
-	if cross(j.a, i) and p.cards[0] > 0:
+	if crossed and positions[j.a] == trail_from and i in adj[j.a] and cross(j.a, i):
 		freeze(j.a, i, 15 * (p.cards[0] + 1))
 	if j.kind == SETTLE and p.cards[1]:
 		for b in adj[i]:
@@ -971,7 +1035,7 @@ func finish(j):
 				freeze(i, b, 20 * p.cards[1])
 
 
-func _reinforce(bots):
+func guard_plan(bots, forecast_for := -1) -> Dictionary:
 	# Only the host spends reserves. AI seats make their own decisions in
 	# planner.turn(). Use arrival time and then issue order to break ties.
 	var threats: Array[Vector3i] = []
@@ -981,12 +1045,14 @@ func _reinforce(bots):
 		if job.kind != ATTACK or job.get("militia", false):
 			continue
 		var f: int = s.who[job.b]
+		if forecast_for >= 0 and f != forecast_for:
+			continue
 		if f < 0 or f in bots or not s.f[f].guard or s.f[f].u < 2:
 			continue
 		if not forecast(job.b, job.power, job.end).militia:
 			continue
 		var home: bool = job.b == capital(f)
-		if s.t < job.start + 2:
+		if forecast_for < 0 and s.t < job.start + 2:
 			# A village raid one tick earlier must not drain the last two
 			# squads while the capital's own response is still pending.
 			if home:
@@ -994,16 +1060,26 @@ func _reinforce(bots):
 			continue
 		threats.append(Vector3i(0 if home else 1 if job.b == BEACON else 2, job.end, n))
 	threats.sort()
+	var plan := {}
 	for threat in threats:
 		var town: int = s.jobs[threat.z].b
 		var f: int = s.who[town]
 		if s.f[f].u >= 2 + reserved.get(f, 0):
-			act(f, MILITIA, town)
+			reserved[f] = reserved.get(f, 0) + 2
+			plan[town] = f
+	return plan
+
+
+func _reinforce(bots):
+	var plan := guard_plan(bots)
+	for town in plan:
+		act(plan[town], MILITIA, town)
 
 
 func tick(bots):
 	if s.winner >= 0:
 		return
+	_outcomes.clear()
 	var previous_holder = s.who[BEACON]
 	s.t += 1
 	for h in s.bridges.duplicate():
@@ -1022,6 +1098,8 @@ func tick(bots):
 		frontier.step(self)
 	if s.works:
 		Works.refresh(self)
+	fleet.tick(self)
+	nomads.tick(self)
 	var survivor = surviving_side()
 	if survivor >= 0:
 		s.winner = survivor
@@ -1058,7 +1136,9 @@ func tick(bots):
 			continue
 		var p = s.f[f]
 		if s.t % INCOME == 0:
-			var inc = income(f)
+			Chronicle.advance(self, f)
+			p.gold += gold_income(f, true)
+			var inc = income(f, true)
 			for k in 2:
 				p.harvest[k] = (p.harvest[k] + s.area[f][k]) % frontier.harvest_threshold
 			p.g += inc[0]
@@ -1066,10 +1146,13 @@ func tick(bots):
 			if p.u < cap(f) and p.g >= 4:
 				p.g -= 2
 				p.u += 1
-		if s.t % 30 == 0 and p.cards[6]:
-			p.u = mini(cap(f), p.u + p.cards[6])
+		if s.t % 30 == 0 and p.u < cap(f):
+			p.u = mini(cap(f), p.u + recruits(f))
 		if s.t % 90 == 0:
 			p.move += p.cards[7]
+		if p.choices:
+			Deck.on_tick(self, f)
+		Muster.tick(self, f)
 		if f in bots:
 			planner.turn(self, f)
 			land_planner.turn(self, f)

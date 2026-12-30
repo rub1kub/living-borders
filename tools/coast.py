@@ -92,7 +92,6 @@ put(path&(noise(4)>-.23)&(d>1.6),'d2b373')
 im=Image.fromarray(np.clip(a,0,255).astype('uint8'));g=ImageDraw.Draw(im)
 def line(p,c,w=1):g.line([xy(*q) for q in p],rgb(c),w)
 def poly(p,c):g.polygon([xy(*q) for q in p],rgb(c))
-def rect(x,y,x1,y1,c):g.rectangle([xy(x,y),xy(x1,y1)],rgb(c))
 def oval(x,y,w,h,c):g.ellipse([xy(x-w,y-h),xy(x+w,y+h)],rgb(c))
 def dot(x,y,c):g.point(xy(x,y),rgb(c))
 # White caps, grass, shore stones.

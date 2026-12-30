@@ -2,12 +2,15 @@ extends Node
 const L = preload("res://i18n/catalog.gd")
 ## A single authoritative player host over a secure relay or a direct ENet link.
 const PORT := 28741
+const PROTOCOL := 7
 const SOLO := 0
 const HOST := 1
 const CLIENT := 2
 const CONNECT_TIMEOUT_MS := 9000
 const LOAD_TIMEOUT_MS := 60000
 const COMMANDS_PER_SECOND := 15
+const Deployment = preload("res://deployment.gd")
+const Heraldry = preload("res://heraldry.gd")
 const Game = preload("res://game.gd")
 const World = preload("res://maps/world.gd")
 const Rules = preload("res://match_rules.gd")
@@ -28,6 +31,14 @@ var map_name := ""
 var beacon := false
 var team_mode := 0
 var local_ip := ""
+var deployment = Deployment.new()
+var member_names := PackedStringArray()
+var member_colors := PackedInt32Array()
+var member_flags := []
+var reservations := PackedInt32Array()
+var entry_locked := false
+var _identified := {}
+var _last_pick := {}
 var _seats := {}
 var _active := false
 var _world_ready := false
@@ -126,6 +137,13 @@ func host(players: int, bots: int, bind_ip: String = "*", relay: MultiplayerPeer
 	beacon = app.game.s.get("beacon", false)
 	team_mode = app.game.s.get("team_mode", 0)
 	_seats = {1: 0}
+	deployment.setup(world.sites, world.capitals, world.scale, world.tiles)
+	member_names = PackedStringArray([_local_nick()])
+	var identity := Heraldry.preferences(app.get("options"))
+	member_colors = PackedInt32Array([maxi(0, identity.color)])
+	member_flags = [identity.flag]
+	_identified[1] = true
+	reservations = PackedInt32Array([-1])
 	app.me = 0
 	app.running = false
 	app.speed = 1
@@ -204,6 +222,14 @@ func leave():
 	status = ""
 	local_ip = ""
 	_seats.clear()
+	entry_locked = false
+	_identified.clear()
+	_last_pick.clear()
+	member_names.clear()
+	member_colors.clear()
+	member_flags.clear()
+	reservations.clear()
+	deployment = Deployment.new()
 	_recent.clear()
 	_peer = null
 	if app != null:
@@ -216,21 +242,23 @@ func leave():
 
 
 func _arrived(id: int):
-	if mode != HOST:
+	if mode != HOST or id <= 1 or _seats.has(id):
 		return
-	if not _active and not preparing:
-		for seat in range(1, player_limit):
-			if seat not in _seats.values():
-				_seats[id] = seat
-				_broadcast_lobby()
-				return
-	_peer.disconnect_peer(id)
+	if _active or preparing or entry_locked or _seats.size() >= player_limit:
+		_peer.disconnect_peer(id)
+		return
+	_seats[id] = _seats.size()
+	member_names.append("")
+	member_colors.append(Heraldry.choose(member_colors, _seats[id]))
+	member_flags.append(PackedByteArray())
+	reservations.append(-1)
+	_broadcast_lobby(id)
 
 
 func _departed(id: int):
 	if mode != HOST or id not in _seats:
 		return
-	var seat = _seats[id]
+	var seat: int = _seats[id]
 	_seats.erase(id)
 	_recent.erase(id)
 	_sent_private.erase(seat)
@@ -244,6 +272,17 @@ func _departed(id: int):
 	else:
 		if preparing:
 			_cancel_start()
+		# The team split, nickname table, chat and voice expect a contiguous
+		# prefix of humans. Never move a player after simulation has started.
+		for peer in _seats:
+			if _seats[peer] > seat:
+				_seats[peer] -= 1
+		reservations.remove_at(seat)
+		member_names.remove_at(seat)
+		member_colors.remove_at(seat)
+		member_flags.remove_at(seat)
+		_identified.erase(id)
+		_last_pick.erase(id)
 		_broadcast_lobby.call_deferred()
 
 
@@ -254,10 +293,143 @@ func _cancel_start():
 	load_id += 1
 	_deadline = 0
 	_ready_peers.clear()
-	_peer.refuse_new_connections = false
+	_peer.refuse_new_connections = entry_locked
 
 
-func _broadcast_lobby():
+func can_start() -> bool:
+	return mode == HOST and not _active and not preparing and player_limit >= 2
+
+
+func lock_room(value: bool) -> bool:
+	if not can_start() or _peer == null:
+		return false
+	entry_locked = value
+	_peer.refuse_new_connections = value
+	_broadcast_lobby()
+	return true
+
+
+func remove_guest(id: int) -> bool:
+	if not can_start() or id <= 1 or not _seats.has(id):
+		return false
+	# Release this seat now, even if the transport takes a poll to close.
+	# The deferred departure signal is ignored when the seat is gone.
+	_peer.disconnect_peer(id)
+	_departed(id)
+	return true
+
+
+func choose_capital(slot: int) -> bool:
+	if (
+		mode == SOLO or _active or preparing or player_limit == 0 or app.me >= reservations.size()
+		or slot < -1 or slot >= player_limit + bot_count
+		or (slot >= 0 and slot in reservations and reservations[app.me] != slot)
+	):
+		return false
+	if mode == CLIENT:
+		return rpc_id(1, &"_reserve", slot) == OK
+	return _assign(1, slot)
+
+
+func _assign(id: int, slot: int) -> bool:
+	if not can_start() or not _seats.has(id) or slot < -1 or slot >= player_limit + bot_count:
+		return false
+	var seat: int = _seats[id]
+	if reservations[seat] == slot:
+		return true
+	if slot >= 0 and slot in reservations:
+		return false
+	reservations[seat] = slot
+	_broadcast_lobby()
+	return true
+
+
+func _lobby_budget(id: int) -> bool:
+	# Allow quick corrections. Limiting the burst keeps identity updates
+	# from repeatedly fanning out a full lobby to every player.
+	var now := Time.get_ticks_msec()
+	var burst = _last_pick.get(id, [now, 0])
+	if now - burst[0] >= 1000:
+		burst = [now, 0]
+	if burst[1] >= 8:
+		return false
+	burst[1] += 1
+	_last_pick[id] = burst
+	return true
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _reserve(slot: int):
+	var id := multiplayer.get_remote_sender_id()
+	if not can_start() or id not in _seats or id == 1:
+		return
+	if not _lobby_budget(id):
+		return
+	if not _assign(id, slot):
+		_occupied.rpc_id(id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _occupied():
+	if mode == CLIENT and not preparing and not _active:
+		app.toast(L.t("deployment.busy"))
+
+
+func color_available(color: int) -> bool:
+	return Heraldry.available(member_colors, app.me, color)
+
+
+func set_identity(color: int, flag: PackedByteArray) -> bool:
+	if (
+		mode == SOLO or preparing or _active or app.me >= member_colors.size()
+		or not color_available(color) or not Heraldry.valid_flag(flag)
+	):
+		return false
+	if mode == CLIENT:
+		return rpc_id(1, &"_identify", PROTOCOL, _local_nick(), color, flag) == OK
+	return _identity(1, _local_nick(), color, flag)
+
+
+func _identity(id: int, value: String, color: int, flag: PackedByteArray) -> bool:
+	var seat: int = _seats[id]
+	if not Heraldry.available(member_colors, seat, color):
+		if id != 1:
+			_taken.rpc_id(id)
+		# A saved preference can already belong to a person in this room.
+		# Keep the provisional colour but still load the newcomer’s flag.
+		if _identified.has(id):
+			return false
+		color = member_colors[seat]
+	_identified[id] = true
+	member_names[seat] = Game.clean_name(value)
+	member_colors[seat] = Heraldry.choose(member_colors, seat, color)
+	member_flags[seat] = flag.duplicate()
+	_broadcast_lobby()
+	return true
+
+
+@rpc("authority", "call_remote", "reliable")
+func _taken():
+	if mode == CLIENT and not _active and not preparing:
+		app.toast(L.t("deployment.color_taken"))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _identify(version: int, value: String, color: int, flag: PackedByteArray):
+	var id := multiplayer.get_remote_sender_id()
+	if mode != HOST or id not in _seats or id == 1 or _active:
+		return
+	if version != PROTOCOL or color < -1 or color >= Heraldry.COUNT or not Heraldry.valid_flag(flag):
+		_peer.disconnect_peer(id)
+		return
+	# A fast host can press Start before the first name arrives. Reliable
+	# transport delivers the initial identity before the map acknowledgement.
+	if _identified.has(id) and (preparing or not _lobby_budget(id)):
+		return
+	_identity(id, value, color, flag)
+
+
+func _broadcast_lobby(newcomer := 0):
 	if mode != HOST or _active or preparing:
 		return
 	humans = _seats.size()
@@ -267,29 +439,43 @@ func _broadcast_lobby():
 	for id in _seats:
 		if id != 1:
 			_lobby.rpc_id(
-				id, _seats[id], humans, player_limit, bot_count, map_scale, map_kind, map_name, beacon, team_mode
+				id, _seats[id], player_limit, bot_count, map_scale, map_kind, map_name, beacon, team_mode,
+				member_names, reservations, entry_locked, deployment.preview() if id == newcomer else {},
+				PROTOCOL, member_colors, member_flags
 			)
 
 
 @rpc("authority", "call_remote", "reliable")
 func _lobby(
-	seat: int, amount: int, players: int, bots: int, scale: int, kind: String, title: String, use_beacon: bool, format: int = 0
+	seat: int, players: int, bots: int, scale: int, kind: String, title: String, use_beacon: bool,
+	format: int, names: PackedStringArray, picks: PackedInt32Array, locked: bool, preview: Dictionary,
+	version: int, colors: PackedInt32Array, flags: Array
 ):
 	if mode != CLIENT or _active:
 		return
+	if version != PROTOCOL:
+		leave()
+		app.disconnected(L.t("directory.version"))
+		return
+	var amount := names.size()
+	var first := player_limit == 0
 	if (
-		seat < 1
-		or seat >= players
-		or amount < 2
-		or amount > players
-		or players < 2
+		seat < 1 or seat >= amount or amount < 2 or amount > players or players < 2
 		or not Rules.valid(scale, players, bots)
-		or kind.length() > 64
-		or title.length() > 256
+		or kind.length() > 64 or title.length() > 256
 		or format < Game.FREE_FOR_ALL or format > Game.COOP or (format == Game.COOP and bots == 0)
+		or amount != picks.size() or not Deployment.valid(picks, players + bots)
+		or not Heraldry.valid(colors, flags, amount)
+		or first == preview.is_empty()
+		or (first and not deployment.read(preview, players + bots, kind == "classic" and scale == 1))
+		or (not first and deployment.points.size() != players + bots + 1)
 	):
 		_reject_world()
 		return
+	for nickname in names:
+		if Game.clean_name(nickname) != nickname:
+			_reject_world()
+			return
 	_deadline = 0
 	load_id += 1
 	preparing = false
@@ -303,19 +489,28 @@ func _lobby(
 	map_name = title
 	beacon = use_beacon
 	team_mode = format
+	member_names = names
+	member_colors = colors
+	member_flags = flags
+	reservations = picks
+	entry_locked = locked
 	status = L.t("network.client_lobby") % [seat + 1, humans, player_limit]
+	if first:
+		var identity := Heraldry.preferences(app.get("options"))
+		_identify.rpc_id(1, PROTOCOL, _local_nick(), identity.color, identity.flag)
 
 
 func start_game() -> bool:
-	if mode != HOST or _active or preparing or _seats.size() != player_limit:
+	if not can_start() or _seats.is_empty():
 		return false
 	var world = app.game.map_data
 	var payload: Dictionary = world.to_wire()
 	if not _matches_lobby(world) or not _valid_world(payload):
 		status = L.t("network.invalid_setup")
 		return false
-	# The host already has terrain. Wait until every player has installed
-	# the same world, so slower hardware does not cost opening turns.
+	# A guest may have left in the very same frame. Send the final compact
+	# roster and reservations on the reliable channel before sending the map.
+	_broadcast_lobby()
 	preparing = true
 	load_id += 1
 	_ready_peers = {1: _local_nick()}
@@ -324,12 +519,14 @@ func start_game() -> bool:
 	for id in _seats:
 		if id != 1:
 			_world.rpc_id(id, payload, load_id)
+	if humans == 1:
+		_start_ready()
 	return true
 
 
 func load_progress() -> String:
 	if mode == HOST:
-		return L.t("room.synced") % [_ready_peers.size(), player_limit]
+		return L.t("room.synced") % [_ready_peers.size(), humans]
 	return L.t("room.wait_map" if _world_ready else "room.loading")
 
 
@@ -344,9 +541,29 @@ func _loaded(ticket: int, nickname: String):
 	if mode != HOST or not preparing or ticket != load_id or id not in _seats or id in _ready_peers:
 		return
 	_ready_peers[id] = Game.clean_name(nickname)
-	if _ready_peers.size() != player_limit:
-		return
-	# A cancelled load must not leave a previous guest's name on a vacant seat.
+	if _ready_peers.size() == humans:
+		_start_ready()
+
+
+func _deploy():
+	# Map transfer and validation use canonical balanced starts. Install the
+	# agreed permutation only after validation, without rebuilding terrain.
+	var world = app.game.map_data
+	var homes := Deployment.arranged(world.capitals, reservations)
+	if homes != world.capitals:
+		world.capitals = homes
+		app.game = Game.new(app.game.rng.seed, world)
+		app.game.s.beacon = beacon
+	Heraldry.apply(app.game, member_colors, member_flags)
+	player_limit = humans
+	bot_count = app.game.seats - humans
+	# Co-op with just the host retains one bot ally. At least one opposing
+	# bot is guaranteed because co-op admission requires bots >= 1.
+	app.game.set_teams(team_mode, maxi(2, humans) if team_mode == Game.COOP else humans)
+
+
+func _start_ready():
+	_deploy()
 	for peer in _seats:
 		app.game.set_nick(_seats[peer], _ready_peers[peer])
 	preparing = false
@@ -370,6 +587,7 @@ func _matches_lobby(world) -> bool:
 		and world.name == map_name
 		and world.capitals.size() == player_limit + bot_count
 		and app.game.seats == world.capitals.size()
+		and deployment.matches(world)
 	)
 
 
@@ -390,6 +608,7 @@ func _world(payload: Variant, ticket: int):
 	if not installed or not _matches_lobby(app.game.map_data):
 		_reject_world()
 		return
+	_deploy()
 	_world_ready = true
 	_loaded.rpc_id(1, ticket, _local_nick())
 
@@ -431,12 +650,22 @@ func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
 		if live.is_empty() or (not terms.is_empty() and terms != live):
 			return false
 		terms = live
+	elif kind == Game.TREATY:
+		terms = app.game.treaties.terms(app.game, app.me, i, opt)
 	if mode == CLIENT:
 		return rpc_id(1, &"_command", kind, i, opt, terms) == OK
 	return _local_result(app.game.act(app.me, kind, i, opt, terms))
 
 
 func _valid_command(kind: int, i: int, opt: int = 0) -> bool:
+	if kind == Game.TREATY:
+		return i >= 0 and i < app.game.seats and opt >= 0 and opt <= app.game.treaties.LAST
+	if kind == Game.MUSTER:
+		return i >= 0 and i < Game.Muster.PLANTS.size() and opt >= 0 and opt <= Game.Muster.AUTO_OFF
+	if kind in [Game.TRAIN, Game.NAVAL]:
+		return i >= 0 and i < 3 and opt == 0
+	if kind == Game.PICK or kind == Game.PIN:
+		return i >= 0 and i < Game.CARDS.size()
 	if kind == Game.GUARD:
 		return i == 0 and opt in [0, 1]
 	if kind == Game.ATTACK and opt not in [0, 1, 2, Game.SIEGE]:
@@ -445,7 +674,7 @@ func _valid_command(kind: int, i: int, opt: int = 0) -> bool:
 	return (
 		i >= 0
 		and i < app.game.s.who.size()
-		and kind in [Game.BUILD, Game.ATTACK, Game.PICK, Game.PIN, Game.MILITIA, Game.TREATY]
+		and kind in [Game.BUILD, Game.ATTACK, Game.MILITIA]
 	)
 
 
@@ -485,15 +714,20 @@ func play_upgrade(index: int) -> bool:
 
 
 func _valid_work(kind: int, point: Vector2) -> bool:
-	return kind >= 1 and kind <= 4 and app.game.frontier.grid.index_of(point) >= 0
+	return kind >= 1 and kind < Game.Works.NAMES.size() and app.game.frontier.grid.index_of(point) >= 0
 
 
-func play_claim(points: PackedVector2Array) -> bool:
+func play_claim(points: PackedVector2Array, terms := PackedInt64Array()) -> bool:
 	if not _can_play() or not _valid_claim(points):
 		return false
+	if terms.is_empty():
+		var frontier = app.game.frontier
+		terms = frontier.terms(frontier.preview(app.game, app.me, points))
+	if terms.size() != 6:
+		return false
 	if mode == CLIENT:
-		return rpc_id(1, &"_claim", points) == OK
-	return _local_result(app.game.claim(app.me, points))
+		return rpc_id(1, &"_claim", points, terms) == OK
+	return _local_result(app.game.claim(app.me, points, terms))
 
 
 func _valid_claim(points: PackedVector2Array) -> bool:
@@ -534,6 +768,9 @@ func _command(kind: int, i: int, opt: int, terms: PackedInt64Array):
 	var id := multiplayer.get_remote_sender_id()
 	if not _accept_command(id) or not _valid_command(kind, i, opt):
 		return
+	if kind == Game.TREATY and terms != app.game.treaties.terms(app.game, _seats[id], i, opt):
+		_denied.rpc_id(id)
+		return
 	if kind == Game.ATTACK:
 		if terms.is_empty() or not app.game.act(_seats[id], kind, i, opt, terms):
 			_denied.rpc_id(id, true)
@@ -571,11 +808,13 @@ func _work(kind: Variant, point: Variant):
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _claim(points: Variant):
+func _claim(points: Variant, terms: Variant):
 	var id := multiplayer.get_remote_sender_id()
 	if not _accept_command(id) or not points is PackedVector2Array or not _valid_claim(points):
 		return
-	_remote_result(id, app.game.claim(_seats[id], points))
+	if not terms is PackedInt64Array or terms.size() != 6:
+		return
+	_remote_result(id, app.game.claim(_seats[id], points, terms))
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -614,18 +853,47 @@ func _public_countries(source: Array) -> Array:
 				"draft": 0,
 				"hand": [],
 				"cards": country.cards.duplicate(),
+				"choices": country.choices,
+				"skills": country.skills.duplicate(),
+				"era": country.era,
+				"tech": 0,
+				"gold": 0,
+				"naval": 0,
+				"carry": [0, 0, 0],
+				"civic": 0,
 				"harvest": [0, 0]
 			}
 		)
 	return countries
 
 
+# Values follow the owner's ships, then their camps, in snapshot order.
+# Movement and another player's arrivals don't trigger private updates.
+static func _receipts(state: Dictionary, seat: int) -> PackedInt64Array:
+	var values := PackedInt64Array()
+	for ship in state.fleet:
+		if ship.f == seat:
+			values.append(ship.cargo)
+			values.append(ship.pay)
+			values.append(ship.paid_on)
+	for camp in state.nomads:
+		if camp.host == seat:
+			values.append(camp.paid)
+	return values
+
+
 func _private_update(seat: int) -> Dictionary:
 	# Keep personal changes separate from the compressed public broadcast.
-	# Most ticks do not modify the hand, cards or diplomatic inbox.
-	var mine: Dictionary = app.game.s.f[seat].duplicate()
+	# A trust row costs one byte per partner, and only changes on interaction.
+	var state: Dictionary = app.game.s
+	var mine: Dictionary = state.f[seat].duplicate()
+	mine.trust = PackedByteArray()
+	for partner in state.f.size():
+		if partner != seat:
+			mine.trust.append(100 + state.relations[World.edge(seat, partner)])
+	mine.receipts = _receipts(state, seat)
 	mine.offers = {}
-	var offers: Dictionary = app.game.s.offers
+	var offers: Dictionary = state.offers
 	for key in offers:
 		if offers[key][0] == seat or offers[key][1] == seat:
 			mine.offers[key] = offers[key]
@@ -706,6 +974,19 @@ func _claim_changes(claims: Array) -> Array:
 func _public_update(source: Dictionary) -> Dictionary:
 	var state := source.duplicate()
 	state.erase("offers")
+	state.erase("relations")
+	# The map shows a laden ship, not its value or the actual deposit.
+	state.fleet = []
+	for ship in source.fleet:
+		state.fleet.append(ship.merged({"cargo": int(ship.cargo > 0), "pay": 0, "paid_on": -10}, true))
+	state.nomads = []
+	for camp in source.nomads:
+		state.nomads.append(camp.merged({"paid": 0}, true))
+	# No late joins. Public colours and the pixel flags are immutable after
+	# deployment, so send them with the first snapshot only.
+	if not _sent_names.is_empty():
+		state.erase("colors")
+		state.erase("flags")
 	if source.names == _sent_names:
 		state.erase("names")
 	else:
@@ -801,6 +1082,10 @@ func _valid_works(works: Variant, sites: int) -> bool:
 			or item.start < 0
 			or not item.get("end") is int
 			or item.end < item.start
+			or (item.has("keep_end") and (
+				not item.get("upgrade_end") is int or not item.keep_end is int
+				or item.keep_end < item.upgrade_end + Game.Works.KEEP_TIME
+			))
 			or (item.has("upgrade_end") and (
 				item.kind != Game.Works.FORT or not item.upgrade_end is int
 				or item.upgrade_end < item.end + Game.Works.UPGRADE_TIME
@@ -814,7 +1099,9 @@ func _restore_update(state: Dictionary) -> bool:
 	var old: Dictionary = app.game.s
 	var expected: int = app.game.frontier.grid.COUNT
 	if (
-		not state.get("who") is Array
+		state.has("relations") or state.has("offers")
+		or not state.get("t") is int or state.t < 0
+		or not state.get("who") is Array
 		or state.who.size() != old.who.size()
 		or not state.get("f") is Array
 		or state.f.size() != app.game.seats
@@ -828,9 +1115,21 @@ func _restore_update(state: Dictionary) -> bool:
 	):
 		return false
 	for seat in app.game.seats:
+		var p = state.f[seat]
+		if (not p is Dictionary or not p.get("cards") is Array or p.cards.size() != Game.CARDS.size()
+			or not p.get("skills") is Array or p.skills.size() != 3
+			or not p.get("era") is int or p.era < 0 or not p.get("choices") is int or p.choices < 0):
+			return false
 		var expected_side: int = seat if team_mode == Game.FREE_FOR_ALL else seat % 2 if team_mode == Game.TWO_TEAMS else int(seat >= player_limit)
 		if state.sides[seat] != expected_side:
 			return false
+	if _active:
+		if state.has("colors") or state.has("flags"):
+			return false
+		state.colors = old.colors
+		state.flags = old.flags
+	elif not Heraldry.valid(state.get("colors"), state.get("flags"), app.game.seats):
+		return false
 	if state.has("names"):
 		if not state.names is Array or state.names.size() != app.game.seats:
 			return false
@@ -846,6 +1145,10 @@ func _restore_update(state: Dictionary) -> bool:
 	if not state.has("works"):
 		state.works = old.get("works", [])
 	elif not _valid_works(state.works, old.who.size()):
+		return false
+	if not app.game.nomads.valid(state.get("nomads"), app.game):
+		return false
+	if not app.game.fleet.valid(state.get("fleet"), app.game, state.works):
 		return false
 	if not _active:
 		if not state.land.get(0) is PackedByteArray or state.land[0].size() != expected:
@@ -891,6 +1194,63 @@ func _restore_update(state: Dictionary) -> bool:
 	return true
 
 
+func _restore_private(state: Dictionary, changes: Dictionary) -> bool:
+	var old: Dictionary = app.game.s
+	var seat: int = app.me
+	if changes.has("trust"):
+		var trust = changes.trust
+		if not trust is PackedByteArray or trust.size() != state.f.size() - 1:
+			return false
+		state.relations = {}
+		for partner in state.f.size():
+			if partner == seat:
+				continue
+			var score: int = trust[partner if partner < seat else partner - 1]
+			if score > 200:
+				return false
+			state.relations[World.edge(seat, partner)] = score - 100
+	else:
+		state.relations = old.relations
+
+	var values = changes.receipts if changes.has("receipts") else _receipts(old, seat)
+	if not values is PackedInt64Array:
+		return false
+	var i := 0
+	for ship in state.fleet:
+		if ship.pay != 0 or ship.paid_on != -10 or ship.cargo > 1:
+			return false
+		if ship.f != seat:
+			continue
+		if (i + 3 > values.size() or values[i] < 0 or values[i + 1] < 0
+			or int(values[i] > 0) != ship.cargo or values[i + 2] < -10 or values[i + 2] > state.t):
+			return false
+		ship.cargo = values[i]
+		ship.pay = values[i + 1]
+		ship.paid_on = values[i + 2]
+		i += 3
+	for camp in state.nomads:
+		if camp.paid != 0:
+			return false
+		if camp.host != seat:
+			continue
+		if i >= values.size() or values[i] < 0 or values[i] > 2:
+			return false
+		camp.paid = values[i]
+		i += 1
+	if i != values.size():
+		return false
+
+	state.offers = changes.offers if changes.has("offers") else old.offers
+	for key in ["offers", "trust", "receipts"]:
+		changes.erase(key)
+	var mine: Dictionary = old.f[seat].duplicate()
+	mine.merge(changes, true)
+	if not Game.Muster.valid(mine.get("production")) or not mine.get("artillery") is int or mine.artillery < 0:
+		return false
+	state.f[seat] = mine
+	return true
+
+
 @rpc("authority", "call_remote", "reliable")
 func _snapshot(sequence: int, amount: int, size: int, packet: PackedByteArray, changes: Dictionary):
 	if mode != CLIENT:
@@ -903,7 +1263,7 @@ func _snapshot(sequence: int, amount: int, size: int, packet: PackedByteArray, c
 		or amount < 2
 		or amount > player_limit
 		or packet.is_empty()
-		or (not _active and not changes.has_all(["offers", "cards", "hand"]))
+		or (not _active and not changes.has_all(["offers", "cards", "hand", "trust", "receipts"]))
 	):
 		_reject_world()
 		return
@@ -912,14 +1272,9 @@ func _snapshot(sequence: int, amount: int, size: int, packet: PackedByteArray, c
 		_reject_world()
 		return
 	var state = bytes_to_var(raw)
-	if not state is Dictionary or not _restore_update(state):
+	if not state is Dictionary or not _restore_update(state) or not _restore_private(state, changes):
 		_reject_world()
 		return
-	state.offers = changes.get("offers", app.game.s.offers)
-	changes.erase("offers")
-	var mine: Dictionary = app.game.s.f[app.me].duplicate()
-	mine.merge(changes, true)
-	state.f[app.me] = mine
 	_sequence = sequence
 	_deadline = 0
 	humans = amount

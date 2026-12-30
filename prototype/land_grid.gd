@@ -265,45 +265,63 @@ func _stroke_cells(points: PackedVector2Array, radius: float) -> PackedInt32Arra
 	return out
 
 
-func touching(cells: PackedInt32Array, land: PackedByteArray, f: int) -> PackedInt32Array:
+func touching(cells: PackedInt32Array, land: PackedByteArray, f: int, seed := -1) -> PackedInt32Array:
 	# Multi-source flood from shared edges. A diagonal corner alone is not
 	# a supply route. The returned cells are ordered from the frontier outwards.
 	var queue := PackedInt32Array()
 	if cells.is_empty() or land.size() != COUNT or f < 0 or f >= _players:
 		return queue
+	# A town only needs the rows containing its district. Include one
+	# extra row either side for the orthogonal probes in the flood.
+	var first := 0
+	var last := COUNT - 1
+	if seed >= 0:
+		first = COUNT
+		last = -1
+		for idx in cells:
+			if idx >= 0 and idx < COUNT:
+				first = mini(first, idx)
+				last = maxi(last, idx)
+		if first > last:
+			return queue
+		first = maxi(0, first - W)
+		last = mini(COUNT - 1, last + W)
 	var flags := PackedByteArray()
-	flags.resize(COUNT)
+	flags.resize(last - first + 1)
 	var owner := f + 1
 	for idx in cells:
-		if idx < 0 or idx >= COUNT or flags[idx] or not _sites[idx]:
+		var cell := idx - first
+		if idx < 0 or idx >= COUNT or flags[cell] or not _sites[idx]:
 			continue
 		var x := idx % W
-		if (
+		# A district is supplied from its town, even before it changes hands.
+		if idx == seed or (seed < 0 and (
 			land[idx] == owner
 			or (x > 0 and land[idx - 1] == owner)
 			or (x < W - 1 and land[idx + 1] == owner)
 			or (idx >= W and land[idx - W] == owner)
 			or (idx < COUNT - W and land[idx + W] == owner)
-		):
+		)):
 			queue.append(idx)
-			flags[idx] = 2
+			flags[cell] = 2
 		else:
-			flags[idx] = 1
+			flags[cell] = 1
 	var head := 0
 	while head < queue.size():
 		var idx := queue[head]
+		var cell := idx - first
 		head += 1
 		var x := idx % W
-		if x > 0 and flags[idx - 1] == 1:
-			flags[idx - 1] = 2
+		if x > 0 and flags[cell - 1] == 1:
+			flags[cell - 1] = 2
 			queue.append(idx - 1)
-		if x < W - 1 and flags[idx + 1] == 1:
-			flags[idx + 1] = 2
+		if x < W - 1 and flags[cell + 1] == 1:
+			flags[cell + 1] = 2
 			queue.append(idx + 1)
-		if idx >= W and flags[idx - W] == 1:
-			flags[idx - W] = 2
+		if idx >= W and flags[cell - W] == 1:
+			flags[cell - W] = 2
 			queue.append(idx - W)
-		if idx < COUNT - W and flags[idx + W] == 1:
-			flags[idx + W] = 2
+		if idx < COUNT - W and flags[cell + W] == 1:
+			flags[cell + W] = 2
 			queue.append(idx + W)
 	return queue

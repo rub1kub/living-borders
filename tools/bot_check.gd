@@ -25,7 +25,12 @@ class TrackedCouncil:
 
 class TrackedGame:
 	extends Game
-	var orders := [0, 0, 0, 0, 0]
+	var orders := PackedInt32Array()
+
+	func _init(value: int, world = null):
+		super(value, world)
+		orders.resize(Works.NAMES.size())
+
 	var last_order := {}
 	var projects := {}
 	var invalid := 0
@@ -34,6 +39,7 @@ class TrackedGame:
 		var p = s.f[f]
 		var wood: int = p.w
 		var food: int = p.g
+		var gold: int = p.gold
 		var squads: int = p.u
 		var q = Works.quote(self, f, kind, point)
 		if q.err or not super.work(f, kind, point):
@@ -46,7 +52,7 @@ class TrackedGame:
 				invalid += 1
 		if (wood - p.w != q.w or food != p.g or squads != p.u or p.w < 10 or p.g < 8
 				or b.home != q.a or b.end != s.t + q.time or b.launch != q.launch
-				or projects[f] > (2 if map_data.scale == 1 else 4)
+				or gold - p.gold != q.gold or (q.gold and p.gold < AI.GOLD_RESERVE)
 				or s.t < last_order.get(f, -100) + AI.WORK_DELAY[planner.styles[f]] or s.t < 60):
 			invalid += 1
 		last_order[f] = s.t
@@ -302,7 +308,7 @@ func coastal_projects():
 	while g.s.t < 59:
 		g.tick([0, 2])
 	var before = g.rate(0, 8, Game.ATTACK)
-	var defence: int = g.defence(13)
+	var defence: int = g.defence(13) - g.perk(2, "defense")
 	check(g.s.works.is_empty(), "no rush before the first minute")
 	while g.s.t < 74:
 		g.tick([0, 2])
@@ -312,13 +318,13 @@ func coastal_projects():
 	var after = g.rate(0, 8, Game.ATTACK)
 	check(Works.active(g, 3, Works.SHIPYARD) and not before.err and not after.err
 		and before.w - after.w == 2 and before.time - after.time == 3, "pilot saves a crossing")
-	check(Works.assigned(g, 2, 13, Works.FORT) and g.defence(13) == defence, "fort still under construction")
+	check(Works.assigned(g, 2, 13, Works.FORT) and g.defence(13) - g.perk(2, "defense") == defence, "fort still under construction")
 	if not check(g.act(1, Game.ATTACK, 13), "player raids before the fort opens"):
 		return
 	var raid = g.job_at(13)
 	while g.s.t < raid.end:
 		g.tick([0, 2])
-	check(not raid.get("militia", false) and g.s.who[13] == 2 and g.defence(13) == defence + 2,
+	check(not raid.get("militia", false) and g.s.who[13] == 2 and g.defence(13) - g.perk(2, "defense") == defence + 2,
 		"a fort ready before arrival saves the militia")
 	check(g.s.works.size() == 2, "no burst of secondary purchases")
 
@@ -346,6 +352,154 @@ func budget():
 	check(not g.planner._commission(g, 0, AI.PILOT), "winter roads already cover the ferry")
 	check(g.planner._commission(g, 0, AI.STEWARD) and g.invalid == 0
 		and g.orders[Works.STORE] + g.orders[Works.MILL] == 1, "steward invests the surplus")
+
+
+func specialities():
+	var g = TrackedGame.new(317)
+	g.planner._setup(g)
+	var p = g.s.f[0]
+	for style in 4:
+		p.skills = [0, 0, 0]
+		var branch: int = [1, 0, 2, 0][style]
+		var price := Game.Chronicle.cost(p, branch)
+		p.gold = price + AI.GOLD_RESERVE - 1
+		g.planner._invest(g, 0, style, g.planner._memory[0])
+		check(p.skills == [0, 0, 0], "do not drain the treasury for training")
+		p.gold += 1
+		g.planner._invest(g, 0, style, g.planner._memory[0])
+		check(p.skills[branch] == 1 and p.gold == AI.GOLD_RESERVE, "style chooses training and pays once")
+	g.s.t = 121
+	var centre: int = g.capital(0)
+	var grid = g.frontier.grid
+	for idx in grid.disc(g.positions[centre], 92.):
+		g.frontier.place(g.s, idx, 0)
+	for kind in range(Works.MINE, Works.GRANARY + 1):
+		g.s.works.clear()
+		p.w = Works.COST[kind] + AI.WOOD_RESERVE
+		p.gold = Works.GOLD[kind] + AI.GOLD_RESERVE - 1
+		p.g = 15
+		check(not g.planner._place_work(g, 0, centre, kind) and g.s.works.is_empty(),
+			"gold reserved on " + Works.NAMES[kind])
+		p.gold += 1
+		check(g.planner._place_work(g, 0, centre, kind) and p.gold == AI.GOLD_RESERVE
+			and p.w == AI.WOOD_RESERVE, "legal plot and price for " + Works.NAMES[kind])
+		g.s.t += 100
+	check(g.invalid == 0, "new buildings use normal host prices and spacing")
+
+
+func commerce_cards():
+	var picked := [0, 0, 0]
+	for source in 3:
+		for value in range(1, 13):
+			var g = Game.new(value)
+			g.planner._setup(g)
+			if source == 1:
+				var plot = Works.suggest(g, 0, g.capital(0), Works.MARKET)
+				if not check(plot.is_finite() and g.work(0, Works.MARKET, plot), "market for draft"):
+					return
+				g.s.t = g.s.works[0].end
+			elif source == 2:
+				g.s.fleet.append({"f": 0, "trade": true, "hp": 4})
+			var p = g.s.f[0]
+			p.hand = [0, 3, 12]
+			g.planner._draft(g, 0, AI.PIONEER)
+			picked[source] += p.cards[12]
+	check(picked[0] > 0 and picked[0] < picked[1] and picked[1] == picked[2], "trade follows active commerce")
+
+
+func campaign_cards():
+	var world := World.new()
+	var tiles := World.make_tiles("islands", 623, 55)
+	if not check(world.configure("islands", 623, "", tiles, [], 6, 2), "island campaign"):
+		return
+	var g := Game.new(623, world)
+	g.planner._setup(g)
+	g.s.beacon = false
+	g.s.t = 900
+	var p: Dictionary = g.s.f[0]
+	for i in g.s.who.size():
+		if i != Game.BEACON and g.s.who[i] < 0:
+			g.s.who[i] = 0
+	p.hand = [0, 3, 6]
+	g.planner._draft(g, 0, AI.WARDEN)
+	check(not p.hand and p.choices == 1 and p.pin == -1, "no free logistics card on a long campaign")
+	# A stronger travel bonus earned earlier is still available to pin.
+	var fast := 96
+	for id in [fast, 11]:
+		p.hand = [id, 1, 7]
+		check(g.act(0, Game.PICK, id, p.draft), "choose existing travel card")
+	p.hand = [0, 3, 6]
+	g.planner._draft(g, 0, AI.WARDEN)
+	check(p.pin == fast and p.choices == 4 and not p.hand,
+		"prepare the next crossing by pinning the strongest owned travel card")
+	var before: int = p.cards[fast]
+	g.draw(0)
+	check(fast in p.hand, "normal draw honours the pin")
+	g.planner._draft(g, 0, AI.WARDEN)
+	check(p.cards[fast] == before + 1 and p.choices == 5 and not p.hand,
+		"the next copy still costs a full draft")
+
+
+func vacant_beacon():
+	var g := Game.new(920)
+	g.s.beacon = true
+	g.planner._setup(g)
+	var m = g.planner._memory[0]
+	m.holder = -1
+	m.respond_at = g.cumulative_at - 10
+	g.s.t = m.respond_at + g.HOLD - 1
+	check(not g.planner._open_route(g, m), "a brief supply interruption does not change the strategy")
+	g.s.t += 1
+	check(g.planner._open_route(g, m), "a long vacancy warrants another approach")
+	m.holder = 1
+	check(not g.planner._open_route(g, m), "a new holder redirects the campaign immediately")
+	m.holder = -1
+	g.s.beacon = false
+	check(not g.planner._open_route(g, m), "an inactive Beacon never attracts a campaign")
+
+
+func fleet_orders():
+	var g = Game.new(772)
+	g.planner._setup(g)
+	var p = g.s.f[0]
+	var trader := {"f": 1, "trade": true, "hp": 4, "hull": 4}
+	var ship := {"f": 0, "trade": false, "hp": 8, "hull": 8}
+	g.s.fleet = [ship, trader]
+	g.planner._admiralty(g, 0, AI.PILOT)
+	check(p.naval == AI.Fleet.RAID, "a pilot sees an exposed merchant")
+	g.s.truce[g.edge(0, 1)] = 300
+	g.planner._admiralty(g, 0, AI.PILOT)
+	check(p.naval == AI.Fleet.PATROL, "a truce ends the raid")
+	g.s.truce.clear()
+	g.s.fleet.append({"f": 0, "trade": true, "hp": 3, "hull": 4})
+	g.planner._admiralty(g, 0, AI.PILOT)
+	check(p.naval == AI.Fleet.ESCORT, "an endangered convoy takes priority")
+
+
+func keep_deadline():
+	var g = Game.new(614)
+	g.planner._setup(g)
+	var home: int = g.capital(0)
+	var p = g.s.f[0]
+	var m = g.planner._memory[0]
+	p.w = 42
+	p.g = 16
+	var spot := Works.suggest(g, 0, home, Works.FORT)
+	if not check(spot.is_finite() and g.work(0, Works.FORT, spot), "fort for tier III"):
+		return
+	g.s.t = g.s.works[0].end
+	check(Works.upgrade(g, 0, 0), "tier II funded")
+	g.s.t = g.s.works[0].upgrade_end
+	var job := {"b": home, "end": g.s.t + Works.KEEP_TIME - 1}
+	var battle := {"wins": true, "gap": 1}
+	check(not g.planner._upgrade_in_time(g, 0, m, job, battle), "a late upgrade cannot hold this town")
+	job.end += 1
+	p.gold = Works.KEEP_GOLD + AI.GOLD_RESERVE - 1
+	check(not g.planner._upgrade_in_time(g, 0, m, job, battle), "keep needs its full gold budget")
+	p.gold += 1
+	check(g.planner._upgrade_in_time(g, 0, m, job, battle)
+		and g.s.works[0].keep_end == job.end and p.gold == AI.GOLD_RESERVE,
+		"a timely keep adds the decisive point")
 
 
 func match_check(scale: int, seats: int, kind: String, value: int, beacon: bool = false):
@@ -376,7 +530,7 @@ func match_check(scale: int, seats: int, kind: String, value: int, beacon: bool 
 		" falls=", falls, " sieges=", sieges, " winner=", g.s.winner,
 		" t=", g.s.t, " ms=", Time.get_ticks_msec() - start, " works=", g.orders.slice(1),
 		" work_us=", g.planner.work_us, " ", g.s.reason)
-	check(g.invalid == 0 and g.orders.reduce(func(a, b): return a + b) == g.s.works.size(),
+	check(g.invalid == 0 and Array(g.orders).reduce(func(a, b): return a + b) == g.s.works.size(),
 		"legal orders, price, reserve and cadence")
 	check(not g.s.works.is_empty(), "world construction during a full match")
 	if beacon and g.s.reason == "event.beacon_held":
@@ -401,11 +555,19 @@ func _initialize():
 	privacy()
 	coastal_projects()
 	budget()
+	specialities()
+	commerce_cards()
+	campaign_cards()
+	vacant_beacon()
+	fleet_orders()
+	keep_deadline()
 	var conquest := "--conquest" in OS.get_cmdline_user_args()
 	var works := "--works" in OS.get_cmdline_user_args()
 	if conquest:
 		for seed_value in [42, 623, 12071]:
 			match_check(3, 2, "random", seed_value)
+		for seed_value in [623, 1229]:
+			match_check(9, 16, "islands", seed_value)
 		for kind in ["islands", "wall"]:
 			match_check(9, 8, kind, 12071)
 	if conquest or works:

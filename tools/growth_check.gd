@@ -72,7 +72,13 @@ func autonomous():
 	check(home.n == 22 and town.n == 13, "population limits")
 	check(s.build[1] == 2 and s.build[2] == 1 and s.build[3] == 3, "woodland, field, border")
 	check(s.build[6] == 2 and s.build[11] == 2, "truce keeps trade open")
+	# Compare with equal storage pressure. Diverted supplies are not destroyed.
+	var stock := [p.g, p.w]
+	p.g = 0
+	p.w = 0
 	check(g.income(0)[0] > income[0] and g.income(0)[1] > income[1], "productive buildings")
+	p.g = stock[0]
+	p.w = stock[1]
 	check(g.defence(3) > defence, "outpost protects the border")
 	var surplus := 0
 	for i in [0, 1, 2, 3]:
@@ -80,7 +86,7 @@ func autonomous():
 		check(v.auto_build > 0 and v.auto_build == s.build[i], "builders at %d" % i)
 		check(v.received[0] + v.received[1] == v.saved, "lifetime deliveries at %d" % i)
 		surplus += v.saved - v.prosper - Hearth.BUILD_COST
-	check(p.g + p.w == surplus, "all local costs paid exactly once")
+	check(p.g + p.w + p.civic == surplus, "all local costs paid exactly once")
 	print("Autonomous stages ", seen, " capital ", home.n, " residents, local surplus ", surplus)
 
 
@@ -180,7 +186,7 @@ func populated():
 		spent += v.prosper + Hearth.BUILD_COST
 		supplies += v.saved
 	for p in g.s.f:
-		surplus += p.g + p.w
+		surplus += p.g + p.w + p.civic
 	check(people == 7164 and supplies == spent + surplus, "world population and supplies balance")
 	print("Populated world ", types, " people ", people, " local ", spent, " surplus ", surplus)
 

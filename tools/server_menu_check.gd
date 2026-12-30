@@ -4,6 +4,17 @@ extends SceneTree
 const L = preload("res://i18n/catalog.gd")
 
 
+class Overlay extends "res://steam_bridge.gd":
+	var invited := ""
+
+	func can_invite() -> bool:
+		return true
+
+	func invite(code: String) -> bool:
+		invited = code
+		return true
+
+
 class Screen extends "res://main.gd":
 	var captions := []
 
@@ -52,8 +63,8 @@ func frame():
 		check(app.hit(button[0].get_center()) == button[1], "unreachable " + button[1])
 		for j in i:
 			check(not button[0].intersects(app.buttons[j][0]), "overlap " + button[1])
-	check(has("esc"), "back")
-	check(not app.captions.any(func(s): return s.begins_with("servers.")), "untranslated label")
+	check(has("esc") or has("remove_cancel"), "back")
+	check(not app.captions.any(func(s): return s.begins_with("servers.") or s.begins_with("deployment.")), "untranslated label")
 
 
 func browser():
@@ -112,6 +123,13 @@ func lobby():
 	net.mode = net.HOST
 	net.player_limit = 16
 	net.humans = 1
+	net.deployment = net.Deployment.new()
+	net.deployment.setup(app.room.spots, app.room.plan.pick(16), 9, app.room.tiles)
+	net.reservations = PackedInt32Array([-1])
+	net.member_names = PackedStringArray(["Server"])
+	net.member_colors = PackedInt32Array([15])
+	net.member_flags = ["030e".repeat(120).hex_decode()]
+	net._seats = {1: 0}
 	net.team_mode = app.Game.TWO_TEAMS
 	net.map_scale = 9
 	net.map_kind = "random"
@@ -123,12 +141,45 @@ func lobby():
 	d.public_room = false
 	d.code = "Q8ABX4N2"
 	await frame()
-	check(has("invite") and not has("begin"), "wait for guests")
+	check(has("invite") and has("begin") and has("deploy_15"), "start even before guests arrive")
 	check("Q8AB-X4N2" in app.captions and "IP" not in app.captions, "code format")
 	check(d.invitation(app) in app.captions, "visible code matches invitation")
+	check(not has("steam_invite"), "no Steam button without an overlay")
+	var standard = app.steam
+	var overlay := Overlay.new()
+	app.steam = overlay
+	await frame()
+	check(has("invite") and has("steam_invite") and L.t("deployment.copy") in app.captions,
+		"separate ID and Steam buttons")
+	app.menu.handle("steam_invite")
+	check(overlay.invited == d.code, "only the raw room ID goes to Steam")
+	net.entry_locked = true
+	overlay.invited = ""
+	await frame()
+	app.menu.handle("steam_invite")
+	check(not has("invite") and not has("steam_invite") and not overlay.invited, "no invitation when locked")
+	net.entry_locked = false
+	app.steam = standard
 	d._copied_until = Time.get_ticks_msec() + 5000
 	net.humans = 16
+	for i in range(1, 16):
+		net.reservations.append(i)
+		net.member_names.append("WW".repeat(8))
+		net.member_colors.append(i - 1)
+		net.member_flags.append(PackedByteArray() if i % 2 else "030f".repeat(120).hex_decode())
+		net._seats[i + 1] = i
 	await frame()
+	check(has("roster_next") and not has("roster_prev"), "first six players")
+	app.menu.handle("roster_next")
+	app.menu.handle("roster_next")
+	await frame()
+	check(has("roster_prev") and not has("roster_next") and has("remove_16"), "all players reachable")
+	app.menu.handle("remove_16")
+	await frame()
+	check(has("remove_cancel") and has("remove_yes") and not has("begin"), "moderation confirmation")
+	app.menu.handle("esc")
+	await frame()
+	check(app.page == "lobby" and has("begin"), "back from removal keeps the host connected")
 	check(has("begin") and L.t("servers.copied") in app.captions, "ready and copied")
 	d._copied_until = 0
 	net.preparing = true

@@ -3,9 +3,10 @@ extends RefCounted
 ## The live session is replaced only after a valid map is ready.
 const Rules = preload("res://match_rules.gd")
 const World = preload("res://maps/world.gd")
-const Atlas = preload("res://ui/atlas.gd")
+const Deployment = preload("res://deployment.gd")
 const Landscape = preload("res://maps/landscape.gd")
 const L = preload("res://i18n/catalog.gd")
+var _ui = preload("res://ui/dialog_layout.gd").new()
 
 var size_scale := Rules.DEFAULT_SCALE
 var kind := "random"
@@ -15,7 +16,8 @@ var density := 55
 var tiles := PackedByteArray()
 var spots := []
 var capitals := []
-var _preview: ImageTexture
+var deployment = Deployment.new()
+var solo_site := -1
 var beacon := false
 var team_choice := 0
 const MODES := ["teams.ffa", "teams.two", "teams.coop"]
@@ -68,17 +70,20 @@ func select(
 	places: Array = [],
 	planned = null
 ):
+	if kind != key or seed_value != map_seed or tiles != canvas:
+		solo_site = -1
 	kind = key
 	seed_value = map_seed
 	density = amount
 	label = title
 	tiles = canvas.duplicate()
 	_layouts.clear()
-	_preview = ImageTexture.create_from_image(Atlas.terrain_image(tiles))
 	_resize(new_scale, places, planned)
 
 
 func _resize(new_scale: int, places: Array = [], planned = null):
+	if size_scale != new_scale:
+		solo_site = -1
 	size_scale = new_scale
 	var limit := Rules.capacity(size_scale)
 	players = clampi(_preferred_players, 2, limit)
@@ -106,6 +111,10 @@ func team_mode() -> int:
 
 func _starts():
 	capitals = plan.pick(total())
+	if not online and solo_site not in capitals:
+		solo_site = -1
+	var classic := kind == "classic" and size_scale == 1
+	deployment.setup(spots, capitals, size_scale, PackedByteArray() if classic else tiles)
 	_failure = "" if capitals.size() == total() else "atlas.need_land"
 
 
@@ -117,6 +126,14 @@ func open(app, hosting: bool):
 
 func handle(app, key: String):
 	var maximum := Rules.capacity(size_scale)
+	if not online and key.begins_with("deploy_"):
+		if key == "deploy_auto":
+			solo_site = -1
+		elif key.substr(7).is_valid_int():
+			var slot := int(key.substr(7))
+			if slot >= 0 and slot < capitals.size():
+				solo_site = capitals[slot]
+		return
 	if key.begins_with("world_size_"):
 		var value := int(key.trim_prefix("world_size_"))
 		if value in Rules.SCALES and value != size_scale:
@@ -260,6 +277,10 @@ func _finish(app, result):
 
 
 func _start(app, world, ready_image):
+	# A cached world may have been deployed differently in its last match.
+	# Restore the balanced order before another host exports it.
+	var slot := capitals.find(solo_site)
+	world.capitals = capitals.duplicate() if online or slot < 0 else Deployment.arranged(capitals, PackedInt32Array([slot]))
 	app.chosen_world = world
 	_last_key = _draft_key
 	_last_world = weakref(world)
@@ -280,115 +301,120 @@ func _start(app, world, ready_image):
 
 
 func _stepper(a, x, y, key, title, count, minimum, maximum):
-	a.text_at(x, y + 30, title, 19, a.BONE, a.bold, 0, 214)
-	a.btn(Rect2(x + 222, y, 46, 46), key + "_less", "−", false, 23, count <= minimum)
-	a.center(x + 299, y + 31, str(count), 23, a.BONE, a.bold)
-	a.btn(Rect2(x + 329, y, 46, 46), key + "_more", "+", false, 22, count >= maximum)
+	_ui.text_at(x, y + 31, title, 19, a.BONE, a.bold, 0, 260)
+	_ui.btn(Rect2(x + 272, y, 49, 47), key + "_less", "−", false, 24, count <= minimum)
+	_ui.center(x + 354, y + 32, str(count), 23, a.BONE, a.bold)
+	_ui.btn(Rect2(x + 387, y, 49, 47), key + "_more", "+", false, 24, count >= maximum)
+
+
+# One bright primary action. Selected rules use a quieter, inset tint so that
+# players can see both the current setup and the next step at a glance.
+func _choice(a, rect: Rect2, key: String, title: String, selected: bool, disabled := false):
+	var hover: bool = _ui.target(rect, "block" if disabled else key) and not disabled
+	var fill := Color("253d41") if hover else Color("13282f")
+	var tone: Color = a.DIM if disabled else a.BONE if hover else a.LOW
+	if selected:
+		fill = Color("384239") if not hover else Color("4c513c")
+		tone = a.GOLD
+	_ui.panel(rect, fill, a.GOLD if selected or hover else a.LINE, 4, false)
+	_ui.center(rect.get_center().x, rect.get_center().y + 6, title, 18, tone, a.bold, rect.size.x - 12)
 
 
 func draw(a):
-	var frame = Rect2(((a.size - Vector2(962, 706)) * .5).round(), Vector2(962, 706))
-	var x = frame.position.x
-	var y = frame.position.y
+	var frame: Rect2 = _ui.fit(a, Vector2(1036, 636))
+	var x := frame.position.x + 34
+	var y := frame.position.y
+	var rx := frame.end.x - 470
+	var end := frame.end.x - 34
 	a.draw_rect(Rect2(Vector2.ZERO, a.size), Color("06141c9c"))
-	a.panel(frame, a.INK, a.LINE, 10)
-	a.text_at(x + 34, y + 55, L.t("menu.multiplayer" if online else "room.solo"), 36, a.BONE, a.head, 0, 268)
-	a.profile.draw(a, Rect2(x + 576, y + 20, 282, 44))
-	a.btn(Rect2(x + 879, y + 20, 48, 44), "esc", "×", false, 25)
-	a.draw_line(frame.position + Vector2(31, 82), frame.position + Vector2(930, 82), a.LINE)
-	var preview = Rect2(x + 35, y + 111, 476, 272)
-	var hover = a.target(preview, "atlas")
-	a.panel(preview.grow(4), a.DARK, a.GOLD if hover else a.LINE, 4, false)
-	if kind == "classic" and size_scale == 1:
-		a.draw_texture_rect_region(preload("res://art/basin.png"), preview, Rect2(150, 150, 840, 480))
-	else:
-		a.draw_texture_rect(_preview, preview, false)
-	Atlas.draw_starts(a, preview, spots, capitals, size_scale, 7)
-	a.text_at(x + 34, y + 426, map_title(), 25, a.GOLD, a.head, 0, 314)
-	a.btn(Rect2(x + 349, y + 397, 164, 46), "atlas", L.t("room.change_map"), false, 17)
-	var rx = x + 551
-	var limit := Rules.capacity(size_scale)
-	a.text_at(rx, y + 127, L.t("room.size"), 21, a.BONE, a.bold)
+	_ui.panel(frame, a.INK, a.LINE, 10)
+	_ui.text_at(x, y + 56, L.t("deployment.new" if online else "room.solo"), 35, a.BONE, a.head, 0, 322)
+	a.profile.draw(a, _ui.box(Rect2(end - 364, y + 19, 232, 46)), false, _ui.scale)
+	_ui.btn(Rect2(end - 114, y + 19, 114, 46), "esc", L.t("menu.back"), false, 18)
+	_ui.draw_line(Vector2(x, y + 84), Vector2(end, y + 84), a.LINE)
+	# Map and size stay together. A solo click moves your actual starting
+	# capital. Online players pick their own homeland in the shared lobby.
+	var preview := Rect2(x, y + 171, 490, 280)
+	_ui.text_at(x, y + 137, _ui.fit_name(map_title(), a.head, 25, 296), 25, a.BONE, a.head, 0, 296)
+	_ui.btn(Rect2(x + 306, y + 105, 184, 46), "atlas", L.t("room.change_map"), false, 18)
+	var picks := PackedInt32Array([capitals.find(solo_site)])
+	var color = a.options.get("color", -1)
+	var index: int = color if color is int and color >= 0 and color < Deployment.Heraldry.COUNT else 0
+	deployment.draw_map(_ui, preview, beacon, picks, -1 if online else 0, not online, PackedInt32Array([index]))
+	if online:
+		_ui.target(preview, "atlas")
+	var selection := L.t("room.sites") % Rules.towns(size_scale)
+	var helper := L.t("deployment.online_hint" if online else "room.size")
+	_ui.text_at(x, y + 484, helper, 17, a.LOW if online else a.BONE, a.body if online else a.bold, 0, 310)
+	_ui.text_at(x + 490, y + 484, selection, 17, a.LOW, a.body, 2, 172)
 	for j in Rules.SCALES.size():
 		var value = Rules.SCALES[j]
-		var b = Rect2(rx + (j % 2) * 192, y + 147 + (j / 2) * 58, 183, 50)
-		a.btn(
-			b,
-			"world_size_" + str(value),
-			L.t(Rules.NAMES[value]) + "  ·  " + str(Rules.towns(value)),
-			size_scale == value,
-			17
-		)
-	a.text_at(rx, y + 282, L.t("room.limit") % [Rules.towns(size_scale), limit], 16, a.LOW, a.body, 0, 377)
+		var b := Rect2(x + j * 124, y + 497, 118, 44)
+		_choice(a, b, "world_size_" + str(value), L.t(Rules.NAMES[value]), size_scale == value)
+
+	var limit := Rules.capacity(size_scale)
 	if online:
-		_stepper(a, rx, y + 313, "players", L.t("room.people"), players, 2, limit - bots)
-		_stepper(a, rx, y + 385, "bots", L.t("room.bots"), bots, 0, limit - players)
+		_stepper(a, rx, y + 105, "players", L.t("room.people"), players, 2, limit - bots)
+		_stepper(a, rx, y + 165, "bots", L.t("room.bots"), bots, 0, limit - players)
 	else:
-		_stepper(a, rx, y + 321, "bots", L.t("room.opponents"), solo_bots, 1, limit - 1)
-		a.wrap_text(rx, y + 403, L.t("atlas.legend" if beacon else "room.solo_detail"), 372, 17, a.LOW, 22)
-	a.draw_line(frame.position + Vector2(31, 456), frame.position + Vector2(930, 456), a.LINE)
-	a.text_at(x + 35, y + 499, L.t("room.goal"), 19, a.BONE, a.bold, 0, 116)
-	a.btn(Rect2(x + 158, y + 469, 202, 45), "goal_capitals", L.t("room.capitals"), not beacon, 17)
-	a.btn(Rect2(x + 371, y + 469, 143, 45), "goal_beacon", L.t("hud.beacon"), beacon, 17)
+		_stepper(a, rx, y + 105, "bots", L.t("room.opponents"), solo_bots, 1, limit - 1)
+		_ui.wrap_text(rx, y + 189, L.t("deployment.solo_hint"), 432, 18, a.LOW, 23)
 	var mode := team_mode()
-	var goal := "room.beacon_hint" if beacon else "teams.capital_hint" if mode else "room.capital_hint"
-	a.wrap_text(rx, y + 485, L.t(goal), 374, 16, a.LOW, 21)
-	a.text_at(x + 35, y + 566, L.t("teams.format"), 19, a.BONE, a.bold, 0, 116)
-	for n in (3 if online else 2):
-		var slot := 171 if online else 201
+	_ui.draw_line(Vector2(rx, y + 237), Vector2(end, y + 237), a.LINE)
+	_ui.text_at(rx, y + 274, L.t("teams.format"), 19, a.BONE, a.bold)
+	var summary := L.t("deployment.total") % [total(), limit]
+	if mode == 1:
+		summary = L.t("deployment.split") % [ceili(total() * .5), floori(total() * .5)]
+	elif mode == 2:
+		summary = L.t("deployment.split") % [players, bots]
+	_ui.text_at(end, y + 274, summary, 17, a.LOW, a.body, 2, 230)
+	var steps := [0, 164, 304, 444] if online else [0, 222, 444]
+	for n in steps.size() - 1:
 		var disabled := n > 0 and (total() <= 2 or (n == 2 and bots == 0))
-		a.btn(Rect2(x + 158 + n * slot, y + 536, slot - 9, 45),
-			"team_" + str(n), L.t(MODES[n]), n == mode, 17, disabled)
-	var note := L.t("teams.desc2" if mode == 2 else "teams.desc0")
-	if total() == 2:
-		note = L.t("teams.duel")
-	elif mode == 1:
-		note = L.t("teams.split") % [ceili(total() * .5), floori(total() * .5)]
-	var info_x: float = x + 680 if online else x + 585
-	a.wrap_text(info_x, y + 550, note, x + 926 - info_x, 16, a.LOW, 21)
-	a.draw_line(frame.position + Vector2(31, 596), frame.position + Vector2(930, 596), a.LINE)
-	a.draw_line(frame.position + Vector2(31, 528), frame.position + Vector2(930, 528), a.LINE)
+		_choice(a, Rect2(rx + steps[n], y + 290, steps[n + 1] - steps[n] - 8, 47),
+			"team_" + str(n), L.t(MODES[n]), n == mode, disabled)
+	_ui.text_at(rx, y + 389, L.t("room.goal"), 19, a.BONE, a.bold)
+	_choice(a, Rect2(rx, y + 405, 256, 47), "goal_capitals", L.t("room.capitals"), not beacon)
+	_choice(a, Rect2(rx + 264, y + 405, 172, 47), "goal_beacon", L.t("hud.beacon"), beacon)
+	var goal := "room.beacon_hint" if beacon else "teams.capital_hint" if mode else "room.capital_hint"
+	_ui.wrap_text(rx, y + 490, L.t(goal), 432, 18, a.LOW, 23)
+
+	_ui.draw_line(Vector2(x, y + 557), Vector2(end, y + 557), a.LINE)
 	if _failure:
-		a.wrap_text(x + 35, y + 638, L.t(_failure), 498, 17, a.RED, 21)
+		_ui.wrap_text(x, y + 594, L.t(_failure), 490, 17, a.RED, 21)
 	elif online:
 		var d = a.directory
 		if d.configured:
-			a.btn(Rect2(x + 34, y + 621, 153, 55), "public", L.t("directory.share"), d.online and d.public_room, 17)
-			a.btn(Rect2(x + 197, y + 621, 162, 55), "private", L.t("directory.secret"), d.online and not d.public_room, 17)
-			a.btn(Rect2(x + 369, y + 621, 144, 55), "direct", L.t("directory.direct"), not d.online, 17)
+			_choice(a, Rect2(x, y + 572, 154, 47), "public", L.t("directory.share"), d.online and d.public_room)
+			_choice(a, Rect2(x + 162, y + 572, 182, 47), "private", L.t("directory.secret"), d.online and not d.public_room)
+			_choice(a, Rect2(x + 352, y + 572, 138, 47), "direct", L.t("directory.direct"), not d.online)
 		else:
-			a.btn(Rect2(x + 34, y + 621, 164, 55), "esc", L.t("menu.back"), false, 17)
-			a.center(x + 363, y + 654, L.t("directory.direct"), 17, a.LOW, a.body, 293)
+			_ui.text_at(x, y + 601, L.t("deployment.lan"), 18, a.LOW, a.body, 0, 490)
 	else:
-		a.btn(Rect2(x + 33, y + 621, 164, 55), "esc", L.t("menu.back"), false, 18)
+		var slot := picks[0]
+		_ui.text_at(x, y + 601, L.t("deployment.yours") % (maxi(0, slot) + 1), 19, a.GOLD, a.bold, 0, 317)
+		_ui.btn(Rect2(x + 331, y + 572, 159, 47), "deploy_auto", L.t("deployment.auto"), false, 17, slot < 0)
 	var finishing := worker != null and (not _cancelled or _draft_key != _key())
-	var caption := (
-		L.t("room.cancelling") if finishing else L.t("menu.host_a_lobby" if online else "menu.start_match")
-	)
-	a.btn(
-		Rect2(rx, y + 621, 375, 55),
-		"host" if online else "play_solo",
-		caption,
-		true,
-		21,
-		not _failure.is_empty() or finishing
-	)
+	var caption := L.t("room.cancelling" if finishing else "menu.host_a_lobby" if online else "menu.start_match")
+	_ui.btn(Rect2(rx, y + 570, 436, 51), "host" if online else "play_solo", caption,
+		true, 21, not _failure.is_empty() or finishing)
 
 
 func loading(a):
+	_ui.fit(a, Vector2(520, 226))
 	var p = a.size * .5
 	a.draw_rect(Rect2(Vector2.ZERO, a.size), Color("03151acd"))
-	a.panel(Rect2(p - Vector2(260, 113), Vector2(520, 226)), a.INK, a.LINE, 8)
-	a.center(p.x, p.y - 55, L.t("room.loading"), 30, a.BONE, a.head, 460)
-	a.center(
+	_ui.panel(Rect2(p - Vector2(260, 113), Vector2(520, 226)), a.INK, a.LINE, 8)
+	_ui.center(p.x, p.y - 55, L.t("room.loading"), 30, a.BONE, a.head, 460)
+	_ui.center(
 		p.x,
 		p.y - 9,
-		map_title() + "   ·   " + L.t("room.sites") % Rules.towns(size_scale),
+		_ui.fit_name(map_title(), a.body, 19, 238) + "   ·   " + L.t("room.sites") % Rules.towns(size_scale),
 		19,
 		a.GOLD,
 		a.body,
 		466
 	)
 	for j in 5:
-		a.diamond(p + Vector2((j - 2) * 18, 21), 4, a.GOLD if j == int(a.time * 4) % 5 else a.LINE)
-	a.btn(Rect2(p.x - 75, p.y + 48, 150, 44), "esc", L.t("menu.back"), false, 17)
+		a.diamond(_ui.point(p + Vector2((j - 2) * 18, 21)), 4 * _ui.scale, a.GOLD if j == int(a.time * 4) % 5 else a.LINE)
+	_ui.btn(Rect2(p.x - 75, p.y + 48, 150, 44), "esc", L.t("menu.back"), false, 17)

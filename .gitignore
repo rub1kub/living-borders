@@ -19,6 +19,8 @@ export_credentials.cfg
 *.crt
 /tools/discord/tide-rpc
 /tools/discord/tide-rpc.exe
+/prototype/addons/godotsteam/
+steam_appid.txt
 .env
 .env.*
 

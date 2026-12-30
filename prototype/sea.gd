@@ -2,24 +2,15 @@ extends Node2D
 ## World in native pixel units. UI and labels are drawn on a second, sharp layer.
 const M = preload("res://basin.gd")
 const Game = preload("res://game.gd")
-const INKS = [
-	Color("ffca56"),
-	Color("80c7eb"),
-	Color("f88879"),
-	Color("86deb1"),
-	Color("bb98ff"),
-	Color("ff993d"),
-	Color("50dfda"),
-	Color("f482bd"),
-	Color("cbe85e"),
-	Color("738fff"),
-	Color("e04e5f"),
-	Color("3bc179"),
-	Color("f7edcf"),
-	Color("dd89ff"),
-	Color("c6946b"),
-	Color("a1b6ce")
-]
+const Heraldry = preload("res://heraldry.gd")
+var INKS: Array = Heraldry.PALETTE
+var color_order := PackedInt32Array(range(Heraldry.COUNT))
+var _colors := PackedInt32Array()
+var _flags := []
+var banners: Array[Texture2D] = []
+const Wind = preload("res://weather.gd")
+var _cloth: Array[Texture2D] = []
+var _side := 0
 const ROOF = [0x502c27ff, 0x823728ff, 0xa84429ff, 0xd15b2bff, 0xea803bff, 0xffba66ff]
 # Five rows of five pixels. Each flag keeps a distinct motif when hues look similar.
 const CRESTS = [
@@ -54,6 +45,7 @@ var _plot_revision := -1
 var _match_id := 0
 var parish = preload("res://parish.gd").new()
 var wild = preload("res://wild.gd").new()
+var forest = preload("res://forest.gd").new()
 var day = preload("res://day.gd").new()
 const CLASSIC_TERRAIN = preload("res://art/basin.png")
 const GRID = Vector2i(280, 160)
@@ -76,23 +68,20 @@ var _tiles := PackedByteArray()
 var _reserved := {}
 var _crossings := {}
 var _water_routes := []
-var _wave_blocks := {}
-var _wave_window := Rect2i()
-var moorings = []
+const Surf = preload("res://surf.gd")
+var surf: Surf
+var flotilla = preload("res://fleet_view.gd").new()
 var sprites = {}
 var frontier = preload("res://frontier_view.gd").new()
 var rings = {}
 var crests := []
 var markers := {}
 var masks = []
-var wave = []
+var wave := [] # Visible reflection anchors for Day.
 var paths = {}
 # Classic ferry lanes skirt the little islands. All land roads use Landscape.path_point.
 const LANE_START = 24
 const LANES = [4, -19, -17, 0, 0, -24, 0, -23, -26, 0, 0, 1, 0]
-const MOORINGS = [
-	Vector2(138, 242), Vector2(419, 133), Vector2(774, 245), Vector2(300, 242), Vector2(479, 38)
-]
 var clock = 0.
 var model
 var zoom = 1.
@@ -100,6 +89,28 @@ var factor = 1.
 var focus = Vector2(416, 237)
 var hover = -1
 var active = -1
+
+
+func sync_identity(game):
+	var state: Dictionary = game.s
+	var side := int(Wind.direction(game.map_data.seed))
+	if _colors == state.colors and _flags == state.flags and side == _side:
+		return
+	if _colors != state.colors:
+		color_order = Heraldry.order(state.colors)
+		INKS = Heraldry.inks(state.colors)
+	banners.resize(state.flags.size())
+	_cloth.resize(state.flags.size())
+	for f in state.flags.size():
+		var bytes: PackedByteArray = state.flags[f]
+		var changed: bool = f >= _flags.size() or _flags[f] != bytes
+		if changed:
+			banners[f] = Heraldry.texture(bytes)
+		if changed or side != _side or _colors[f] != state.colors[f] and bytes.is_empty():
+			_cloth[f] = Heraldry.cloth(bytes, INKS[f], CRESTS[f], side)
+	_colors = state.colors.duplicate()
+	_flags = state.flags.duplicate(true)
+	_side = side
 
 
 func setup(w):
@@ -152,43 +163,21 @@ func set_world(data, ready_image: Image = null):
 	districts.set_world(self)
 	active = -1
 	hover = -1
-	wave.clear()
-	_wave_blocks.clear()
-	_wave_window = Rect2i()
 	paths.clear()
 	_reserved.clear()
 	_crossings.clear()
 	_water_routes.clear()
 	moving.clear()
-	moorings = MOORINGS if classic else []
 	for n in edges.size():
 		cache_path(n)
-	var r = RandomNumberGenerator.new()
-	r.seed = 81 if classic else data.seed ^ 81
-	var img = terrain.get_image() if classic else null
 	if not classic:
 		for site in sites:
 			_reserve(Rect2i(Vector2i(site) - Vector2i(27, 24), Vector2i(54, 48)))
-		for i in MOORINGS.size() * world_scale:
-			var berth = find_patch(r, Vector2i(21, 22), false)
-			if berth.is_finite():
-				moorings.append(berth)
-	for i in 1850 * world_scale:
-		var pos = Vector2(
-			r.randi_range(-80, int(world_size.x) + 70), r.randi_range(-45, int(world_size.y) + 45)
-		)
-		if classic:
-			var tone = img.get_pixelv(Vector2i(pos) + Vector2i(150, 150))
-			if not (tone.b > tone.r + .17 and tone.g < .65):
-				continue
-		elif not _clear_patch(Vector2i(pos), Vector2i(7, 5), false):
-			continue
-		var block = Vector2i(pos / BLOCK)
-		if not _wave_blocks.has(block):
-			_wave_blocks[block] = []
-		_wave_blocks[block].append(
-			[pos, r.randf_range(.3, 2.0), r.randf_range(0., 6.28), r.randi_range(1, 5)]
-		)
+	if not surf:
+		surf = Surf.new()
+		add_child(surf)
+	surf.setup(self)
+	forest.setup(self)
 	wild.setup(self)
 	parish.setup(self)
 	day.setup(self)
@@ -511,7 +500,6 @@ func change():
 	overview = detail < .4 or factor < .48
 	if overview and not previously_overview and app.moving < 0:
 		app.selected = -1
-		app.citizen = []
 	var half = app.size * .5 / factor
 	var mid = Vector2(416, 237) if classic else world_size * .5
 	var extent = Vector2(427, 249) if classic else mid + Vector2(42, 60)
@@ -530,30 +518,36 @@ func change():
 	for route in _water_routes:
 		if visible_world.intersects(route.bounds):
 			visible_lanes.append(route)
-	_visible_waves()
 
 
-func _visible_waves():
-	if detail < .55:
-		return
-	var lo := Vector2i(visible_world.position) / BLOCK
-	var hi := Vector2i(visible_world.end) / BLOCK
-	var window := Rect2i(lo, hi - lo + Vector2i.ONE)
-	if window == _wave_window:
-		return
-	_wave_window = window
-	wave.clear()
-	for y in range(lo.y, hi.y + 1):
-		for x in range(lo.x, hi.x + 1):
-			var block := Vector2i(x, y)
-			if _wave_blocks.has(block):
-				wave.append_array(_wave_blocks[block])
+func marker_flag(p: Vector2) -> Rect2:
+	return Rect2(p.round() + Vector2(-25 if _side < 0 else 7, -12), Vector2(18, 14))
+
+
+# Only the standard of a standing capital reaches outside the city hit box.
+# Let the city under the cursor, if there is one, win before trying the cloth.
+func flag_at(p: Vector2) -> int:
+	var g = app.game
+	var q: Vector2 = world(p)
+	for f in g.seats:
+		var i: int = g.capital(f)
+		if g.s.who[i] != f or moving.has(i):
+			continue
+		var center: Vector2 = g.positions[i]
+		if overview:
+			if marker_flag(screen(center)).has_point(p):
+				return i
+		else:
+			var mast := (center - Vector2(3, 53)).round()
+			if Rect2(mast + Vector2(-22 if _side < 0 else -1, -3), Vector2(23, 19)).has_point(q):
+				return i
+	return -1
 
 
 func at(p):
 	var q = world(p)
 	var best = -1
-	var score = maxf(23, 42 / factor) ** 2
+	var score = maxf(29, 42 / factor) ** 2
 	for i in visible_sites:
 		if i == Game.BEACON and not app.game.s.beacon:
 			continue
@@ -574,17 +568,12 @@ func line(a, b, col, w = 1.):
 	draw_line(a.round(), b.round(), col, w)
 
 
-func dash(a, b, col, density = 6):
-	var dist = a.distance_to(b)
-	for j in range(0, int(dist) - 2, density):
-		var pt = a.lerp(b, float(j) / dist)
-		line(pt, pt + (b - a).normalized() * 2, col)
-
-
 func sprite(k, pos, tint = Color.WHITE, left := false):
 	var tex: Texture2D = sprites[k]
 	var origin: Vector2 = (pos - Vector2(floor(tex.get_width() * .5), tex.get_height())).round()
-	if left:
+	if k == "cart":
+		forest.draw(tex, origin, roundi(pos.y), left)
+	elif left:
 		draw_texture_rect(tex, Rect2(origin, Vector2(-tex.get_width(), tex.get_height())), false, tint)
 	else:
 		draw_texture(tex, origin, tint)
@@ -596,23 +585,31 @@ func shade(p, w):
 	line(p + Vector2(1 - w, 1), p + Vector2(w + 1, 1), c)
 
 
+func _fly(tip: Vector2, world_pos: Vector2, f: int, size: float):
+	if f < 0 or f >= _cloth.size():
+		return
+	var gust := absf(Wind.wind(clock, map_data.seed, world_pos))
+	var phase: float = clock * 3.65 + gust * .75 - _side * world_pos.x * .025 - world_pos.y * .017
+	var step := floori(fposmod(phase, TAU) * Heraldry.FRAMES / TAU) % Heraldry.FRAMES
+	var frame := Vector2(Heraldry.FRAME)
+	var top := tip + Vector2(0. if _side > 0 else -frame.x, -3.) * size
+	draw_texture_rect_region(_cloth[f], Rect2(top, frame * size), Rect2(frame.x * step, 0., frame.x, frame.y))
+
+
 func flag(p, team, long_flag):
-	var col = INKS[team]
-	var height = 15 if long_flag else 11
-	var tip = p - Vector2(0, height)
+	var tip: Vector2 = (p - Vector2(0, 15 if long_flag else 11)).round()
 	line(p, tip, DARKEST, 2)
 	line(p + Vector2.LEFT, tip + Vector2.LEFT, Color("b79963"))
 	draw_rect(Rect2(tip - Vector2(1, 2), Vector2(2, 2)), WHITE)
-	var length = 14 if long_flag else 9
-	for x in range(1, length + 1):
-		var a = Vector2(x, round(sin(x * .48 - clock * 3.) * x * .085))
-		var h = (8 if long_flag else 6) - maxi(0, x - length + 3)
-		line(tip + a, tip + a + Vector2(0, h), col.darkened(.53), 1)
-		line(tip + a, tip + a + Vector2(0, h - 2), col * (.84 + .12 * sin(x * .5 - clock * 3)), 1)
-		if x < length - 3:
-			line(tip + a, tip + a, col.lightened(.28))
-	if long_flag:
-		draw_texture(crests[team], (tip + Vector2(4, 1)).round())
+	_fly(tip, p, team, 1. if long_flag else .6)
+	draw_rect(Rect2(tip - Vector2(1, 0), Vector2(1, 12 if long_flag else 7)), INKS[team])
+
+
+func roof_flag(p: Vector2, f: int, height := 8, lift := 0):
+	var tip := p - Vector2(0, height + lift)
+	draw_rect(Rect2(tip + Vector2(-.5, -1), Vector2(1, height + lift + 2)), DARKEST)
+	_fly(tip, p, f, height / 19.)
+	draw_rect(Rect2(tip + Vector2(-.5, -1), Vector2(1, 1)), INKS[f])
 
 
 func smoke(p):
@@ -625,16 +622,24 @@ func smoke(p):
 
 func building(i, f, p):
 	var home = i == model.capital(f)
-	var key = str(f)
+	var key = str(color_order[f])
 	shade(p, 20 if home else 13)
 	if detail < .62:
 		sprite(("keep" if home else "town") + key, p)
 		flag(p - (Vector2(3, 38) if home else Vector2(7, 22)), f, home)
 		return
 	var quiet: bool = model.s.villages[i].alert < 0
+	var b = model.s.build[i]
+	var job = model.job_at(i)
 	if home:
 		for pos in [Vector2(-23, -6), Vector2(24, -5), Vector2(-17, 4), Vector2(17, 5)]:
 			sprite("house" + key, p + pos)
+		if detail >= 1.2:
+			var annex: int = job.opt if job and job.kind == Game.BUILD else b
+			if _side < 0:
+				roof_flag(p + Vector2(-26, -18), f)
+			elif annex != 1:  # Keep the right wing clear of rotating sails.
+				roof_flag(p + (Vector2(31, -20) if annex == 3 else Vector2(27, -17)), f)
 		sprite("keep" + key, p)
 		flag(p - Vector2(3, 38), f, true)
 		if quiet:
@@ -646,8 +651,6 @@ func building(i, f, p):
 		flag(p - Vector2(7, 22), f, false)
 		if quiet:
 			smoke(p + Vector2(6, -17))
-	var b = model.s.build[i]
-	var job = model.job_at(i)
 	if job and job.kind == Game.BUILD:
 		var site: Vector2 = p + Vector2(31 if home else 17, 2)
 		if parish.solid(self, i, site):
@@ -742,7 +745,7 @@ func walking_town(p, j, u):
 		draw_rect(Rect2(knee.round() - Vector2(1, 1), Vector2(3, 3)), Color("f6cf7b"))
 		line(foot - Vector2(2, 0), foot + Vector2(3, 0), DARKEST, 2)
 	line(deck - Vector2(13, 0), deck + Vector2(13, 0), Color("3f3025"), 3)
-	sprite("town" + str(j.f), deck)
+	sprite("town" + str(color_order[j.f]), deck)
 	flag(deck - Vector2(7, 22), j.f, false)
 
 
@@ -843,18 +846,20 @@ func _shuttle(i: int, home: int):
 	sprite("boat" if afloat else "cart", q, Color.WHITE, _faces_left(r, start, u))
 
 
-func _moored_boat(a: Vector2):
-	var t: float = app.now()
-	var phase := fposmod(t * .19 + a.x, TAU)
-	var q := a + Vector2(cos(phase) * 9, sin(t * 2 + a.y))
-	line(q - Vector2(9, 0), q + Vector2(10, 0), Color("acd8ce90"))
-	sprite("boat", q, Color.WHITE, phase < PI)
-
-
 func _draw_overview(s):
 	# Screen-sized silhouettes remain legible even on a 7,560-pixel map.
 	# Draw the objectives last so a neighbouring town cannot hide a capital.
 	draw_set_transform(Vector2.ZERO, 0., Vector2.ONE)
+	# At the widest zoom a neighbour can be as little as ten pixels away.
+	# Paint all cloth first so no flag can cover another city's marker.
+	for f in model.seats:
+		var i: int = model.capital(f)
+		if s.who[i] != f or not visible_world.has_point(sites[i]):
+			continue
+		var mast: Vector2 = screen(sites[i]).round() + Vector2(_side * 8, -10)
+		draw_rect(Rect2(mast - Vector2(1, 1), Vector2(2, 13)), DARKEST)
+		draw_rect(Rect2(mast - Vector2(0, 1), Vector2(1, 12)), INKS[f])
+		_fly(mast, sites[i], f, .75)
 	for i in visible_sites:
 		var f = s.who[i]
 		if i == Game.BEACON or moving.has(i) or i == model.capital(f):
@@ -871,7 +876,7 @@ func _draw_overview(s):
 
 
 func _draw_marker(i: int, f: int, kind: int) -> void:
-	var tex: Texture2D = markers[f][kind]
+	var tex: Texture2D = markers[color_order[f] if f >= 0 else f][kind]
 	var pos: Vector2 = screen(sites[i])
 	var size := tex.get_size()
 	var rect := Rect2((pos - size * .5).round(), size)
@@ -917,16 +922,12 @@ func _draw():
 	var origin_px = (app.size * .5 - focus * factor).round()
 	frontier.position = origin_px
 	frontier.scale = Vector2.ONE * factor
-	frontier.sync(model, app.claim_preview, zoom)
+	app.layers.sync(self)
+	frontier.sync(model, battle.preview(self), zoom)
 	draw_set_transform(origin_px, 0., Vector2.ONE * factor)
-	for w in wave if detail >= .55 and not overview else []:
-		if not visible_world.has_point(w[0]):
-			continue
-		var phase = w[2] + t * w[1]
-		var light = sin(phase)
-		if light > .12:
-			var q = w[0] + Vector2(sin(phase * .8) * 2, cos(.9 * phase))
-			line(q, q + Vector2(w[3], 0), Color(.62, .83, .76, light * (.36 - .0025 * app.options.soft)))
+	surf.sync(self, origin_px)
+	forest.begin(self)
+	day.ground(self)
 	if app.options.life and detail >= .6 and not overview:
 		wild.paint(self)
 	parish.begin(self)
@@ -941,17 +942,14 @@ func _draw():
 		track(path, path.from, Color("fff0c2bf") if emph else Color("ebf6e45c"))
 	for h in s.bridges:
 		bridge(h)
-	for a in moorings if detail >= .55 and not overview else []:
-		if not visible_world.has_point(a):
-			continue
-		_moored_boat(a)
-	if active >= 0:
+	flotilla.draw(self)
+	if active >= 0 and model.job_at(active).get("kind", -1) != Game.ATTACK:
 		var origin = model.route(app.me, active)
 		if origin >= 0 and s.who[active] != app.me:
 			track(paths[path_id(origin, active)], origin, Color("ffdf87"), true)
 	moving.clear()
 	for j in s.jobs:
-		if j.a != j.b:
+		if j.a != j.b and j.kind != Game.ATTACK:
 			if j.kind == Game.MOVE:
 				moving[j.a] = true
 			track(paths[path_id(j.a, j.b)], j.a, INKS[j.f], true)
@@ -984,7 +982,7 @@ func _draw():
 		else:
 			var j = model.job_at(i)
 			if j and j.kind == Game.SETTLE and app.now() >= _arrival(j) and detail >= .62:
-				var tex: Texture2D = sprites["town" + str(j.f)]
+				var tex: Texture2D = sprites["town" + str(color_order[j.f])]
 				var corner: Vector2 = p - Vector2(floorf(tex.get_width() * .5), tex.get_height())
 				var start := _arrival(j)
 				var progress: float = (app.now() - start) / maxf(1., j.end - start)
@@ -1006,6 +1004,10 @@ func _draw():
 			_shuttle(i, home)
 	parish.finish(self)
 	structures.paint(self)
+	model.nomads.draw(self)
+	if app.options.day:
+		day.paint(self)
+	battle.routes(self)
 	for j in s.jobs:
 		if j.kind == Game.ATTACK:
 			battle.paint(self, j)
@@ -1013,8 +1015,6 @@ func _draw():
 			convoy(j)
 	if app.page == "":
 		app.builder.preview(self)
-	if app.options.day:
-		day.paint(self)
 	if overview:
 		_draw_overview(s)
 		return

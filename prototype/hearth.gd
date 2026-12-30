@@ -1,83 +1,11 @@
 extends RefCounted
-const L = preload("res://i18n/catalog.gd")
 ## The same small simulation drives the server and every visible journey.
 ## Residents are stable numbered people, with individual work clocks and deliveries.
-const GIVEN = [
-	"names.yaromir",
-	"names.vasilisa",
-	"names.miron",
-	"names.darya",
-	"names.gleb",
-	"names.marya",
-	"names.ilya",
-	"names.arina",
-	"names.lev",
-	"names.varvara",
-	"names.savva",
-	"names.lada",
-	"names.timofey",
-	"names.zlata",
-	"names.danila",
-	"names.vera",
-	"names.luka",
-	"names.mila",
-	"names.foma",
-	"names.yasna",
-	"names.mark",
-	"names.rada",
-	"names.dobrynya",
-	"names.nika",
-	"names.vlas",
-	"names.marta",
-	"names.bogdan",
-	"names.anna",
-	"names.veles",
-	"names.agata",
-	"names.semyon",
-	"names.lyuba",
-	"names.ignat",
-	"names.kira",
-	"names.fedot",
-	"names.zhdana",
-	"names.matvey",
-	"names.ulyana",
-	"names.pavel",
-	"names.varya",
-	"names.gordey",
-	"names.sofya",
-	"names.ruslan",
-	"names.lidia"
-]
-const JOB = ["jobs.farmer", "jobs.woodcutter", "jobs.artisan", "jobs.trader", "jobs.child", "jobs.beekeeper"]
 const CYCLE = [15, 18, 13, 21, 11, 16]
 const PRODUCERS = [0, 1, 5]
 const STAGE_DELIVERIES := [1, 8, 16]
 const EXTRA_HOMES := [0, 4, 7, 9]
 const BUILD_COST := 2
-const GO = [
-	"people.heading_to_the_fields",
-	"people.fetching_firewood",
-	"people.heading_to_the_workshop",
-	"people.going_to_market",
-	"people.running_off_to_play",
-	"people.heading_to_the_hives"
-]
-const BUSY = [
-	"people.harvesting_crops",
-	"people.chopping_firewood",
-	"people.repairing_a_cart",
-	"people.sorting_goods",
-	"people.playing_in_the_meadow",
-	"people.collecting_honey"
-]
-const BACK = [
-	"people.hauling_the_harvest",
-	"people.carrying_logs",
-	"people.heading_home",
-	"people.carrying_a_basket",
-	"people.running_to_the_campfire",
-	"people.carrying_honey"
-]
 
 static var _shifts := {}
 
@@ -103,6 +31,7 @@ static func town(i, capital, tick):
 		"paused": 0,
 		"idle": 0,
 		"prosper": 0,
+		"growth": 0,
 		"saved": 0,
 		"received": [0, 0],
 		"auto_build": 0
@@ -125,15 +54,6 @@ static func next_growth(v: Dictionary) -> int:
 	return 0 if v.is_empty() or level == 3 else STAGE_DELIVERIES[level] - v.saved
 
 
-static func name_for(v, h):
-	var j = (v.origin * 13 + h * 7 + v.born * 3) % GIVEN.size()
-	if h % 6 == 3:
-		j = j | 1
-	if h % 6 in [0, 1, 2, 5]:
-		j = j & ~1
-	return L.t(GIVEN[j])
-
-
 static func role(v, h):
 	if h > 4 and h == v.n - 1 and v.prosper > 0:
 		return 4
@@ -153,27 +73,6 @@ static func offset(h):
 static func phase(v, h, t):
 	var k = role(v, h)
 	return fposmod(t - v.born - v.paused + offset(h), CYCLE[k]) / float(CYCLE[k])
-
-
-static func task(v, h, t):
-	if v.alert >= 0:
-		return L.t("people.seeking_shelter") if t - v.alert < 2 else L.t("people.waiting_out_the_attack")
-	var k = role(v, h)
-	var prog = phase(v, h, t)
-	if prog < .32:
-		return L.t(GO[k])
-	if prog < .57:
-		return L.t(BUSY[k])
-	if prog < .94:
-		return L.t(BACK[k])
-	return L.t("people.at_home")
-
-
-static func deliveries(v, h, t):
-	var k = role(v, h)
-	return maxi(
-		0, floori((t - v.born - v.paused + offset(h)) / CYCLE[k]) - floori(float(offset(h)) / CYCLE[k])
-	)
 
 
 # A worker with a fixed role returns at the same phase of every cycle.
@@ -227,22 +126,28 @@ static func _supply(game, i: int, f: int, v: Dictionary, dt: int, building: bool
 		var timber := mini(wood, BUILD_COST)
 		wood -= timber
 		food -= BUILD_COST - timber
-	if (
-		(dt % 30 == 0 or game.family(f, 1) > 0)
-		and food + wood > 0
-		and (v.n < 13 or (v.n < 22 and i == game.capital(f)))
-		and v.prosper < EXTRA_HOMES[stage(v)]
-	):
+	# Local capacity keeps growing with the country. Extra growth is measured
+	# in hundredths of a supply round and stacks across sets and copies.
+	var level := stage(v)
+	var quarters: int = maxi(0, (game.s.f[f].era - 1) / 2) if level == 3 else 0
+	var homes: int = EXTRA_HOMES[level] + quarters
+	var beds: int = (22 if i == game.capital(f) else 13) + quarters
+	if v.prosper < homes and v.n < beds:
+		v.growth += game.perk(f, "growth") + 100 * game.family(f, 1)
+	var ordinary: bool = dt % 30 == 0
+	while (ordinary or v.growth >= 200) and food + wood > 0 and v.n < beds and v.prosper < homes:
 		if food:
 			food -= 1
 		else:
 			wood -= 1
 		v.n += 1
 		v.prosper += 1
+		if ordinary:
+			ordinary = false
+		else:
+			v.growth -= 200
 		v.last = s.t
-	var p = s.f[f]
-	p.g += food
-	p.w += wood
+	game.Economy.receive(game, f, food, wood)
 
 
 static func tick(game):

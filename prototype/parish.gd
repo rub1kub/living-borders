@@ -216,6 +216,9 @@ func _streets(sea, p: Vector2, roads: Array, occupied: Array) -> BitMap:
 # Nearest rows fill first. Vary the setbacks a little, leaving a strip of dirt
 # below every door. A smaller town can keep growing on the inland side.
 func _lots(sea, i, p: Vector2, plan, occupied, borders):
+	var side: float = sea.Wind.direction(sea.map_data.seed)
+	if i in sea.map_data.capitals:
+		occupied.append(Rect2(p + Vector2(-25 if side < 0 else -3, -56), Vector2(22, 18)))
 	var mask := _streets(sea, p, plan.roads, occupied)
 	var homes := PackedVector2Array()
 	var paths := PackedVector2Array()
@@ -260,6 +263,40 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 			break
 	plan.homes = homes
 	plan.paths = paths
+	# Leave the skyline around the capital free for its standard and name.
+	if i in sea.map_data.capitals:
+		occupied.append(Rect2(p - Vector2(38, 71), Vector2(76, 35)))
+	plan.pennants = _pennants(homes, occupied, side)
+
+
+# Retain only the lots, never their owner's colours. A newly captured town
+# changes flags on the same frame as the keep, without rebuilding the street.
+func _pennants(homes: PackedVector2Array, occupied: Array, side: float) -> PackedInt32Array:
+	var chosen := PackedInt32Array()
+	for lot in mini(LIMIT, homes.size()):
+		if lot % 5 == 0 or chosen.size() > lot / 11:
+			continue
+		var door := homes[lot]
+		var air := Rect2(door + Vector2(-11 if side < 0 else -1, -21), Vector2(12, 10))
+		var free := true
+		for box in occupied:
+			if air.intersects(box):
+				free = false
+				break
+		if not free:
+			continue
+		for other in mini(LIMIT, homes.size()):
+			if other == lot:
+				continue
+			var q := homes[other]
+			if air.intersects(Rect2(q - Vector2(6, 11), Vector2(12, 11))) or (
+				other in chosen and q.distance_squared_to(door) < 32 * 32
+			):
+				free = false
+				break
+		if free:
+			chosen.append(lot)
+	return chosen
 
 
 func _borders(sea, i, p: Vector2) -> Array:
@@ -527,7 +564,7 @@ func _grow(plan, stage: int, v, elapsed: float):
 
 func _houses(sea, i, plan, stage, back, elapsed):
 	var f: int = sea.model.s.who[i]
-	var owner: Texture2D = sea.sprites["house" + str(f)]
+	var owner: Texture2D = sea.sprites["house" + str(sea.color_order[f])]
 	var quiet: bool = sea.model.s.villages[i].alert < 0
 	_garden(sea, plan, back, sea.sites[i], f)
 	if back:
@@ -563,6 +600,8 @@ func _houses(sea, i, plan, stage, back, elapsed):
 			raise_frame(sea, tex, rect, age / 5.)
 			continue
 		sea.draw_texture_rect(tex, rect, false)
+		if sea.detail >= 1.2 and lot in plan.pennants:
+			sea.roof_flag(q - Vector2(0, 9), f)
 		if dusk > 0. and plan.lit > 0. and lot % 4 != 2:
 			var glow := smoothstep(.04, .72, dusk - fposmod(lot * .33 + i * .17, .34)) * float(plan.lit)
 			if glow > 0.:
@@ -630,8 +669,7 @@ func _residents(sea, i, plan, v):
 	var leaving: bool = not alarm and v.safe >= 0 and elapsed < 1.8
 	var work_time: float = floorf(tick) if alarm else tick
 	for h in v.n:
-		var chosen: bool = not sea.app.citizen.is_empty() and sea.app.citizen == [i, h]
-		if not chosen and (sea.detail < 1. and h >= 3 or sea.detail < 1.45 and h >= 6):
+		if sea.detail < 1. and h >= 3 or sea.detail < 1.45 and h >= 6:
 			continue
 		var role: int = H.role(v, h)
 		var road: PackedVector2Array = plan.roads[role]
@@ -709,24 +747,7 @@ func finish(sea):
 	actors.sort_custom(func(a, b): return a[0].y < b[0].y)
 	for unit in actors:
 		var p = unit[0]
-		var chosen = not sea.app.citizen.is_empty() and sea.app.citizen == [unit[4], unit[5]]
-		if chosen:
-			sea.line(p - Vector2(4, -1), p + Vector2(4, 1), Color("ffde74"), 2)
-			sea.line(p - Vector2(2, 15), p - Vector2(0, 13), Color("ffdf91"), 2)
-			sea.line(p + Vector2(2, -15), p - Vector2(0, 13), Color("ffdf91"), 2)
-		else:
-			sea.line(p - Vector2(2, 0), p + Vector2(3, 0), Color("253c2f98"), 2)
+		sea.line(p - Vector2(2, 0), p + Vector2(3, 0), Color("253c2f98"), 2)
 		img(sea, "villager%d_%d" % [unit[1], unit[2]], p, unit[3])
 		if unit[6] >= 0 and sea.detail >= 1.5:
 			_hands(sea, unit)
-
-
-func nearby(q):
-	var best = []
-	var dist = 6.
-	for unit in actors:
-		var d = q.distance_to(unit[0] - Vector2(0, 5))
-		if d < dist:
-			dist = d
-			best = [unit[4], unit[5]]
-	return best

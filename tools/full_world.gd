@@ -14,6 +14,20 @@ var peak_time := 0
 var waves := 0
 
 
+# Caravans can bring in goods or barter spare parcels. Count their net
+# contribution separately from work carried out by local residents.
+class CaravanAudit:
+	extends "res://nomads.gd"
+	var parcels := {}
+
+	func _exchange(g, site: int, item: int) -> int:
+		var v: Dictionary = g.s.villages[site]
+		var before: int = v.saved + v.gifts[0] + v.gifts[1]
+		var paid := super._exchange(g, site, item)
+		parcels[site] = parcels.get(site, 0) + v.saved + v.gifts[0] + v.gifts[1] - before
+		return paid
+
+
 func _initialize():
 	var world := World.new()
 	var tiles := World.make_tiles("random", SEED, 55)
@@ -22,6 +36,8 @@ func _initialize():
 		quit(1)
 		return
 	var g := Game.new(SEED, world)
+	g.nomads = CaravanAudit.new()
+	g.nomads.setup(g)
 	quit(0 if run(g) else 1)
 
 
@@ -87,15 +103,36 @@ func run(g) -> bool:
 	if expected.count(-1) != 1 or not verify(g, expected):
 		return fail("incomplete settlement at t=%d" % s.t)
 	var filled_at: int = s.t
-	# Give even the last arrivals time to finish growing before measuring.
+	# The setup grant is only for simultaneous settlements. Return to normal
+	# stores before measuring a living economy, including surplus research.
+	for p in s.f:
+		p.g = 9
+		p.w = 9
+		p.carry = [0, 0, 0]
+		p.civic = 0
+	# Every town gets time to grow, and later eras can still add residents.
 	for tick in GROWTH:
 		g.tick([])
 	var mature: Array = s.villages.duplicate(true)
+	g.nomads.parcels.clear()
 	var balances := []
 	for p in s.f:
 		balances.append([p.g, p.w])
+	var trips := PackedInt64Array()
+	trips.resize(s.who.size())
 	var times := PackedInt64Array()
 	for tick in SAMPLES:
+		# Births, new eras and role changes alter the roster. Reconstruct
+		# each worker's next trip independently, outside the measured step.
+		for i in s.who.size():
+			if i == Game.BEACON:
+				continue
+			var v: Dictionary = s.villages[i]
+			var day: int = s.t + 1 - v.born - v.paused
+			for h in v.n:
+				var role: int = Game.Hearth.role(v, h)
+				if role in [0, 1, 5] and (day + Game.Hearth.offset(h)) % Game.Hearth.CYCLE[role] == 0:
+					trips[i] += 1
 		var start := Time.get_ticks_usec()
 		g.tick([])
 		times.append(Time.get_ticks_usec() - start)
@@ -111,20 +148,22 @@ func run(g) -> bool:
 		var before = mature[i]
 		if v.saved <= before.saved or v.idle or v.paused:
 			return fail("no uninterrupted deliveries from %d" % i)
-		# Check the shared production schedule against each resident's own clock.
-		var trips := 0
-		for h in v.n:
-			if Game.Hearth.role(v, h) in [0, 1, 5]:
-				trips += Game.Hearth.deliveries(v, h, s.t)
-				trips -= Game.Hearth.deliveries(before, h, s.t - SAMPLES)
-		if before.n != v.n or trips != work_total(v) - work_total(before):
+		var imported: int = g.nomads.parcels.get(i, 0)
+		if before.n > v.n or trips[i] + 4 * imported != work_total(v) - work_total(before):
 			return fail("individual work clocks disagree in %d" % i)
 		delivered += v.saved - before.saved
 		people += v.n
 	for f in SEATS:
-		var inc = g.income(f)
 		var goods = [s.f[f].g, s.f[f].w]
-		if inc[0] + inc[1] < 4 + 2 * (counts[f] - 1):
+		# Preview at low stocks to separate production from storage pressure.
+		s.f[f].g = 0
+		s.f[f].w = 0
+		var inc = g.income(f)
+		s.f[f].g = goods[0]
+		s.f[f].w = goods[1]
+		var towns: int = counts[f] - 1
+		var gross_minimum: int = 4 + 2 * towns - towns / 2 - towns / 3
+		if inc[0] + inc[1] < gross_minimum:
 			return fail("missing town income for %d" % f)
 		for k in 2:
 			var gain: int = goods[k] - balances[f][k]

@@ -134,8 +134,12 @@ func readout() -> Dictionary:
 		"time": s.t,
 		"defence": game.defence(target),
 		"jobs": s.jobs,
+		"nomads": s.nomads,
+		"reports": s.f[1].reports,
 		"guard": s.f[1].guard,
 		"reserve": s.f[1].u,
+		"orders": s.f[1].production,
+		"gold": s.f[1].gold,
 		"alive": game.alive(1),
 		"cities": s.who,
 		"land": s.land,
@@ -150,9 +154,14 @@ func readout() -> Dictionary:
 
 func respond(label: String) -> bool:
 	stage = label
-	if me != 1 or is_host or game.s.f[0].has("guard"):
+	if me != 1 or is_host or game.s.f[0].has("guard") or game.s.f[0].has("production") or game.s.f[0].has("artillery"):
 		return false
 	match stage:
+		"build barracks":
+			var point := Game.Works.suggest(game, me, game.capital(me), Game.Works.BARRACKS)
+			return point.is_finite() and net.play_work(Game.Works.BARRACKS, point)
+		"recruit":
+			return not net.play(Game.MUSTER, 3) and net.play(Game.MUSTER, Game.Muster.SQUAD)
 		"enable guard":
 			return net.play(Game.GUARD, 0, 1)
 		"disable guard":
@@ -170,6 +179,9 @@ func respond(label: String) -> bool:
 func compare(label: String) -> bool:
 	stage = label
 	var expected := readout().duplicate(true)
+	for camp in expected.nomads:
+		if camp.host != 1:
+			camp.paid = 0
 	net.sync()
 	probe.sample.rpc_id(guest, label)
 	var report: Dictionary = await probe.received
@@ -187,6 +199,9 @@ func advance(t: int):
 
 
 func run_battle():
+	# Keep all three militia trials on an equal footing. A randomly chosen
+	# card mid-march can change the defence or speed of either army.
+	game.s.next = 600
 	# Build a real route across the channel. The cities pay for the next
 	# crossing and replenish the attacker's squads between waves.
 	for i in ROAD.size():
@@ -198,6 +213,23 @@ func run_battle():
 	advance(100)
 	if game.count(0) != 4 or game.route(0, game.capital(1)) < 0:
 		fail("the crossing did not connect to the guest capital")
+		return
+	if not await compare("build barracks"):
+		return
+	advance(100 + Game.Works.TIME[Game.Works.BARRACKS])
+	var recruit: Dictionary = game.s.f[1]
+	var gold: int = recruit.gold
+	var reserve: int = recruit.u
+	if not await compare("recruit"):
+		return
+	if recruit.gold != gold - 1 or recruit.production[0].quantity != 1:
+		fail("paid recruitment was not accepted")
+		return
+	if not await compare("queued"):
+		return
+	advance(game.s.t + Game.Muster.SECONDS[0])
+	if recruit.u <= reserve or recruit.production[0].quantity != 0 or not await compare("ready"):
+		fail("paid squad never joined the reserve")
 		return
 	if not await compare("enable guard"):
 		return

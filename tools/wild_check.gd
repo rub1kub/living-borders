@@ -7,7 +7,6 @@ var game = Game.new(0)
 var size := Vector2(1440, 840)
 var moving := -1
 var selected := -1
-var citizen := []
 var running := true
 var options := {"day": true}
 var tick := 0.
@@ -17,6 +16,9 @@ var failures := 0
 
 class Survey extends "res://wild.gd":
 	var poses := []
+
+	func _ground(_sea, _pt: Vector2, _w: float):
+		pass
 
 	func _blit(_sea, key: String, pos: Vector2, left: bool, tint = Color.WHITE):
 		if tint.a > 0.:

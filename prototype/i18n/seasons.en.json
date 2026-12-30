@@ -1,0 +1,18 @@
+{
+  "seasons.spring": "Spring",
+  "seasons.summer": "Summer",
+  "seasons.autumn": "Autumn",
+  "seasons.winter": "Winter",
+  "biomes.plain": "Plains",
+  "biomes.forest": "Woodland",
+  "biomes.highlands": "Highlands",
+  "biomes.dunes": "Dunes",
+  "biomes.marsh": "Marsh",
+  "biomes.tundra": "Tundra",
+  "weather.clear": "Clear",
+  "weather.cloud": "Cloudy",
+  "weather.rain": "Rain",
+  "weather.shower": "Downpour",
+  "weather.mist": "Fog",
+  "weather.snow": "Snow"
+}

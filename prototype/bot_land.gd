@@ -46,8 +46,8 @@ func turn(g, f: int) -> void:
 
 
 func _civilian(g, f: int, points: PackedVector2Array, surplus: int) -> bool:
-	# claim() already runs the authoritative preview. A dry outline bounds the
-	# cost from above, without a second flood fill or scanning all live claims.
+	# Civilians never spend a garrison. Reserve provisions for the next
+	# foundation even if distance or other orders make this land expensive.
 	var land: PackedByteArray = g.s.land
 	var free := 0
 	for idx in g.frontier.grid.outline(points, g.frontier.brush()):
@@ -55,11 +55,10 @@ func _civilian(g, f: int, points: PackedVector2Array, surplus: int) -> bool:
 			free += 1
 		elif land[idx] != f + 1:
 			return false
-	if free > surplus * 320 * g.frontier.cells_per_tile:
-		# The coast or an order in flight can make the actual price lower.
-		var q = g.frontier.preview(g, f, points)
-		return not q.err and not q.foreign and not q.u and q.g <= surplus and q.w <= surplus
-	return free > 0
+	if not free:
+		return false
+	var q = g.frontier.preview(g, f, points)
+	return not q.err and not q.foreign and not q.u and q.g <= surplus and q.w <= surplus
 
 
 func _target(

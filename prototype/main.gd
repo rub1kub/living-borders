@@ -3,7 +3,11 @@ const L = preload("res://i18n/catalog.gd")
 
 const Game = preload("res://game.gd")
 const Sea = preload("res://sea.gd")
-const C = Sea.INKS
+const Insignia = preload("res://insignia.gd")
+const Heraldry = preload("res://heraldry.gd")
+var C: Array:
+	get:
+		return sea.INKS
 const INK = Color("10232a")
 const DARK = Color("0a181f")
 const LINE = Color("786849")
@@ -13,6 +17,7 @@ const LOW = Color("afc2bc")
 const DIM = Color("81948e")
 const RED = Color("ff9b7d")
 const MINT = Color("bad6a3")
+var ledger = preload("res://ui/ledger.gd").new()
 var overview = preload("res://ui/overview.gd").new()
 const Room = preload("res://ui/room.gd")
 var room = Room.new()
@@ -22,6 +27,7 @@ var chosen_world = Game.World.new()
 var game
 var sea = Sea.new()
 var atlas = preload("res://ui/atlas.gd").new()
+var hotkeys = preload("res://hotkeys.gd").new()
 var soft_light = preload("res://soft_light.gd").new()
 var claim_preview = PackedInt32Array()
 var line_points = PackedVector2Array()
@@ -35,6 +41,7 @@ var directory := preload("res://directory.gd").new()
 var discord := preload("res://discord_activity.gd").new()
 var _last_presence := -1
 var menu
+var recap = preload("res://recap.gd").new()
 var me = 0
 var running = false
 var speed = 1
@@ -57,30 +64,36 @@ var down = Vector2.ZERO
 var drag = false
 var pressed = false
 var pressed_id = ""
+var _pressed_draft := -1
+var _pressed_claim := PackedInt64Array()
 var buttons = []
 var icons = {}
-var pics = []
+var almanac = preload("res://ui/cards.gd").new()
+var layers = preload("res://ui/layers.gd").new()
 const Fonts = preload("res://fonts/typefaces.gd")
 var body := Fonts.body
 var bold := Fonts.bold
 var serif := Fonts.serif
 var head := Fonts.head
-var sounds = {}
-var music = AudioStreamPlayer.new()
+var soundscape = preload("res://soundscape.gd").new()
 var mic = preload("res://ui/voice_panel.gd").new()
-var song_played := false
 var muted := false
-var last_yard := -45.
 var nickname := ""
 var profile = preload("res://ui/profile.gd").new()
+var steam = preload("res://steam_bridge.gd").new()
 var army = preload("res://ui/army.gd").new()
+var inspector = preload("res://ui/site.gd").new()
 var combat = preload("res://ui/combat.gd").new()
 var builder = preload("res://ui/construction.gd").new()
 var deliveries = preload("res://ui/deliveries.gd").new()
+var counted_choices := 0
+var last_era := 0
+var last_beacon := -1
+var beacon_until := 0.
+var draw_time := -20.
 var last_alert := -1
 var last_attack := -1
 var audible = true
-var last_sound = -1.
 const DEFAULTS = {
 	"language": "ru",
 	"ui": 80,
@@ -90,8 +103,13 @@ const DEFAULTS = {
 	"names": true,
 	"floaters": true,
 	"nickname": "",
+	"flag": "",
+	"color": -1,
+	"steam_name": false,
+	"weather": true,
+	"compact": true,
 	"effects": 65,
-	"ambience": 0,
+	"ambience": 32,
 	"music": 25,
 	"mic": false,
 	"discord": true,
@@ -104,18 +122,21 @@ const DEFAULTS = {
 }
 const PREFS = "user://interface.cfg"
 var options = DEFAULTS.duplicate()
-var citizen = []
+
 var hidden_hud = false
-var last_move_sound = -1.
 
 
 func load_options():
+	hotkeys.load_bindings()
 	var prefs = ConfigFile.new()
 	if prefs.load(PREFS) == OK:
 		for k in DEFAULTS:
 			var value = prefs.get_value("interface", k, DEFAULTS[k])
 			if typeof(value) == typeof(DEFAULTS[k]):
 				options[k] = value
+	var identity := Heraldry.preferences(options)
+	options.color = identity.color
+	options.flag = identity.flag.hex_encode()
 	options.ui = clampi(options.ui, 65, 110)
 	options.text = clampi(options.text, 90, 115)
 	options.soft = clampi(options.soft, 0, 100)
@@ -132,11 +153,10 @@ func apply_options():
 		addr.placeholder_text = L.t("directory.entry" if directory.configured else "directory.ip")
 	audible = options.sound
 	if is_inside_tree():
-		for child in get_children():
-			if child is AudioStreamPlayer and child.has_meta("channel"):
-				var channel = child.get_meta("channel")
-				child.volume_db = child.get_meta("base_db") + gain(channel) if audible else -80.
-	nickname = Game.clean_name(options.nickname)
+		soundscape.apply_levels(self)
+	nickname = steam.nickname() if options.steam_name else ""
+	if not nickname:
+		nickname = Game.clean_name(options.nickname)
 	if nickname.is_empty():
 		nickname = L.t("room.player")
 	soft_light.set_softness(options.soft)
@@ -185,9 +205,11 @@ func _update_presence():
 
 
 func _focus_lost():
+	hotkeys.clear_focus()
 	# Alt-tab and the desktop overlay must release push-to-talk and pointer
 	# captures. Do not accidentally finish a building or border on refocus.
 	mic.stop()
+	profile.release()
 	pressed = false
 	drag = false
 	pinch = false
@@ -207,13 +229,15 @@ func set_option(k, v):
 
 
 func set_nickname(value: String):
+	options.steam_name = false
 	set_option("nickname", Game.clean_name(value))
 
 
 func restore_options():
-	var saved_name = options.nickname
+	var previous = options
 	options = DEFAULTS.duplicate()
-	options.nickname = saved_name
+	for k in ["nickname", "flag", "color", "steam_name"]:
+		options[k] = previous[k]
 	set_option("ui", 80)
 
 
@@ -223,7 +247,7 @@ func gain(channel: String):
 
 var addr: LineEdit
 var last_deal = 0
-var last_sets := [0, 0, 0]
+var last_sets := []
 var last_tick = 0
 var old_log = []
 var was_alive = true
@@ -236,6 +260,7 @@ var pinch = false
 
 
 func _exit_tree():
+	steam.stop()
 	directory.stop()
 	mic.stop()
 	room.shutdown()
@@ -245,6 +270,7 @@ func _exit_tree():
 
 
 func _ready():
+	steam.setup()
 	load_options()
 	# Keep the title responsive. The full match and terrain are built on launch.
 	room.setup()
@@ -255,8 +281,8 @@ func _ready():
 	icons["crest"] = preload("res://art/priliv.png")
 	for k in ["food", "wood", "guard", "cards", "flag", "banner", "lamp", "ice", "leaf", "bell"]:
 		icons[k] = load("res://art/icons/" + k + ".png")
-	for i in 9:
-		pics.append(load("res://art/cards/%d.png" % i))
+	for k in ["gold", "science", "army", "diplomacy", "layers", "trade", "alarm", "defence", "attack", "era", "sea", "magic", "craft", "nomads"]:
+		icons[k] = Insignia.icon(k)
 	add_child(sea)
 	sea.setup(self)
 	add_child(soft_light)
@@ -293,63 +319,12 @@ func layout():
 
 func set_audio():
 	muted = OS.get_cmdline_user_args().has("--silent")
-	add_child(music)
-	if muted:
-		return
-	music.stream = preload("res://audio/tide.ogg")
-	music.volume_db = -70.
-	for key in ["wood", "paper", "bell", "ice"]:
-		var path = "res://audio/" + key + ".wav"
-		if ResourceLoader.exists(path):
-			sounds[key] = load(path)
-
-
-func mix_audio(dt):
-	if muted:
-		return
-	var hear = audible and options.volume > 0
-	var menu_music = hear and not running and options.music > 0 and page != "watch"
-	if menu_music and not song_played:
-		song_played = true
-		music.play()
-	if music.playing and menu_music:
-		music.stream_paused = false
-		music.volume_db = move_toward(music.volume_db, gain("music") + 3., dt * 45.)
-	elif music.playing and not music.stream_paused:
-		music.volume_db = move_toward(music.volume_db, -80., dt * 45.) if hear and options.music > 0 else -80.
-		if music.volume_db <= -78.:
-			music.stream_paused = true
-	if not hear or options.ambience <= 0 or not running or paused or page or sea.detail < 1.25:
-		return
-	# Only work in a visible yard makes a sound. No looping bed.
-	if time - last_yard > 18.:
-		for i in sea.visible_sites:
-			if game.s.who[i] < 0 or i == Game.BEACON:
-				continue
-			var v = game.s.villages[i]
-			if v.alert < 0 and (game.s.t - v.last < 3 or game.job_at(i).get("kind", -1) == Game.BUILD):
-				play_fx("wood", true, "ambience")
-				last_yard = time
-				break
+	if not muted:
+		soundscape.setup(self)
 
 
 func play_fx(k, is_move = false, channel = "effects"):
-	if muted or not audible or not options.volume or not options[channel] or not sounds.has(k):
-		return
-	if k != "bell" and (time - last_sound < .18 or is_move and time - last_move_sound < .4):
-		return
-	if is_move:
-		last_move_sound = time
-	last_sound = time
-	var a = AudioStreamPlayer.new()
-	add_child(a)
-	a.stream = sounds[k]
-	a.set_meta("channel", channel)
-	a.set_meta("base_db", -18. if is_move else -12.)
-	a.volume_db = a.get_meta("base_db") + gain(channel)
-	a.pitch_scale = randf_range(.84, .95) if is_move else randf_range(.985, 1.015)
-	a.finished.connect(a.queue_free)
-	a.play()
+	soundscape.cue(self, k, is_move, channel)
 
 
 func now():
@@ -366,15 +341,18 @@ func reset(ready_image: Image = null):
 	clear_claim()
 	builder.close()
 	deliveries.clear()
+	layers.mode = layers.WORLD
+	layers.resource = 0
 	last_alert = -1
 	last_attack = -1
 	combat.shown = PackedInt64Array()
 	combat.pressed = PackedInt64Array()
 	last_battle = {}
 	battle_until = 0.
-	citizen = []
+
 	hidden_hud = false
 	game = Game.new(0, chosen_world)
+	Heraldry.solo(game, options)
 	game.set_nick(0, nickname)
 	game.s.beacon = room.beacon
 	if sea.map_data != chosen_world:
@@ -383,7 +361,14 @@ func reset(ready_image: Image = null):
 	me = 0
 	last_tick = 0
 	last_deal = 0
-	last_sets = [0, 0, 0]
+	last_sets = []
+	last_sets.resize(Game.FAMILIES.size())
+	last_sets.fill(0)
+	counted_choices = 0
+	last_era = 0
+	last_beacon = -1
+	beacon_until = 0.
+	draw_time = -20.
 	was_alive = true
 	last_result = false
 	spectating = false
@@ -463,6 +448,7 @@ func open_menu(k):
 	if k != "atlas":
 		atlas.hide()
 	page = k
+	menu.history.open = false
 	paused = net.mode == 0
 	popup = ""
 	addr.visible = k == "join"
@@ -474,12 +460,14 @@ func _process(dt):
 		return
 	room.poll(self)
 	directory.poll(self)
+	steam.update(self, dt)
+	sea.sync_identity(game)
 	_update_presence()
 	time += dt
 	if page in ["title", "watch"]:
 		demo.advance(self, dt)
 	sea.clock = now() if running or page in ["title", "watch"] else time
-	mix_audio(dt)
+	soundscape.mix(self, dt)
 	mic.mix(self)
 	profile.update(self)
 	if running and not paused and game.s.winner < 0:
@@ -497,7 +485,7 @@ func _process(dt):
 	deliveries.update(self, dt)
 	builder.refresh(self)
 	if page == "watch" or (page == "" and game.s.winner < 0 and not net.comms.opened):
-		var d = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+		var d = hotkeys.pan(self)
 		if d.length() > 0 and not sketching:
 			sea.focus += d * dt * 330. / sea.factor
 			sea.change()
@@ -525,11 +513,12 @@ func observe():
 	var s = game.s
 	if not running:
 		return
+	recap.update(game, me)
 	var incoming = danger()
 	if incoming and (incoming.start != last_alert or incoming.b != last_attack):
 		last_alert = incoming.start
 		last_attack = incoming.b
-		play_fx("bell" if sounds.has("bell") else "wood")
+		play_fx("bell")
 		if incoming.b == game.capital(me):
 			hidden_hud = false
 	elif not incoming:
@@ -538,24 +527,47 @@ func observe():
 	if s.t != last_tick:
 		if net.mode == 2:
 			frac = 0.
-		if popup == "diplomacy" and (not game.alive(partner) or game.countries() < 3):
+		if popup in ["diplomacy", "country"] and not game.alive(partner):
 			popup = ""
 		last_tick = s.t
 		if s.log.size() > 0 and s.log[0] != old_log:
 			old_log = s.log[0]
-			if time >= battle_until and (options.notices or (s.beacon and s.t in [game.open_at, game.cumulative_at])):
+			var objective: bool = s.beacon and s.t in [game.open_at, game.cumulative_at]
+			var notable: bool = old_log[1] in ["event.fallen", "event.alliance", "event.alliance_end"]
+			if time >= battle_until and time >= beacon_until and (objective or options.notices and (not options.compact or notable)):
 				toast(game.event_text(old_log))
+		elif options.notices and time >= battle_until and time >= beacon_until:
+			var arrival = game.nomads.arrival(game, me)
+			if arrival:
+				toast(arrival)
+	if s.beacon and last_beacon != s.who[Game.BEACON]:
+		last_beacon = s.who[Game.BEACON]
+		beacon_until = time + 7.
+		play_fx("signal")
+		if last_beacon >= 0:
+			toast(L.t("signal.taken") % game.country(last_beacon))
+		else:
+			toast(L.t("signal.free"))
+	if last_era != s.f[me].era:
+		last_era = s.f[me].era
+		if game.alive(me) and time >= beacon_until and time >= battle_until:
+			toast(L.t("era.reached") % Game.Chronicle.title(last_era))
+			play_fx("ice")
 	if s.deal != last_deal:
 		last_deal = s.deal
+		draw_time = time
 		if game.alive(me) and s.f[me].hand.size() > 0:
-			play_fx("paper")
-			if options.notices and time >= battle_until:
-				toast(L.t("hud.new_cards_c"))
-	for k in 3:
-		var level = game.family(me, k)
-		if level > last_sets[k] and options.notices and game.alive(me) and time >= battle_until:
-			toast(L.t(Game.BONUSES[k]) + " ×" + str(level) + "   ·   " + game.bonus(k, level))
-		last_sets[k] = level
+			play_fx("deal")
+	if last_sets.size() != Game.FAMILIES.size():
+		last_sets.resize(Game.FAMILIES.size())
+		last_sets.fill(0)
+	if s.f[me].choices != counted_choices:
+		counted_choices = s.f[me].choices
+		for k in Game.FAMILIES.size():
+			var level = game.family(me, k)
+			if level > last_sets[k] and options.notices and game.alive(me) and time >= battle_until and time >= beacon_until:
+				toast(L.t(Game.BONUSES[k]) + " ×" + str(level) + "   ·   " + game.bonus(k, level))
+			last_sets[k] = level
 	var history: Array = s.f[me].reports
 	if history and history[0] != last_battle:
 		last_battle = history[0]
@@ -587,7 +599,9 @@ func issue(kind, i, v = 0):
 		ok = game.act(me, kind, i, v)
 	if ok:
 		if kind == Game.PICK:
-			play_fx("ice" if i < 3 and sounds.has("ice") else "paper")
+			play_fx("ice" if game.path_index(i) == 0 else "paper")
+		elif kind == Game.TRAIN or (kind == Game.MUSTER and v == Game.Muster.ADD):
+			play_fx("coin")
 		elif kind == Game.SETTLE or kind == Game.BUILD or kind == Game.MOVE:
 			play_fx("wood", kind == Game.MOVE)
 		if kind not in [Game.PIN, Game.PICK]:
@@ -782,42 +796,52 @@ func _draw():
 		else:
 			menu.draw()
 	else:
+		layers.marks(self)
 		world_marks()
 		if sketching or quote:
 			draw_claim_outline()
 		hud()
-		if builder.active:
+		if popup == "layers":
+			layers.menu(self)
+		elif builder.active:
 			builder.draw(self)
 		elif quote and not sketching:
 			draw_claim_panel()
 		elif sketching:
 			pass
 		elif popup == "draft":
-			draft()
+			almanac.draft(self)
 		elif popup == "book":
-			collection()
+			almanac.collection(self)
 		elif popup == "army":
 			army.draw(self)
 		elif popup == "news":
 			news()
+		elif popup == "country":
+			diplomacy.inspect(self, partner)
+		elif popup == "stock":
+			ledger.details(self)
+		elif popup == "progress":
+			ledger.progress(self)
 		elif popup == "diplomacy":
 			diplomacy.draw(self, partner)
 		elif builder.picked >= 0:
 			builder.draw_picked(self)
-		elif citizen:
-			inspect_citizen()
 		elif selected >= 0:
 			if spectating:
 				demo.inspect(self, game, selected, "close")
 			else:
-				inspector()
+				inspector.draw(self)
 		elif moving >= 0:
 			hint(L.t("plot.move_hint"))
-		elif sea.overview and options.hints and not quote:
+		elif layers.mode != layers.WORLD:
+			layers.legend(self)
+		elif sea.overview and options.hints and not quote and game.s.t < (18 if options.compact else 60) and not game.s.f[me].settled:
 			hint(L.t("hud.zoom_here"))
 		elif (
 			options.hints
-			and game.s.t < 45
+			and game.s.t < (18 if options.compact else 45)
+			and not game.s.f[me].settled
 			and game.count(me) == 1
 			and game.s.jobs.all(func(j): return j.f != me)
 			and not game.s.claims
@@ -827,18 +851,18 @@ func _draw():
 			warnings()
 		net.comms.draw(self)
 		mic.draw(self)
-	# Put the actionable warning above every modal, including the live menu.
-	if running and game.alive(me) and game.s.winner < 0 and (page == "" or net.mode != 0):
-		draw_threat()
-	if (
-		notice != ""
-		and time < until
-		and page in ["", "title", "join", "servers", "network", "setup", "lobby"]
-		and (not notice.begins_with(L.t("hud.new_cards")) or popup == "" and game.s.f[me].hand)
-	):
+	# The centre is shared. An active threat always gets the only alert slot.
+	var urgent: bool = running and game.alive(me) and game.s.winner < 0 and (page == "" or net.mode != 0)
+	var current: Dictionary = danger() if urgent else {}
+	if current:
+		combat.warning(self, current)
+	elif _show_receipt():
+		combat.receipt(self, notice, last_battle)
+	elif notice != "" and time < until and until != battle_until and page in ["", "title", "join", "servers", "network", "setup", "lobby"]:
 		var w = minf(size.x - 52, body.get_string_size(notice, HORIZONTAL_ALIGNMENT_LEFT, -1, font_pixels(17)).x + 38)
 		panel(Rect2(x - w * .5, 84, w, 35), Color("10232af0"), LINE, 4)
 		center(x, 108, notice, 17, BONE, body, w - 28)
+	hotkeys.hint(self)
 	var cur = hit(pointer)
 	var mouse = (
 		Input.CURSOR_POINTING_HAND if cur not in ["", "block"] or sea.hover >= 0 else Input.CURSOR_ARROW
@@ -888,21 +912,16 @@ func world_marks():
 			var col = C[f] if f >= 0 else BONE
 			var y = pt.y + 15 + minf(9, sea.zoom * 3)
 			if i != 20:
-				y = pt.y - 56 * sea.factor
+				y = pt.y - 57 * sea.factor - font_pixels(23) * .5
 				if y < 99:
 					y = pt.y + 34 * sea.factor
 			if sea.detail > 1.65 and i != 20:
 				if i != selected and i != sea.hover:
 					continue
-				y = maxf(145. if time < until and notice else 106., pt.y - 59 * sea.factor)
+				y = maxf(145. if time < until and notice else 106., pt.y - 57 * sea.factor - font_pixels(23) * .5)
 			if i == 20 and f >= 0:
 				nameplate += "   " + str(60 - s.held) + L.t("hud.s")
-			center(pt.x, y + 4, nameplate, 23, col, head, -1, 6)
-			if i == game.capital(me):
-				var width = head.get_string_size(nameplate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_pixels(23)).x
-				for q in [-1, 1]:
-					diamond(Vector2(pt.x + (width * .5 + 11) * q, y - 4), 6, DARK)
-					diamond(Vector2(pt.x + (width * .5 + 11) * q, y - 4), 3, GOLD)
+			center(pt.x, y + 4, nameplate, 23, col, head, -1, 4)
 		elif f >= 0 and options.names and (sea.detail > 1.5 and sea.detail < 2.4 or i == sea.hover):
 			center(pt.x, pt.y + 24, game.title(i), 17, BONE, bold, 176, 5)
 
@@ -915,22 +934,10 @@ func hud():
 	if spectating:
 		observer_hud()
 		return
-	var b = Rect2(22, 19, 370, 62)
-	panel(b)
-	icon("banner", 57, 52, 46)
-	var hovering = target(Rect2(22, 19, 251, 62), "home")
-	var troops = target(Rect2(273, 19, 119, 62), "army")
-	if troops:
-		panel(Rect2(277, 23, 110, 54), Color("2a403c"), GOLD, 4, false)
-	for j in 3:
-		var px = 112 + 94 * j
-		if j > 0:
-			draw_line(Vector2(px - 26, 36), Vector2(px - 26, 65), Color("40504c"))
-		icon(["food", "wood", "guard"][j], px, 49, 32)
-		var val = [str(p.g), str(p.w), str(p.u) + "/" + str(game.cap(me))][j]
-		text_at(px + 22, 58, val, 22, BONE, bold, 0, 53)
 	var attack = danger()
-	if not attack and not s.beacon:
+	var alert_slot: bool = not attack.is_empty() or _show_receipt()
+	ledger.draw(self, alert_slot)
+	if not alert_slot and not s.beacon and not options.compact:
 		var objective := Rect2(x - 149, 19, 298, 54)
 		var over = target(objective, "news")
 		panel(objective, INK, GOLD if over else LINE)
@@ -940,10 +947,11 @@ func hud():
 			var friends = game.side_alive(me)
 			status = L.t("teams.count") % [friends, game.countries() - friends]
 		center(x + 13, 53, status, 18, BONE, bold, 223)
-	elif not attack:
+	elif not alert_slot and s.beacon:
 		var l = Rect2(x - 173, 19, 346, 54)
 		var over = target(l, "focus")
-		panel(l, INK, GOLD if over else LINE)
+		var beacon_alert: bool = time < beacon_until
+		panel(l, Color("3d2b26") if beacon_alert else INK, GOLD if beacon_alert or over else LINE)
 		icon("lamp", x - 146, 46, 34)
 		var who = s.who[20]
 		var message = L.t("hud.beacon_opens_in") + fmt(game.open_at - s.t)
@@ -974,6 +982,7 @@ func hud():
 	var live: bool = net.mode != 0
 	var width := 166 if live else 282
 	var rx = size.x - width - 23
+	target(Rect2(rx, 19, width, 54), "block")
 	panel(Rect2(rx, 19, width, 54))
 	if live:
 		diamond(Vector2(rx + 17, 46), 4, MINT)
@@ -997,24 +1006,35 @@ func hud():
 			for v in [-6, 0, 6]:
 				draw_rect(Rect2(a.x - 10, a.y + v - 1, 20, 2), tint)
 	var have = p.hand.size() > 0
-	var cb = Rect2(22, y - 87, 234, 64)
+	var small_hand: bool = not have and options.compact
+	var cue_width := clampf((113. if small_hand else 129.) / maxf(.34, get_viewport_transform().get_scale().x), 184. if small_hand else 234., 285.)
+	var cb := Rect2(22, y - 76, cue_width, 53) if small_hand else Rect2(22, y - 87, cue_width, 64)
 	var oncard = false
 	if popup != "draft":
 		oncard = target(cb, "cards")
-		panel(cb, Color("253331") if have else INK, GOLD if have or oncard else LINE)
-		icon("cards", 57, y - 55, 42)
-		text_at(
-			87, y - 57, L.t("hud.pick_a_card") if have else L.t("hud.cards"), 18, GOLD if have else BONE, bold, 0, 153
-		)
-		text_at(
-			87, y - 35, (L.t("hud.auto_pick") if have else L.t("hud.next_draw")) + fmt(s.next - s.t), 15, LOW, body, 0, 153
-		)
+		var fresh: bool = have and time - draw_time < 5.
+		var urgent: bool = have and s.next - s.t <= 7
+		if fresh:
+			var ring := minf(1., (time - draw_time) / 1.6)
+			stroke(cb.grow(1 + 6 * ring), Color(GOLD, .75 * (1. - ring)), 8., 2.)
+		panel(cb, Color("482e21") if urgent else Color("3f3521") if have else INK, RED if urgent else GOLD if have or oncard else LINE)
+		if small_hand:
+			icon("cards", 50, y - 50, 33)
+			text_at(76, y - 44, L.t("hud.next_draw") + fmt(s.next - s.t), 17, BONE, bold, 0, cb.size.x - 65)
+		else:
+			icon("cards", 57, y - 55, 42)
+			text_at(87, y - 57, L.t("deal.open") if fresh else L.t("hud.pick_a_card") if have else L.t("hud.cards"),
+				18, GOLD if have else BONE, bold, 0, cb.size.x - 75)
+			text_at(87, y - 35, (L.t("hud.auto_pick") if have else L.t("hud.next_draw")) + fmt(s.next - s.t),
+				16, RED if urgent else BONE if have else LOW, body, 0, cb.size.x - 75)
 	if popup == "draft":
 		return
-	var r = Rect2(size.x - 251, y - 76, 228, 53)
+	var r = Rect2(size.x - 307, y - 76, 284, 53)
+	target(r, "block")
 	panel(r)
+	layers.button(self, Rect2(r.position.x + 4, y - 73, 52, 48))
 	for j in 4:
-		var px = r.position.x + 30 + 56 * j
+		var px = r.position.x + 86 + 56 * j
 		var key = ["news", "minus", "normal", "plus"][j]
 		var over_btn = target(Rect2(px - 26, y - 73, 52, 48), key)
 		if j == 0:
@@ -1026,32 +1046,7 @@ func hud():
 			center(px, y - 42, "−" if j == 1 else "+", 28, GOLD if over_btn else BONE, bold)
 	if popup == "" and not quote and not sketching and not builder.active:
 		builder.shelf(self)
-	if troops and not popup and not builder.active:
-		panel(Rect2(179, 90, 242, 43), INK, LINE, 5)
-		center(300, 118, L.t("army.title"), 17, BONE, bold, 219)
-	if hovering:
-		var inc = game.income(me)
-		panel(Rect2(22, 90, 373, 112))
-		text_at(
-			38,
-			117,
-			game.country(me) + "   ·   " + str(game.count(me)) + L.t("hud.village_s"),
-			20,
-			C[me],
-			head
-		)
-		text_at(38, 143, L.t("hud.in_s_food_wood") % [15 - s.t % 15, inc[0], inc[1]], 17, BONE)
-		text_at(38, 166, L.t("hud.replacing_a_squad_costs_2_food"), 16, LOW)
-		text_at(38, 187, L.t("hud.click_to_find_your_capital"), 15, DIM)
-	if oncard:
-		btn(
-			Rect2(23, y - 133, 233, 38),
-			"block",
-			"C   ·   " + (L.t("hud.pick_a_card_2") if have else L.t("hud.collection")),
-			false,
-			16
-		)
-	if paused:
+	if paused and (not notice or time >= until):
 		center(rx + 141, 106, L.t("hud.paused"), 22, GOLD, head, 261, 5)
 
 
@@ -1097,6 +1092,9 @@ func observer_hud():
 
 
 func hint(msg):
+	var hovered: String = hit(pointer)
+	if hovered == "construct" or hovered.begins_with("plan_tool_"):
+		return
 	var box = Rect2(size.x * .5 - 309, size.y - 142, 618, 45)
 	panel(box, Color("10232ae9"), LINE)
 	center(box.get_center().x, box.end.y - 16, msg, 17, BONE, bold, 590)
@@ -1118,17 +1116,17 @@ func site_at(p):
 			if score < 1. and score < best:
 				closest = id
 				best = score
-		return closest
+		return closest if closest >= 0 else sea.flag_at(p)
 	var i = sea.at(p)
 	if i < 0:
-		return -1
+		return sea.flag_at(p)
 	var world = sea.world(p) - game.positions[i]
 	var occupied = game.s.who[i] >= 0 or i == 20
-	var radius = maxf(20 if occupied else 10, 21. / sea.factor)
+	var radius = maxf(26 if occupied else 10, 21. / sea.factor)
 	var offset = 12 if occupied else 4
 	if Vector2(world.x, maxf(0, absf(world.y + offset) - offset)).length() <= radius:
 		return i
-	return -1
+	return sea.flag_at(p)
 
 
 func clear_claim():
@@ -1191,6 +1189,8 @@ func draw_claim_panel():
 		summary = L.t("hud.claim_enemy_land")
 	elif quote.get("blocked", 0) > 0:
 		summary = L.t("borders.partial")
+	elif quote.get("remote", false):
+		summary = L.t("land.remote")
 	elif quote.get("stroke", false):
 		summary = L.t("borders.strip")
 	if quote.err:
@@ -1215,15 +1215,19 @@ func danger():
 	return combat.danger(self)
 
 
-func draw_threat():
-	combat.warning(self, danger())
+func _show_receipt() -> bool:
+	return (
+		running and page == "" and popup == "" and selected < 0 and not spectating
+		and not builder.active and not quote and not sketching and not net.comms.opened
+		and not last_battle.is_empty() and until == battle_until and time < battle_until and notice != ""
+	)
 
 
 func warnings():
 	var s = game.s
 	for v in s.offers.values():
 		if v[1] == me and popup != "diplomacy":
-			var title = [L.t("hud.truce"), L.t("hud.trade"), L.t("hud.trade"), L.t("hud.gift")][v[3]]
+			var title = diplomacy.offer_title(v[3])
 			btn(
 				Rect2(size.x - 344, 85, 320, 42),
 				"talk" + str(v[0]),
@@ -1255,112 +1259,6 @@ func base_window(heading, w, h):
 	return b
 
 
-func draft():
-	var s = game.s
-	var p = s.f[me]
-	if not p.hand:
-		return
-	var x = size.x * .5
-	var show_bonus = p.hand.any(func(id): return game.upgrade(me, id))
-	var extra := 75 if show_bonus else 0
-	var y = size.y - 453 - extra
-	panel(Rect2(x - 535, y, 1070, 433 + extra), Color("0c2029f9"), GOLD, 8)
-	target(Rect2(x - 535, y, 1070, 433 + extra), "block")
-	text_at(x - 508, y + 43, L.t("hud.your_nation_s_fate"), 29, BONE, head)
-	center(x + 40, y + 39, L.t("hud.pick_one_of_three_auto_pick") + fmt(s.next - s.t), 17, LOW)
-	btn(Rect2(x + 326, y + 13, 133, 38), "book", L.t("hud.cards_held"), false, 16)
-	btn(Rect2(x + 472, y + 13, 42, 38), "close", "×", false, 22)
-	for j in 3:
-		var i = p.hand[j]
-		var k = int(i / 3)
-		var a = Rect2(x - 510 + j * 346, y + 67, 328, 344 + extra)
-		var left = a.position.x
-		var top = a.position.y
-		var shade = [Color("acdae6"), Color("b6cf94"), GOLD][k]
-		var h = target(a, "take" + str(i))
-		panel(a, Color("1e3339") if h else Color("162a31"), shade if h else LINE, 4)
-		draw_texture_rect(pics[i], Rect2(left + 4, top + 4, 320, 144), false)
-		var n = p.cards[i] + 1
-		icon(["ice", "leaf", "bell"][k], left + 24, top + 169, 23)
-		text_at(left + 43, top + 175, L.t(Game.FAMILIES[k]).to_upper(), 14, shade, bold)
-		if p.auto == i:
-			text_at(left + 310, top + 175, L.t("hud.auto_pick_2"), 13, LOW, bold, 2)
-		text_at(
-			left + 16,
-			top + 205,
-			L.t(Game.CARDS[i]) + ("  ×" + str(n) if n > 1 else ""),
-			24,
-			BONE,
-			head,
-			0,
-			301
-		)
-		wrap_text(left + 16, top + 228, game.desc(i, n), 304, 16, LOW, 20)
-		if game.upgrade(me, i):
-			text_at(
-				left + 16,
-				top + 295,
-				"+ " + L.t(Game.BONUSES[k]) + " ×" + str(game.family(me, k) + 1),
-				16,
-				GOLD,
-				bold,
-				0,
-				299
-			)
-			wrap_text(left + 16, top + 316, game.bonus(k, game.family(me, k) + 1), 300, 15, MINT, 18)
-		btn(Rect2(left + 14, top + 295 + extra, 300, 37), "take" + str(i), L.t("hud.take"), h, 17)
-
-
-func collection():
-	var p = game.s.f[me]
-	var b = base_window(L.t("hud.your_nation_s_cards"), 990, 598 if p.hand else 568)
-	var l = b.position.x
-	var top = b.position.y
-	center(size.x * .5, top + 77, L.t("hud.star_a_card_to_see_it"), 17, LOW, body, b.size.x - 52)
-	for k in 3:
-		var x = l + 24 + k * 318
-		var level = game.family(me, k)
-		icon(["ice", "leaf", "bell"][k], x + 18, top + 111, 27)
-		text_at(x + 38, top + 118, L.t(Game.FAMILIES[k]), 23, GOLD, head)
-		for j in 3:
-			var i = k * 3 + j
-			var y = top + 134 + j * 104
-			var b1 = Rect2(x, y, 304, 97)
-			var n = p.cards[i]
-			var hovered = target(b1, "pin" + str(i) if n else "block")
-			panel(
-				b1,
-				Color("21353a") if n else Color("10252b"),
-				GOLD if n and hovered else Color("3b504c"),
-				4,
-				false
-			)
-			text_at(
-				x + 10,
-				y + 27,
-				L.t(Game.CARDS[i]) + ("  ×" + str(n) if n else ""),
-				18,
-				BONE if n else DIM,
-				bold,
-				0,
-				245
-			)
-			if n:
-				center(x + 280, y + 28, "★" if i == p.pin else "☆", 21, GOLD if i == p.pin else LOW)
-			wrap_text(x + 10, y + 50, game.desc(i, maxi(1, n)), 282, 15, LOW if n else DIM, 18)
-		text_at(
-			x,
-			top + 470,
-			L.t(Game.BONUSES[k]) + ("  ×" + str(level) if level > 0 else ""),
-			18,
-			MINT if level else LOW,
-			bold
-		)
-		wrap_text(x, top + 494, game.bonus(k, maxi(1, level)), 297, 15, LOW, 19)
-	if p.hand:
-		btn(Rect2(size.x * .5 - 104, b.end.y - 52, 208, 37), "cards", L.t("hud.back_to_picks"), true, 17)
-
-
 func news():
 	var b = base_window(L.t("hud.island_news"), 656, 480)
 	var s = game.s
@@ -1385,133 +1283,6 @@ func news():
 		text_at(x, b.position.y + 206, L.t("hud.all_is_quiet_at_sea"), 20, LOW, serif)
 
 
-func inspector():
-	var s = game.s
-	var i = selected
-	var f = s.who[i]
-	var job = game.job_at(i)
-	var mine = f == me
-	var x = size.x * .5
-	var top = builder.shelf_top(self) - 163
-	var box = Rect2(x - 416, top, 832, 155)
-	target(box, "block")
-	panel(box, Color("10232afa"), GOLD, 7)
-	var left = box.position.x + 22
-	var info = L.t("hud.unclaimed_land")
-	var col = GOLD
-	if f >= 0:
-		col = C[f]
-		info = L.t("hud.your_land") if mine else game.country(f)
-		if i == game.capital(f):
-			info = L.t("hud.capital") + (L.t("hud.yours") if mine else L.t("hud.rival"))
-		if i == 20:
-			info = L.t("hud.held_by") + game.country(f)
-	elif i == 20:
-		info = L.t("hud.central_island")
-	elif game.is_crop(i):
-		info = L.t("hud.fields_2_food_every_15_s")
-	else:
-		info = L.t("hud.forest_2_wood_every_15_s")
-	text_at(left, top + 41, game.title(i), 29, col, head, 0, 248)
-	text_at(left, top + 70, info, 17, LOW, body, 0, 257)
-	if f >= 0:
-		icon("guard", left + 11, top + 106, 23)
-		text_at(left + 29, top + 112, L.t("hud.defense") + str(game.defence(i)), 17, BONE, bold, 0, 118)
-		if mine and i != 20:
-			var v = s.villages[i]
-			text_at(left, top + 138, L.t("hud.villagers_deliveries") % [v.n, v.saved], 15, LOW, body, 0, 252)
-	draw_line(Vector2(x - 125, top + 20), Vector2(x - 125, top + 135), Color("49574f"))
-	btn(Rect2(x + 360, top + 10, 42, 36), "close", "×", false, 23)
-	var bx = x - 105
-	if job:
-		if job.kind == Game.ATTACK:
-			combat.ongoing(self, job, bx, top)
-			return
-		var title = {Game.SETTLE: "hud.settling", Game.BUILD: "hud.building", Game.MOVE: "hud.relocating"}
-		text_at(bx, top + 39, L.t(title[job.kind]) + "   ·   " + game.country(job.f), 21, C[job.f], bold, 0, 440)
-		text_at(bx, top + 69, L.t("hud.s_left") % (job.end - s.t), 18, BONE, body, 0, 492)
-		text_at(bx, top + 110, L.t("hud.order_in_progress"), 17, LOW)
-		return
-	if i == 20 and (s.t < game.open_at or mine):
-		text_at(bx, top + 45, L.t("hud.hold_the_beacon_for_60_seconds"), 23, BONE, head)
-		var msg = (
-			L.t("hud.opens_in") + fmt(game.open_at - s.t)
-			if s.t < game.open_at
-			else L.t("hud.victory_in") + fmt(60 - s.held)
-		)
-		text_at(bx, top + 77, msg, 20, GOLD, bold)
-		text_at(bx, top + 110, L.t("hud.keep_a_route_to_your_capital"), 17, LOW)
-		return
-	if mine:
-		var village = s.villages[i]
-		var stage = Game.Hearth.stage(village)
-		var next = Game.Hearth.next_growth(village)
-		var summary = L.t("growth.stage" + str(stage))
-		if i not in game.connected(me):
-			summary += "   ·   " + L.t("hud.cut_off_from_the_capital")
-		elif next > 0:
-			summary += "   ·   " + L.t("growth.next") % next
-		if s.build[i] == 0 or village.get("auto_build", 0):
-			text_at(bx, top + 30, summary, 17, BONE, bold, 0, 447)
-			var detail = L.t("growth.automatic")
-			if s.build[i]:
-				detail = L.t("growth.rebuild") % [L.t(Game.KINDS[s.build[i]]), L.t(["", "growth.food", "growth.wood", "hud.2_defense"][s.build[i]])]
-			text_at(bx, top + 56, detail, 15, LOW, body, 0, 478)
-			for n in 3:
-				var xx = bx + n * 164
-				btn(
-					Rect2(xx, top + 68, 154, 40),
-					"build" + str(n + 1),
-					L.t(Game.KINDS[n + 1]),
-					s.build[i] == n + 1,
-					17,
-					s.f[me].w < 6 or (n == 2 and s.build[i] == Game.Works.FORT)
-				)
-				center(
-					xx + 77,
-					top + 134,
-					[L.t("hud.3_food"), L.t("hud.3_wood"), L.t("hud.2_defense")][n],
-					16,
-					LOW
-				)
-		else:
-			var b = s.build[i]
-			text_at(
-				bx,
-				top + 45,
-				(
-					L.t(Game.KINDS[b])
-					+ "   ·   "
-					+ ["", L.t("hud.3_food"), L.t("hud.3_wood"), L.t("hud.2_defense")][b]
-				),
-				23,
-				BONE,
-				head
-			)
-			text_at(
-				bx,
-				top + 88,
-				summary,
-				18,
-				LOW
-			)
-		if i == game.capital(me) and Game.Plots.can_choose_home(game, me):
-			btn(Rect2(left + 133, top + 85, 124, 38), "relocate_home", L.t("plot.move_home"), false, 15)
-		if i != game.capital(me) and s.f[me].move > 0:
-			btn(Rect2(left + 142, top + 84, 115, 43), "move", L.t("hud.move"), false, 15)
-		return
-	if f < 0 and i != Game.BEACON:
-		selected = -1
-		return
-	if game.allied(me, f):
-		text_at(bx, top + 39, L.t("teams.ally") + "   ·   " + game.country(f), 22, MINT, bold, 0, 439)
-		text_at(bx, top + 71, L.t("teams.hint"), 18, BONE, body, 0, 448)
-		if game.countries() > 2:
-			btn(Rect2(bx, top + 91, 217, 45), "talk" + str(f), L.t("hud.diplomacy"), false, 17)
-		return
-	combat.attack(self, i, left, bx, top)
-
-
 func zoom_to(pos: Vector2):
 	sea.focus = pos
 	sea.zoom = maxf(1.45, game.map_data.scale * .88)
@@ -1522,7 +1293,7 @@ func look_at_site(i):
 	builder.picked = -1
 	assault_extra = game.suggest_attack(me, i)
 	combat.shown = PackedInt64Array()
-	citizen = []
+
 	selected = i
 	popup = ""
 	moving = -1
@@ -1530,19 +1301,21 @@ func look_at_site(i):
 		zoom_to(game.positions[i])
 		return
 	var pt = sea.screen(game.positions[i])
-	if pt.y < 150 or pt.y > builder.shelf_top(self) - 221 or pt.x < 100 or pt.x > size.x - 100:
+	if pt.y < 150 or pt.y > inspector.top(self) - 57 or pt.x < 100 or pt.x > size.x - 100:
 		sea.focus = game.positions[i] + Vector2(0, 35. / sea.factor)
 		sea.change()
 
 
 func close_panel():
+	if popup == "diplomacy":
+		diplomacy.reset()
 	builder.picked = -1
 	if popup != "":
 		popup = ""
 	else:
 		selected = -1
 		moving = -1
-		citizen = []
+
 
 
 func tap(key, p):
@@ -1551,11 +1324,10 @@ func tap(key, p):
 		return
 	if key == "block":
 		return
+	soundscape.button(self, key)
 	if key == "voice_setup":
 		open_menu("settings")
-		menu.audio_tab = true
-		menu.discord_tab = false
-		menu.settings_back = "pause"
+		menu.preferences.open("pause", true)
 		return
 	if net.comms.handle(self, key):
 		return
@@ -1591,6 +1363,11 @@ func tap(key, p):
 		return
 	if page != "":
 		if key != "":
+			if page in ["profile", "result"] and menu.history.open:
+				menu.history.handle(key, p)
+				if page == "profile" and not menu.history.open:
+					profile.field.visible = true
+				return
 			if page == "atlas":
 				atlas.handle(key)
 			else:
@@ -1598,11 +1375,45 @@ func tap(key, p):
 		return
 	var s = game.s
 	var player = s.f[me]
+	# Choosing a view does not spend or abandon an outstanding order.
+	if key == "layers" and popup in ["", "layers"]:
+		popup = "" if popup else "layers"
+		return
+	if popup == "layers":
+		if key == "weather":
+			set_option("weather", not options.weather)
+			return
+		if key.begins_with("resource_"):
+			layers.resource = clampi(int(key.trim_prefix("resource_")), 0, 3)
+			layers.mode = layers.RESOURCES
+			return
+		if key.begins_with("layer_"):
+			layers.mode = clampi(int(key.trim_prefix("layer_")), 0, layers.LABELS.size() - 1)
+		popup = ""
+		return
 	if builder.handle(self, key, p):
 		return
+	if key.begins_with("army_plant_"):
+		army.open(army.PRODUCTION)
+		army.line = clampi(int(key.trim_prefix("army_plant_")), 0, 2)
+		popup = "army"
+		builder.close()
+		selected = -1
+		return
+	if army.handle(self, key):
+		return
+	if popup == "book" and almanac.handle(key):
+		return
+	if key.begins_with("navy_"):
+		issue(Game.NAVAL, int(key.trim_prefix("navy_")))
+		return
+	if key.begins_with("train_"):
+		issue(Game.TRAIN, int(key.trim_prefix("train_")))
+		return
 	if key == "claim_ok" and quote:
+		var terms: PackedInt64Array = _pressed_claim if pressed and pressed_id == "claim_ok" else game.frontier.terms(quote)
 		refresh_claim()
-		if not quote.err and net.play_claim(line_points):
+		if not terms.is_empty() and terms == game.frontier.terms(quote) and net.play_claim(line_points, terms):
 			play_fx("wood")
 			clear_claim()
 		elif not quote.err:
@@ -1617,7 +1428,7 @@ func tap(key, p):
 		clear_claim()
 	match key:
 		"esc":
-			if popup != "" or selected != -1 or moving != -1 or citizen or builder.picked >= 0:
+			if popup != "" or selected != -1 or moving != -1 or builder.picked >= 0:
 				close_panel()
 			else:
 				open_menu("pause")
@@ -1642,41 +1453,47 @@ func tap(key, p):
 		"normal":
 			if game.map_data.scale > 1:
 				selected = -1
-				citizen = []
+
 				moving = -1
 				popup = ""
 			sea.reset_camera()
 		"plus", "minus":
 			sea.rescale(size * .5, sea.zoom * (1.34 if key == "plus" else .75))
+		"stock", "progress":
+			popup = "" if popup == key else key
+			selected = -1
+			moving = -1
 		"cards":
+			if not player.hand:
+				almanac.begin(player)
 			popup = (
 				("" if popup == "draft" else "draft") if player.hand else ("" if popup == "book" else "book")
 			)
 			selected = -1
 			moving = -1
-			citizen = []
+
 		"book":
+			almanac.begin(player)
 			popup = "book"
 		"news":
 			popup = "" if popup == "news" else "news"
 		"army":
-			army.history = false
-			army.page = 0
+			army.open()
 			popup = "" if popup == "army" else "army"
 			selected = -1
-			citizen = []
-		"army_history":
-			army.history = not army.history
-			army.page = 0
-		"army_prev":
-			army.page -= 1
-		"army_next":
-			army.page += 1
+
+		"battle_report":
+			army.open(army.HISTORY, last_battle)
+			popup = "army"
+			selected = -1
+			notice = ""
 		"guard":
 			if not net.play(Game.GUARD, 0, int(not player.guard)):
 				toast(L.t("hud.order_no_longer_available"))
 		"relocate_home":
 			builder.begin(self, Vector2.INF, game.capital(me))
+		"bridgehead":
+			inspector.approach(self)
 		"march_siege":
 			assault_extra = 0 if assault_extra == Game.SIEGE else Game.SIEGE
 		"march_less", "march_more":
@@ -1701,16 +1518,18 @@ func tap(key, p):
 		"defend":
 			issue(8, selected)
 		_:
+			if diplomacy.handle(self, key):
+				return
 			if key.begins_with("talk"):
 				partner = int(key.substr(4))
 				popup = "diplomacy"
 				selected = -1
 				moving = -1
-				citizen = []
+
 			elif key.begins_with("treaty"):
 				var option = int(key.substr(6))
 				if issue(Game.TREATY, partner, option):
-					if option >= 4:
+					if option in [4, 5, 7]:
 						popup = ""
 					else:
 						play_fx("paper")
@@ -1740,13 +1559,6 @@ func tap(key, p):
 				if builder.picked >= 0:
 					close_panel()
 					return
-				if sea.detail >= 1.5 and moving < 0:
-					var who = sea.parish.nearby(sea.world(p))
-					if who:
-						citizen = who
-						selected = -1
-						return
-				citizen = []
 				var site = site_at(p)
 				if sea.overview and site < 0:
 					selected = -1
@@ -1755,15 +1567,40 @@ func tap(key, p):
 					selected = -1
 				elif site >= 0:
 					look_at_site(site)
-				elif selected >= 0 or citizen:
+				elif selected >= 0:
 					close_panel()
-				elif sea.region_at(sea.world(p)) >= 0:
-					builder.begin(self, sea.world(p))
 				else:
 					selected = -1
 
 
+# Right drag pans. A tap on neutral ground never opens the system menu.
+func context_at(p: Vector2):
+	if page != "" or hidden_hud or spectating:
+		return
+	if builder.active or quote or popup != "" or builder.picked >= 0:
+		tap("esc", p)
+		return
+	if hit(p) != "":
+		return
+	var site: int = site_at(p)
+	var cell: int = game.frontier.grid.index_of(sea.world(p))
+	var owner: int = game.s.who[site] if site >= 0 else game.s.land[cell] - 1 if cell >= 0 else -1
+	if owner < 0:
+		var ship: Dictionary = builder.ship_at(self, p)
+		owner = ship.get("f", -1)
+	if owner >= 0 and owner != me and game.alive(owner):
+		partner = owner
+		selected = -1
+		popup = "country"
+	elif selected != -1:
+		close_panel()
+
+
 func start_input(p, button = 0):
+	if page == "profile" and profile.press(p, button):
+		pan_button = button
+		pressed = false
+		return
 	if page == "atlas" and atlas.press(p, button):
 		pressed = false
 		return
@@ -1773,11 +1610,15 @@ func start_input(p, button = 0):
 	down = p
 	pointer = p
 	pressed_id = hit(p) if button == 0 else ""
+	_pressed_draft = game.s.f[me].draft if pressed_id.begins_with("take") else -1
+	_pressed_claim = game.frontier.terms(quote) if pressed_id == "claim_ok" else PackedInt64Array()
 	if pressed_id == "confirm":
 		combat.pressed = combat.shown
 
 
 func move_input(p):
+	if page == "profile":
+		profile.paint(p)
 	if page == "atlas":
 		atlas.move(p)
 	if pressed and pressed_id == "" and page in ["", "watch"] and popup == "":
@@ -1785,7 +1626,6 @@ func move_input(p):
 			drag = true
 			if (
 				page == ""
-				and not sea.overview
 				and not hidden_hud
 				and pan_button == 0
 				and not builder.active
@@ -1795,7 +1635,7 @@ func move_input(p):
 			):
 				clear_claim()
 				selected = -1
-				citizen = []
+
 				sketching = true
 				extend_claim(down)
 		if drag:
@@ -1808,8 +1648,13 @@ func move_input(p):
 
 
 func end_input(p):
+	if page == "profile" and profile.painting:
+		profile.paint(p)
+		profile.release()
+		pressed = false
+		return
 	if page == "settings" and pressed and pressed_id.begins_with("level_"):
-		menu.set_level(pressed_id, p.x)
+		menu.preferences.set_level(pressed_id, p.x)
 		pressed = false
 		pan_button = 0
 		return
@@ -1822,9 +1667,11 @@ func end_input(p):
 		sketching = false
 		refresh_claim()
 	elif pressed and not drag and pan_button == MOUSE_BUTTON_RIGHT:
-		tap("esc", p)
+		context_at(p)
 	elif pressed and not drag and not pan_button and p.distance_to(down) < 15:
-		if hit(p) == pressed_id:
+		if _pressed_draft >= 0 and game.s.f[me].draft != _pressed_draft:
+			toast(L.t("deal.changed"))
+		elif hit(p) == pressed_id:
 			tap(pressed_id, p)
 		elif pressed_id == "confirm" and selected >= 0 and combat.shown != combat.pressed:
 			toast(L.t("battle.recheck"))
@@ -1836,74 +1683,17 @@ func end_input(p):
 func _input(e):
 	if net == null or not net.comms:
 		return
+	if e is InputEventKey:
+		if hotkeys.input(self, e):
+			get_viewport().set_input_as_handled()
+		return
+	if e is InputEventMouseButton or e is InputEventScreenTouch or e is InputEventScreenDrag or (
+		e is InputEventMouseMotion and (e.relative != Vector2.ZERO or e.position != pointer)
+	):
+		hotkeys.clear_focus()
 	if mic.input(self, e):
 		get_viewport().set_input_as_handled()
 		return
-	if net.comms.input(self, e):
-		return
-	if page == "atlas" and e is InputEventKey and e.pressed and atlas.shortcut(e):
-		get_viewport().set_input_as_handled()
-		return
-	if e is InputEventKey and e.pressed and not e.echo:
-		if e.keycode == KEY_F2 and page == "":
-			clear_claim()
-			builder.close()
-			hidden_hud = not hidden_hud
-			selected = -1
-			citizen = []
-			popup = ""
-			moving = -1
-			pressed = false
-			drag = false
-			return
-		if e.keycode == KEY_F11:
-			get_window().mode = (
-				Window.MODE_WINDOWED
-				if get_window().mode == Window.MODE_FULLSCREEN
-				else Window.MODE_FULLSCREEN
-			)
-			return
-		if e.keycode == KEY_ESCAPE:
-			tap("esc", pointer)
-			get_viewport().set_input_as_handled()
-			return
-		if page == "watch" and demo.keypress(self, e.physical_keycode):
-			get_viewport().set_input_as_handled()
-			return
-		if page != "":
-			return
-		if sketching:
-			return
-		match e.physical_keycode:
-			KEY_ENTER, KEY_KP_ENTER:
-				if builder.active:
-					tap("plan_ok", pointer)
-				elif quote:
-					tap("claim_ok", pointer)
-			KEY_B:
-				tap("construct", pointer)
-			KEY_A:
-				tap("army", pointer)
-			KEY_SPACE:
-				tap("pause", pointer)
-			KEY_C:
-				tap("cards", pointer)
-			KEY_TAB:
-				tap("news", pointer)
-			KEY_HOME:
-				tap("home", pointer)
-			KEY_0:
-				tap("normal", pointer)
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
-				var slot: int = e.physical_keycode - KEY_1
-				if popup == "draft" and slot < 3 and game.s.f[me].hand.size() == 3:
-					tap("take" + str(game.s.f[me].hand[slot]), pointer)
-				elif popup == "" and not quote and not spectating and builder.source < 0:
-					tap("plan_tool_" + str(slot), pointer)
-			KEY_EQUAL:
-				tap("plus", pointer)
-			KEY_MINUS:
-				tap("minus", pointer)
 	elif e is InputEventScreenTouch:
 		last_touch = time
 		if e.pressed:
@@ -1912,6 +1702,9 @@ func _input(e):
 				start_input(e.position)
 			else:
 				pinch = true
+				profile.release()
+				if page == "atlas" and atlas.painting:
+					atlas.release(atlas.cursor)
 				pressed = false
 				drag = false
 				if sketching:
@@ -1925,7 +1718,9 @@ func _input(e):
 				drag = false
 	elif e is InputEventScreenDrag:
 		last_touch = time
-		if pinch and fingers.size() == 2 and page in ["", "watch"]:
+		if pinch and (fingers.size() != 2 or page not in ["", "watch"]):
+			return
+		if pinch:
 			var a = fingers.values()
 			var d = a[0].distance_to(a[1])
 			fingers[e.index] = e.position
@@ -1959,27 +1754,3 @@ func _input(e):
 	elif e is InputEventPanGesture and page in ["", "watch"]:
 		sea.focus += e.delta * 12. / sea.factor
 		sea.change()
-
-
-func inspect_citizen():
-	var i = citizen[0]
-	var h = citizen[1]
-	var s = game.s
-	var v = s.villages[i]
-	if s.who[i] < 0 or h >= v.n:
-		citizen = []
-		return
-	var person = game.Hearth
-	var k = person.role(v, h)
-	var x = size.x * .5
-	var y = builder.shelf_top(self) - 116
-	var b = Rect2(x - 338, y, 676, 108)
-	target(b, "block")
-	panel(b, Color("10232af7"), GOLD, 7)
-	var img = sea.parish.art["villager%d_0" % [[0, 4, 5, 1, 2, 0][k]]]
-	draw_texture_rect(img, Rect2(x - 316, y + 24, 48, 60), false)
-	text_at(x - 248, y + 38, person.name_for(v, h) + "   ·   " + L.t(person.JOB[k]), 23, BONE, head, 0, 325)
-	text_at(x - 248, y + 71, person.task(v, h, now()), 19, MINT, bold, 0, 325)
-	text_at(x + 110, y + 38, game.title(i), 18, C[s.who[i]], bold, 0, 157)
-	text_at(x + 110, y + 70, L.t("hud.villagers") + str(v.n), 16, LOW)
-	btn(Rect2(x + 282, y + 12, 40, 38), "close", "×", false, 22)

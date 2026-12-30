@@ -1,37 +1,14 @@
 extends RefCounted
 ## Menus draw directly over the living archipelago.
 const L = preload("res://i18n/catalog.gd")
-const PANEL_WIDTH := 492
-const TRACK_INSET := 42
-const TRACK_WIDTH := PANEL_WIDTH - 2 * TRACK_INSET
-const ADJUST = {
-	"ui": ["menu.ui_scale", 65, 110, 5],
-	"text": ["menu.text_size", 90, 115, 5],
-	"soft": ["menu.image_softness", 0, 100, 5]
-}
-const LEVELS = {
-	"volume": ["menu.volume", 0, 100, 10],
-	"effects": ["menu.effects", 0, 100, 5],
-	"music": ["menu.music", 0, 100, 5],
-	"ambience": ["menu.ambience", 0, 100, 5],
-	"voice": ["voice.volume", 0, 100, 5]
-}
-const SWITCH = {
-	"names": "menu.map_labels",
-	"floaters": "menu.floaters",
-	"hints": "menu.tips",
-	"notices": "menu.news_and_events",
-	"day": "menu.day_and_night_cycle",
-	"life": "menu.wildlife"
-}
+var preferences = preload("res://ui/preferences.gd").new()
+var guide = preload("res://ui/dialog_layout.gd").new()
 var app
+var history = preload("res://ui/recap.gd").new()
 var servers = preload("res://ui/servers.gd").new()
 var back_to = "title"
 var leave_back = "pause"
 var field_ready = false
-var settings_back = "title"
-var audio_tab := false
-var discord_tab := false
 
 
 func _fog(a, b, left, right):
@@ -88,6 +65,7 @@ func _title():
 	var bottom = y + 349
 	var c = app.GOLD if app.target(Rect2(x - 90, bottom - 24, 180, 48), "quit") else app.LOW
 	app.center(x, bottom + 7, L.t("menu.quit"), 20, c, app.bold, 172)
+	app.profile.title(app)
 	app.demo.set_menu_edge(x)
 
 
@@ -125,128 +103,16 @@ func _pause():
 	_action(p, "leave", L.t("menu.leave_match"), 358)
 
 
-func _panel_x() -> float:
-	if app.running:
-		return roundf(app.size.x - PANEL_WIDTH - 30)
-	return roundf(clampf(app.size.x * .211, 272., 421.) - PANEL_WIDTH * .5)
-
-
-func _settings():
-	var x := _panel_x()
-	var y := roundf((app.size.y - 680) * .5)
-	if not app.running:
-		_fog(0, x + PANEL_WIDTH, Color("081c24e0"), Color("081c2480"))
-		_fog(x + PANEL_WIDTH, x + PANEL_WIDTH + 276, Color("081c2480"), Color("081c2400"))
-	app.target(Rect2(Vector2.ZERO, app.size), "block")
-	var b := Rect2(x, y, PANEL_WIDTH, 680)
-	app.panel(b, Color("10252efc"), app.LINE, 10)
-	app.stroke(b.grow(-5), Color("354747"), 7)
-	app.text_at(x + 30, y + 52, L.t("menu.settings"), 37, app.BONE, app.head, 0, 203)
-	app.btn(Rect2(x + 248, y + 18, 158, 42), "language", L.t("common.language"), false, 17)
-	app.btn(Rect2(x + 420, y + 18, 46, 42), "esc", "×", false, 23)
-	var desktop := OS.get_name() in ["Windows", "Linux", "macOS"]
-	var width := 139 if desktop else 211
-	app.btn(Rect2(x + 29, y + 78, width, 44), "settings_game", L.t("menu.game_tab"), not audio_tab and not discord_tab, 17)
-	app.btn(Rect2(x + (177 if desktop else 252), y + 78, width, 44), "settings_audio",
-		L.t("menu.audio_tab"), audio_tab, 17)
-	if desktop:
-		app.btn(Rect2(x + 324, y + 78, width, 44), "settings_discord", "Discord", discord_tab, 17)
-	if discord_tab and desktop:
-		_discord(x, y)
-	elif audio_tab:
-		_switch(x, y + 158, "sound", L.t("menu.all_sounds"))
-		_switch(x, y + 202, "mic", L.t("voice.switch"))
-		_divider(x, y + 228)
-		var cy := y + 256
-		for k in LEVELS:
-			_level(x, cy, k)
-			cy += 68
-	else:
-		var cy := y + 162
-		for k in ADJUST:
-			_adjust(x, cy, k, ADJUST[k], app.options[k])
-			cy += 50
-		_divider(x, y + 297)
-		cy = y + 328
-		for k in SWITCH:
-			_switch(x, cy, k, L.t(SWITCH[k]))
-			cy += 44
-	_divider(x, y + 581)
-	app.btn(Rect2(x + 29, y + 602, 202, 49), "reset_options", L.t("menu.reset"), false, 18)
-	app.btn(Rect2(x + 243, y + 602, 220, 49), "esc", L.t("menu.done"), true, 18)
-
-
-func _discord(x: float, y: float):
-	_switch(x, y + 163, "discord", L.t("presence.switch"))
-	_divider(x, y + 194)
-	var state: String = app.discord.status if app.options.discord else "off"
-	app.diamond(Vector2(x + 38, y + 230), 6, app.MINT if state in ["active", "connected"] else app.LOW)
-	app.text_at(x + 57, y + 237, L.t("presence." + state), 19, app.BONE, app.bold, 0, 392)
-	app.wrap_text(x + 30, y + 274, L.t("presence.privacy"), 432, 17, app.LOW, 23)
-	_divider(x, y + 351)
-	app.text_at(x + 30, y + 394, L.t("presence.overlay"), 23, app.GOLD, app.head, 0, 422)
-	var info := "presence.windows" if OS.get_name() == "Windows" else "presence.unsupported"
-	app.wrap_text(x + 30, y + 428, L.t(info), 428, 17, app.BONE, 23)
-	app.btn(Rect2(x + 29, y + 509, 434, 45), "overlay_help", L.t("presence.help"), false, 17)
-
-
-func _divider(x, y):
-	app.draw_line(Vector2(x + 30, y), Vector2(x + PANEL_WIDTH - 30, y), app.LINE)
-
-
-func _adjust(x, y, k, row, value: int):
-	app.text_at(x + 30, y + 7, L.t(row[0]), 18, app.BONE, app.body, 0, 242)
-	app.btn(Rect2(x + 279, y - 21, 46, 42), "less_" + k, "−", false, 22, value <= row[1])
-	app.center(x + 371, y + 7, str(value) + "%", 19, app.GOLD, app.bold, 81)
-	app.btn(Rect2(x + 417, y - 21, 46, 42), "more_" + k, "+", false, 22, value >= row[2])
-
-
-func _switch(x, y, k, caption):
-	var on: bool = app.options[k]
-	var hover = app.target(Rect2(x + 23, y - 22, PANEL_WIDTH - 46, 44), "toggle_" + k)
-	app.text_at(x + 30, y + 7, caption, 18, app.GOLD if hover else app.BONE, app.body, 0, 306)
-	app.text_at(x + 395, y + 6, L.t("menu.on") if on else L.t("menu.off"), 16, app.LOW, app.body, 2)
-	var rim = app.GOLD if hover else app.LINE if on else Color("465f64")
-	app.panel(Rect2(x + 408, y - 12, 54, 24), Color("574a33") if on else app.DARK, rim, 4, false)
-	app.draw_rect(Rect2(x + (436 if on else 412), y - 8, 22, 16), app.GOLD if on else app.DIM)
-
-
-func _level_at(k: String, px: float) -> int:
-	var step: int = LEVELS[k][3]
-	var amount := clampf((px - _panel_x() - TRACK_INSET) / TRACK_WIDTH, 0., 1.)
-	return roundi(amount * 100. / step) * step
-
-
-func _level(x, y, k: String):
-	var key := "level_" + k
-	var hover = app.target(Rect2(x + 29, y + 21, 434, 26), key)
-	var dragging: bool = app.pressed and app.pressed_id == key
-	var value: int = _level_at(k, app.pointer.x) if dragging else app.options[k]
-	_adjust(x, y, k, LEVELS[k], value)
-	var fill := roundi(TRACK_WIDTH * value * .01)
-	var start := Vector2(x + TRACK_INSET, y + 34)
-	var tone = app.GOLD if app.options.sound else app.DIM
-	app.draw_rect(Rect2(start - Vector2(0, 2), Vector2(TRACK_WIDTH, 4)), Color("385255"))
-	if fill:
-		app.draw_rect(Rect2(start - Vector2(0, 2), Vector2(fill, 4)), tone)
-	app.diamond(start + Vector2(fill, 0), 10 if dragging or hover else 8, app.BONE if hover else tone)
-
-
-# Preview on drag, save once on release even when the pointer is outside.
-func set_level(key: String, px: float):
-	var k := key.trim_prefix("level_")
-	if audio_tab and LEVELS.has(k):
-		app.set_option(k, _level_at(k, px))
-
-
 func _help():
 	# On the title screen the live demo is always the small bay. Explain
 	# the actual map selected for the player's next game.
 	var world_scale: int = app.game.map_data.scale if app.running else app.room.size_scale
 	var beacon = app.game.s.beacon if app.running else app.room.beacon
-	var p = _frame(758, 662, L.t("menu.how_to_play"), L.t("menu.zoom_in_and_select_a_villager"))
-	var x = p.x - 302
-	var y = p.y + 166
+	var rect: Rect2 = guide.popup(app, L.t("menu.how_to_play"), 793, 672)
+	var p := Vector2(rect.get_center().x, rect.position.y)
+	guide.center(p.x, p.y + 94, L.t("menu.control_map"), 19, app.BONE, app.body, 729)
+	var x = p.x - 336
+	var y = p.y + 142
 	var rows = [
 		["flag", L.t("menu.draw_your_border"), L.t("menu.hold_the_left_mouse_button_and")],
 		["food", L.t("menu.found_villages"), L.t("menu.place_town")],
@@ -269,14 +135,13 @@ func _help():
 		var teams = app.game.s.teams if app.running else app.room.team_mode() > 0
 		rows[-1] = ["banner", L.t("room.capitals"), L.t("teams.capital_hint" if teams else "room.capital_hint")]
 	for row in rows:
-		app.icon(row[0], x + 4, y + 16, 42)
-		app.text_at(x + 44, y, row[1], 22, app.GOLD, app.head)
-		app.wrap_text(x + 44, y + 24, row[2], 556, 17, app.BONE, 21)
-		y += 80
-	app.center(p.x, p.y + 572, L.t("menu.drag_with_the_right_or_middle"), 16, app.LOW, app.body, 656)
-	var pause_hint = L.t("menu.space_pause") if app.net.mode == 0 else ""
-	app.center(p.x, p.y + 596, pause_hint + L.t("menu.esc_back_f2_toggle_ui_f11"), 16, app.LOW, app.body, 656)
-	app.btn(Rect2(p.x - 105, p.y + 608, 210, 39), "esc", L.t("menu.back"), true, 18)
+		guide.icon(row[0], x + 4, y + 16, 42)
+		guide.text_at(x + 44, y, row[1], 22, app.GOLD, app.head)
+		guide.wrap_text(x + 44, y + 24, row[2], 625, 18, app.BONE, 22)
+		y += 84
+	guide.center(p.x, p.y + 565, L.t("menu.drag_with_the_right_or_middle"), 16, app.LOW, app.body, 656)
+	guide.center(p.x, p.y + 591, app.hotkeys.help(app.net.mode == 0), 16, app.LOW, app.body, 656)
+	guide.btn(Rect2(p.x - 105, p.y + 608, 210, 45), "esc", L.t("menu.back"), true, 18)
 
 
 func _join():
@@ -364,6 +229,8 @@ func _result():
 	if s.teams and s.winner < 0 and g.side_alive(app.me) > 0:
 		heading = L.t("menu.capital_lost")
 	var p: Vector2 = _frame(w, h, heading)
+	if app.recap.ended and app.recap.samples:
+		app.btn(Rect2(p.x + w*.5 - 183, p.y + 28, 151, 42), "recap", L.t("recap.title"), false, 17)
 	app.center(p.x, p.y + 133, lead, 27, accent, app.bold, w - 64)
 	app.center(p.x, p.y + 168, detail, 21, app.LOW, app.body, w - 64)
 	app.draw_colored_polygon(app.shape(Rect2(p.x - 277, p.y + 193, 554, 64), 8), app.DARK)
@@ -404,15 +271,20 @@ func _leave():
 
 
 func draw():
+	if app.page in ["result", "profile"] and history.open:
+		history.draw(app)
+		return
 	match app.page:
 		"title":
 			_title()
+		"profile":
+			app.profile.editor(app)
 		"watch":
 			app.demo.draw(app)
 		"pause":
 			_pause()
 		"settings":
-			_settings()
+			preferences.draw(app)
 		"help":
 			_help()
 		"setup", "network":
@@ -435,6 +307,29 @@ func draw():
 
 
 func handle(key: String):
+	if key == "recap" and app.page == "result":
+		history.show(app.recap)
+		return
+	if key == "recap_last" and app.page == "profile":
+		var saved = preload("res://recap.gd").new()
+		if saved.read_local(app.game):
+			history.show(saved)
+			app.profile.field.release_focus()
+			app.profile.field.visible = false
+		else:
+			app.toast(L.t("recap.failed"))
+		return
+	if app.page == "profile":
+		app.profile.handle(app, key)
+		return
+	if app.page == "title" and key == "profile":
+		app.profile.open(app)
+		return
+	if app.page == "title" and key == "steam_join" and app.steam.pending:
+		app.addr.text = app.steam.pending
+		app.steam.pending = ""
+		app.open_menu("join")
+		return
 	if app.page == "connecting":
 		if key == "esc":
 			app.directory.open(app)
@@ -458,6 +353,8 @@ func handle(key: String):
 				if key.begins_with("server_join_"):
 					app.directory.join(app, key.trim_prefix("server_join_"))
 		return
+	if app.page == "lobby" and servers.handle_lobby(app, key):
+		return
 	if key == "atlas":
 		app.atlas.open()
 		return
@@ -469,30 +366,7 @@ func handle(key: String):
 		app.room.handle(app, key)
 		return
 	if app.page == "settings":
-		if key == "esc":
-			app.open_menu(settings_back)
-		elif key in ["settings_game", "settings_audio", "settings_discord"]:
-			audio_tab = key == "settings_audio"
-			discord_tab = key == "settings_discord"
-		elif key == "overlay_help" and discord_tab:
-			OS.shell_open("https://support.discord.com/hc/articles/217659737")
-		elif key == "reset_options":
-			app.restore_options()
-		elif key == "language":
-			app.set_option("language", L.next_code())
-		elif key.begins_with("toggle_"):
-			var k = key.trim_prefix("toggle_")
-			if (audio_tab and k in ["sound", "mic"]) or (discord_tab and k == "discord") or (
-				not audio_tab and not discord_tab and SWITCH.has(k)
-			):
-				app.set_option(k, not app.options[k])
-		elif key.begins_with("less_") or key.begins_with("more_"):
-			var k = key.substr(5)
-			var rows = LEVELS if audio_tab else ADJUST
-			if rows.has(k):
-				var row = rows[k]
-				var step = row[3] if key.begins_with("more_") else -row[3]
-				app.set_option(k, clampi(int(app.options[k]) + step, row[1], row[2]))
+		preferences.handle(app, key)
 		return
 	match key:
 		"solo":
@@ -510,9 +384,7 @@ func handle(key: String):
 			back_to = app.page
 			app.open_menu("help")
 		"settings":
-			settings_back = app.page
-			audio_tab = false
-			discord_tab = false
+			preferences.open(app.page)
 			app.open_menu("settings")
 		"observe_match":
 			app.observe_match()

@@ -162,7 +162,7 @@ function Update-ExportPeer($Peer) {
     if (
         $Peer.Process.ExitCode -ne 0 -or ($side -eq 'host' -and !$Peer.Ready) -or
         !($lines -match "^BOOT export (Windows|Linux) x86_64 .+ $scenario$") -or
-        ($ticks -join ',') -ne '0,15,30' -or !($lines -match "^PASS export $side (Windows|Linux)$")
+        ($ticks -join ',') -ne '0,15,30,75,105,123' -or !($lines -match "^PASS export $side (Windows|Linux)$")
     ) {
         throw "Incomplete export test on $side, exit code $($Peer.Process.ExitCode)"
     }
@@ -185,7 +185,7 @@ try {
     while ($peers.Done -contains $false) {
         foreach ($peer in $peers) { Update-ExportPeer $peer }
     }
-    Write-Host "PASS $scenario ($Role), matching checkpoints at 0, 15, 30"
+    Write-Host "PASS $scenario ($Role), matching checkpoints at 0, 15, 30, 75, 105, 123"
 } finally {
     foreach ($peer in $peers) {
         if (!$peer.Process.HasExited) {

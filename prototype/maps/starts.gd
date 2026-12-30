@@ -115,7 +115,7 @@ func _grade(tiles: PackedByteArray, ferries: Dictionary):
 	for i in _points.size():
 		var cell := Vector2i((_points[i] / step).floor())
 		var tile := tiles[cell.y * Rules.BASE_GRID.x + cell.x]
-		var food: bool = i in Rules.CROPS if i <= GOAL else tile in [1, 4]
+		var food: bool = tile in [1, 4]
 		yields.append(1 if food else 2)
 		var dry := 0
 		for offset in footprint:

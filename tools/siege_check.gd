@@ -48,6 +48,8 @@ func standing_orders():
 	check(g.act(1, Game.ATTACK, 2), "first threat to village")
 	g.tick([])
 	check(g.act(1, Game.ATTACK, 0), "later threat to capital")
+	var plan = g.guard_plan([], 0)
+	check(plan.size() == 1 and plan.has(0) and not plan.has(2), "preview never promises the same reserve twice")
 	g.tick([])
 	check(budget(g).z == 2, "hold the last pair for the newly threatened capital")
 	g.tick([])
@@ -149,7 +151,7 @@ func fort_area():
 			W.level(g, b) == 2
 			and W.fort_bonus(g, 0) == 3
 			and W.fort_bonus(g, 2) == 3
-			and not W.upgrade(g, 0, 0)
+			and W.upgrade_quote(g, 0, 0).level == 3
 		),
 		"upgraded radius reaches another town"
 	)

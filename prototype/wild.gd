@@ -38,6 +38,17 @@ const SHOALS = [
 	Vector2(499, 239),
 	Vector2(165, 61)
 ]
+# Sheltered forest runs and offshore porpoise paths on the original islands.
+const GROVES := [
+	Vector2(59, 117), Vector2(259, 138), Vector2(200, 181), Vector2(491, 141),
+	Vector2(606, 111), Vector2(693, 109), Vector2(112, 318), Vector2(202, 284),
+	Vector2(304, 355), Vector2(501, 318), Vector2(582, 270), Vector2(726, 291)
+]
+const SOUNDINGS := [
+	Vector2(163, 29), Vector2(449, 28), Vector2(242, 447), Vector2(721, 447)
+]
+const DEN_ROOM := Vector2i(21, 9)
+const POD_ROOM := Vector2i(28, 15)
 const COLORS = {
 	"#": "332920",
 	"o": "724329",
@@ -68,7 +79,10 @@ var meadows = []
 var hares = []
 var ponds = []
 var ripples = []
+var groves = []
+var soundings = []
 var _blocks := {}
+var _feet := -1
 
 
 func _art(key: String, rows: Array):
@@ -94,9 +108,12 @@ func setup(sea):
 		hares = HARES
 		ponds = PONDS
 		ripples = SHOALS
+		groves = GROVES
+		soundings = SOUNDINGS
 	else:
 		_place_animals(sea)
 	_index_animals(sea)
+	sea.forest.finish_trails()
 
 
 func _place_animals(sea):
@@ -122,6 +139,7 @@ func _place_animals(sea):
 		if p.is_finite():
 			ponds.append([p.x, p.y, dx, rng.randf_range(0., 24.)])
 	_place_edges(sea, rng)
+	_place_woods(sea, rng)
 	# Open sea or custom maps with very little accessible shoreline.
 	for i in range(ripples.size(), SHOALS.size() * sea.world_scale):
 		var p = sea.find_patch(rng, Vector2i(18, 12), false)
@@ -159,27 +177,109 @@ func _place_edges(sea, rng: RandomNumberGenerator):
 			continue
 		elif sea._clear_patch(p, Vector2i(60, 45), false):
 			continue
-		var extent := Vector2i(18, 12)
-		if not sea._clear_patch(p, extent, dry):
-			continue
-		var area := Rect2i(p - extent, extent * 2 + Vector2i.ONE)
-		if not dry and sea._overlaps_crossing(area):
-			continue
-		var free := true
-		var margin := area.grow(12)
-		for other in sea._reserved.get(p / sea.BLOCK, []):
-			if margin.intersects(other):
-				free = false
-				break
-		if free:
-			sea._reserve(area)
+		if _occupy(sea, p, Vector2i(18, 12), dry, 12):
 			if dry:
 				hares.append([p.x - 11., p.x + 11., float(p.y)])
 			else:
 				ripples.append(Vector2(p))
 
 
+func _occupy(sea, p: Vector2i, extent: Vector2i, dry: bool, gap: int) -> bool:
+	if not sea._clear_patch(p, extent, dry):
+		return false
+	var area := Rect2i(p - extent, extent * 2 + Vector2i.ONE)
+	if not dry and sea._overlaps_crossing(area):
+		return false
+	var margin := area.grow(gap)
+	for other in sea._reserved.get(p / sea.BLOCK, []):
+		if margin.intersects(other):
+			return false
+	if dry and not sea.forest.trail(p):
+		return false
+	sea._reserve(area)
+	return true
+
+
+func _place_woods(sea, rng: RandomNumberGenerator):
+	groves = []
+	soundings = []
+	var scale: int = sea.world_scale
+	var land_count := 9 * scale * scale
+	var pod_count := 2 * scale * scale
+	var bound := Vector2i(sea.world_size) - Vector2i.ONE
+	var tiles: PackedByteArray = sea.map_data.tiles
+	for attempt in 184 * scale * scale:
+		if groves.size() >= land_count and soundings.size() >= pod_count:
+			break
+		var p := Vector2i(rng.randi_range(30, bound.x - 30), rng.randi_range(18, bound.y - 18))
+		var tile: Vector2i = p / sea.cell_size
+		var kind := tiles[tile.y * sea.GRID.x + tile.x]
+		if kind == sea.Landscape.FOREST and groves.size() < land_count:
+			if _occupy(sea, p, DEN_ROOM, true, 6):
+				groves.append(Vector2(p))
+		elif kind == sea.Landscape.WATER and soundings.size() < pod_count:
+			if _occupy(sea, p, POD_ROOM, false, 18):
+				soundings.append(Vector2(p))
+
+
 func _make_sprites():
+	# Heads face right in the source stamps, including both swimming poses.
+	_art("fox0", [
+		".........o.o..", ".........rar..", ".........akrc.",
+		".....orraarcc#", "wfaorraaarrc..", ".craorrrrcc...",
+		"....#o...o....", "....#....#....",
+	])
+	_art("fox1", [
+		".........o.o..", ".........rar..", "cc.......akrc.",
+		".fao.orraarcc#", "..rorraaarrc..", "....orrrrcc...",
+		"....o....oo...", "...#......#...",
+	])
+	_art("sniff", [
+		".c...........", ".wfo.orro.o.o", "..rarraaarrar",
+		"....orrrroarc", "....oo...orkc", "....#....#..#",
+	])
+	_art("boar0", [
+		"....###..k.#.", "...#obbooo##.", ".##obhbboooo.",
+		"#.#obbbbo#oko", ".##ooooo#oocg", "...#####o#c..",
+		"...#....#....", "...k....k....",
+	])
+	_art("boar1", [
+		"....###..k.#.", "...#obbooo##.", ".##obhbboooo.",
+		"#.#obbbbo#oko", ".##ooooo#oocg", "...#####o#c..",
+		"..o.....oo...", "..k......k...",
+	])
+	_art("root", [
+		"....###......", "...#obbooo#..", ".##obhbboo##.",
+		"#.#obbbbo#oo#", ".##ooooo#ooko", "...#####o#ocg",
+		"...k....k.c..",
+	])
+	_art("piglet", [
+		"...oo.o.", "..rahroo", ".ororr#b", ".#booofg", "..#..#.."
+	])
+	_art("owl0", [
+		"....##......", "....obh.....", "...#ohb.....",
+		"...#bbc.oo..", "...#ohbcchh.", "ohboohbckfc.",
+		".#obbooby#..", "...k.k......"
+	])
+	_art("owl1", [
+		"........oo..", "...ooohbchh.", "ohboohbckfc.",
+		".#obbooby#..", "...#bbc.....", "...#ohb.....",
+		"....obb.....", ".....o......"
+	])
+	_art("fin", [
+		"......n.....", ".....dn.....", "....dnnsj...", "..nnnnnnsnk.", "nddddnnnnnns"
+	])
+	_art("porpoise", [
+		"......n......", ".....dn......", "....ndnsjj...",
+		"...dnnnnsns..", "..dnsjjsnnks.", ".ndjsccwwsssj",
+		".dnsc........", "nd...........", "nnn.........."
+	])
+	_art("dive_in", [
+		".n...........", "nnn....n.....", ".nd...nn.....",
+		"..dnnnnns....", "...nnsjnns...", ".....sswnnns.",
+		"........wskns", "..........swj"
+	])
+	_art("calf", ["...n....", "..dnjs..", ".dnnsnk.", "ndsswwns"])
 	var high = [
 		".......b.b..b",
 		".......b.b.bb",
@@ -262,12 +362,18 @@ func _make_sprites():
 
 
 func _blit(sea, key: String, pos: Vector2, left: bool, tint = Color.WHITE):
-	var t = sprites[key][int(left)]
-	sea.draw_texture(t, (pos - Vector2(t.get_width() * .5, t.get_height())).round(), tint)
+	var t: Texture2D = sprites[key][int(left)]
+	var origin := (pos - Vector2(t.get_width() * .5, t.get_height())).round()
+	if _feet >= 0:
+		sea.forest.draw(t, origin, _feet)
+		_feet = -1
+	else:
+		sea.draw_texture(t, origin, tint)
 
 
 func _ground(sea, pt: Vector2, w: float):
-	sea.line(pt - Vector2(w, 0), pt + Vector2(w + 1, 0), SHADOW, 1.4)
+	_feet = roundi(pt.y)
+	sea.forest.shadow(pt, w)
 
 
 func _graze(sea, animal, idx: int, t: float):
@@ -463,13 +569,82 @@ func _pool(sea, q: Vector2, idx: int, t: float, close: float, night: float):
 		_splash(sea, q + Vector2(4. * dir, 0), age - .36, activity)
 
 
+# A fox stops mid-stride to scent the trail. Boar forage in pairs and the
+# piglet circles the adult before the return, keeping a continuous path.
+func _woodland(sea, patch: Vector2, i: int, t: float, close: float, night: float):
+	var interval := 13. + .43 * (i % 4)
+	var cycle := fposmod(t + i * 5.61, 2. * interval)
+	var left := cycle >= interval
+	var age := fmod(cycle, interval)
+	var facing := -1. if left else 1.
+	var sow := i % 2 == 1
+	var progress := smoothstep(0., 7., age)
+	var step := age < 7.
+	if not sow:
+		progress = .5 * (smoothstep(0., 3., age) + smoothstep(4.4, 6.55, age))
+		step = age < 3. or (age >= 4.4 and age < 6.55)
+	var dx := (progress * 18. - 9.) * facing
+	var p := patch + Vector2(dx, sin(progress * PI) * 1.3)
+	var gait := int(t * (3.65 if sow else 5.8)) % 2
+	var pose := ("boar" if sow else "fox") + str(gait if step else 0)
+	if not step and age < interval - 1. and fmod(age, 3.5) > .8:
+		pose = "root" if sow else "sniff"
+	_ground(sea, p, 4.)
+	_blit(sea, pose, p - Vector2(0, gait if step else 0), left)
+	if sow:
+		var follow := smoothstep(0., 7., age - .85)
+		var turn := smoothstep(interval - 4., interval - 1., age)
+		var x := (follow * 18. - 9. + lerpf(-5., 5., turn)) * facing
+		var q := patch + Vector2(x, 3. + 1.4 * sin(PI * turn))
+		_ground(sea, q, 2.)
+		var hop := sin(t * 11.) * .55 if age < 7.6 else 0.
+		_blit(sea, "piglet", q - Vector2(0, hop), left)
+	if close * night <= .02:
+		return
+	if i % 3 == 0:
+		var phase := t * .45 + 1.84 * i
+		var perch := patch + Vector2(14. * sin(phase), -13. - 3. * cos(phase * 2.))
+		var wing := int(t * 3.65) % 2 if cos(phase * 3.) < .45 else 0
+		_blit(sea, "owl" + str(wing), perch, cos(phase) < 0., Color(Color.WHITE, close * night))
+	else:
+		_fireflies(sea, patch, t + .77 * i, close * night)
+
+
+# A porpoise surfaces silently, arches out of the sea and slips back under
+# with a wake. Its calf follows a beat later on the same leg.
+func _pod(sea, patch: Vector2, i: int, t: float, close: float):
+	var interval := 11. + i % 5
+	var cycle := fposmod(t + i * 4.321, 2. * interval)
+	var left := cycle >= interval
+	var age := fmod(cycle, interval)
+	var dir := -1. if left else 1.
+	for k in 2:
+		var u := (age - .94 * k) / 7.
+		if u <= 0. or u >= 1.:
+			continue
+		var light := smoothstep(0., .14, u) * (1. - smoothstep(.78, .98, u))
+		var p := patch + Vector2(dir * (u - .5) * 34., k * 4.)
+		var leap := clampf((u - .32) / .23, 0., 1.)
+		var height := sin(leap * PI) * (6. - k * 3.)
+		var pose := "fin"
+		if k == 1:
+			pose = "calf"
+		elif height > .5:
+			pose = "porpoise" if leap <= .59 else "dive_in"
+		if height < 1. and light > .28:
+			_float(sea, p, dir * light, 3.7 - k)
+		_blit(sea, pose, p + Vector2(0, 2. - height), left, Color(Color.WHITE, light))
+		var entry := patch + Vector2(dir * 1.7, k * 4.)
+		_splash(sea, entry, (u - .55) * 7., close * (.78 - k * .35))
+
+
 func _index_animals(sea):
 	_blocks.clear()
-	var groups = [meadows, hares, ponds, ripples]
+	var groups = [meadows, hares, ponds, ripples, groves, soundings]
 	for group in groups.size():
 		for i in groups[group].size():
 			var item = groups[group][i]
-			var pos: Vector2 = item if group == 3 else Vector2(item[0], item[1 if group == 2 else 2])
+			var pos: Vector2 = item if group >= 3 else Vector2(item[0], item[1 if group == 2 else 2])
 			var block = Vector2i(pos) / sea.BLOCK
 			if not _blocks.has(block):
 				_blocks[block] = []
@@ -482,8 +657,7 @@ func paint(sea):
 	var close := smoothstep(1., 1.8, sea.detail)
 	var night := 0.
 	if sea.app.options.day and (sea.app.running or sea.app.page == "watch"):
-		var hour := fposmod(t, sea.day.CYCLE)
-		night = smoothstep(74., 99., hour) * (1. - smoothstep(113., sea.day.CYCLE, hour))
+		night = sea.day.sky(t).z
 	var lo = Vector2i(sea.visible_world.position) / sea.BLOCK
 	var hi = Vector2i(sea.visible_world.end) / sea.BLOCK
 	for y in range(lo.y, hi.y + 1):
@@ -504,3 +678,7 @@ func paint(sea):
 						_flock(sea, ponds[i], t, close)
 					3:
 						_pool(sea, ripples[i], i, t, close, night)
+					4:
+						_woodland(sea, groves[i], i, t, close, night)
+					5:
+						_pod(sea, soundings[i], i, t, close)

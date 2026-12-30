@@ -53,6 +53,18 @@ func _shelf_input():
 			)
 			last = b.end.x
 		controls_fit("Полка %s" % preset[2])
+		for page in [1, 2, 0]:
+			await button("plan_page")
+			for slot in 5:
+				var tool: int = app.builder.shortcut(slot)
+				var id: String = "plan_tool_" + str(tool) if tool else "construct"
+				var rect := control(id)
+				check(
+					tool == app.builder.PAGES[page][slot] and rect.size.y >= 48.
+					and app.hit(rect.get_center()) == id,
+					"Работает вкладка %d, постройка %s" % [page, app.L.t(Works.NAMES[tool])]
+				)
+			controls_fit("Группа %d %s" % [page, preset[2]])
 	app.options = original
 	app.apply_options()
 	await frame()
@@ -270,7 +282,7 @@ func inspect_work(idx: int, finger := false) -> bool:
 		await click(point)
 	return check(
 		app.builder.picked == idx and not app.builder.active and app.selected == -1
-		and not app.citizen and app.popup == "" and control("close").has_area()
+		and app.popup == "" and control("close").has_area()
 		and control("alert" + str(b.home)).has_area() and control("construct").has_area()
 		and wallet() == budget,
 		"Выбрана постройка %s, привязка к городу %d" % [app.L.t(Works.NAMES[b.kind]), b.home]
@@ -361,12 +373,10 @@ func advance(t: int) -> bool:
 	return check(app.paused, "Проверяем состояние на паузе")
 
 
-func yields_without_land() -> Vector2i:
-	var g = app.game
-	var result = g.income(app.me)
-	for k in 2:
-		var area: int = g.s.f[app.me].harvest[k] + g.s.area[app.me][k]
-		result[k] -= floori(float(area) / g.frontier.harvest_threshold)
+func building_yields() -> Vector2i:
+	# Test the raw bonus independently of overstock and city upkeep.
+	var result := [0, 0]
+	Works.production(app.game, app.me, result)
 	return Vector2i(result[0], result[1])
 
 
@@ -407,11 +417,33 @@ func crossing(home: int, landing: Vector2, wood: int, duration: int):
 
 func inspect_finished(home: int) -> bool:
 	var s = app.game.s
+	# A tall neighbouring keep can overlap the city gate. Clicking the
+	# overlapping pixels must still open the city, then the fort below it.
+	var keep: Dictionary = s.works[2]
+	var original_position: Vector2 = keep.pos
+	keep.pos = app.game.positions[home] + Vector2(0, 30)
+	keep.upgrade_end = s.t
+	await frame()
+	await click(app.sea.screen(app.game.positions[home]))
+	check(app.selected == home and app.builder.picked < 0, "Башня у ворот не перехватывает нажатие на город")
+	await button("close")
+	await inspect_work(2)
+	await button("close")
+	keep.pos = original_position
+	keep.erase("upgrade_end")
+	await frame()
 	for idx in s.works.size():
 		if not await inspect_work(idx):
 			return false
 	controls_fit("Осмотр верфи")
 	var port = s.works.back()
+	for mode in 3:
+		var button_id := "navy_" + str(mode)
+		check(control(button_id).has_area(), "Кнопка приказа флоту " + button_id)
+	var ships = s.fleet.filter(func(ship): return ship.f == app.me and not ship.trade)
+	if check(ships.size() == 1, "Корабль вышел с новой верфи"):
+		var point: Vector2 = app.sea.screen(ships[0].p)
+		check(app.builder.ship_at(app, point) == ships[0], "Выбор видимого корабля в море")
 	await click(app.sea.screen(port.launch))
 	check(app.builder.picked == s.works.size() - 1, "Причал также открывает верфь")
 	var original_options = app.options.duplicate()
@@ -434,22 +466,10 @@ func inspect_finished(home: int) -> bool:
 	await button("plus")
 	var fort = s.works[2]
 	var p: Vector2 = app.sea.screen(fort.pos - Vector2(0, 8))
-	var near: Vector2 = app.sea.world(p + Vector2(2., 0.)) + Vector2(0, 5)
-	# Place a citizen directly behind the fort on the same input frame.
-	app.sea.parish.actors.append([near, 0, 0, false, home, 0, 0])
-	check(app.sea.detail >= 1.5 and app.sea.parish.nearby(app.sea.world(p)), "Житель у стены")
-	for down in [true, false]:
-		var event := InputEventMouseButton.new()
-		event.position = root.get_final_transform() * app.get_global_transform_with_canvas() * p
-		event.global_position = event.position
-		event.button_index = MOUSE_BUTTON_LEFT
-		event.pressed = down
-		Input.parse_input_event(event)
-		Input.flush_buffered_events()
-	await frame()
+	await click(p)
 	if not check(
-		app.builder.picked == 2 and not app.citizen and app.selected < 0,
-		"Укрепление имеет приоритет над жителем"
+		app.builder.picked == 2 and app.selected < 0,
+		"При приближении форт выбирается одним нажатием"
 	):
 		return false
 	# Reproduce snapshots arriving in a different order, then a change of owner.
@@ -543,7 +563,7 @@ func buildings() -> bool:
 func lose_land(home: int, landing: Vector2, defence: int) -> bool:
 	var g = app.game
 	var grid = g.frontier.grid
-	var income := yields_without_land()
+	var income := building_yields()
 	if not await inspect_work(0):
 		return false
 	for b in g.s.works:
@@ -555,7 +575,7 @@ func lose_land(home: int, landing: Vector2, defence: int) -> bool:
 		(
 			g.s.works.all(func(b): return b.f == -1 and b.home == -1)
 			and g.defence(home) == defence
-			and income - yields_without_land() == Vector2i(4, 3)
+			and income - building_yields() == Vector2i(4, 3)
 		),
 		"Без земли пропадают бонусы верфи, мельницы, склада и укрепления"
 	)
@@ -570,7 +590,7 @@ func lose_land(home: int, landing: Vector2, defence: int) -> bool:
 	if not await advance(g.s.t + 1):
 		return false
 	return check(
-		income == yields_without_land() and g.defence(home) == defence + 2,
+		income == building_yields() and g.defence(home) == defence + 2,
 		"Возврат земли восстанавливает эффекты"
 	)
 
@@ -606,6 +626,7 @@ func _upgrade_fort():
 	controls_fit("Улучшение форта")
 	if not check(control("plan_upgrade").has_area(), "Доступен переход на уровень II"):
 		return
+	player.gold = Works.KEEP_GOLD
 	var before = await picture()
 	await touch(control("plan_upgrade").get_center())
 	await create_timer(.55).timeout
@@ -629,7 +650,7 @@ func _upgrade_fort():
 	check(
 		Works.level(g, fort) == 2 and Works.fort_radius(g, 2) == Works.fort_radius(g) * 1.25
 		and marks.size() == 3 and third in marks and Works.fort_bonus(g, third) == 3
-		and Works.fort_bonus(g, home) == 3 and not control("plan_upgrade").has_area(),
+		and Works.fort_bonus(g, home) == 3 and control("plan_upgrade").has_area(),
 		"Уровень II защищает все три города и даёт +3 один раз"
 	)
 	if before and after:
@@ -643,6 +664,26 @@ func _upgrade_fort():
 	await button("close")
 	await click(app.sea.screen(fort.pos - Vector2(0, 31)))
 	check(app.builder.picked == 2, "Новая башня входит в область нажатия")
+	player.gold = Works.KEEP_GOLD - 1
+	await frame()
+	check(not control("plan_upgrade").has_area(), "Для цитадели нужно золото")
+	player.gold += 1
+	await frame()
+	var reserve: int = player.w
+	await button("plan_upgrade")
+	if not check(
+		fort.get("keep_end") == s.t + Works.KEEP_TIME and player.gold == 0
+		and player.w == reserve - Works.KEEP_COST and Works.level(g, fort) == 2,
+		"При закладке цитадели списаны дерево и золото, до завершения сохраняется II"
+	):
+		return
+	if not await advance(fort.keep_end):
+		return
+	check(
+		Works.level(g, fort) == 3 and Works.fort_bonus(g, home) == 4
+		and not control("plan_upgrade").has_area(),
+		"Завершённая цитадель добавляет четыре единицы защиты"
+	)
 	await button("close")
 
 

@@ -49,6 +49,7 @@ var initial := PackedByteArray()
 var first_rev := -1
 var first_plot_rev := -1
 var quoted_cells := PackedInt32Array()
+var rejected_stale := false
 var observed_claims := 0
 var custom := false
 var loaded := false
@@ -129,6 +130,9 @@ func receive_world(payload: Dictionary) -> bool:
 
 
 func toast(msg):
+	if not custom and seats == 2 and me == 1 and not rejected_stale and msg == Game.L.t("network.order_expired_or_unavailable"):
+		rejected_stale = true
+		return
 	fail("unexpected notice: " + str(msg))
 
 
@@ -208,11 +212,11 @@ func send_claim():
 	quoted_cells = preview.cells
 	if not custom:
 		var point: Vector2 = WORK_POINTS[me]
-		if net.play_work(0, point) or net.play_work(5, point) or net.play_work(1, Vector2(NAN, 0)):
+		if net.play_work(0, point) or net.play_work(Game.Works.NAMES.size(), point) or net.play_work(1, Vector2(NAN, 0)):
 			fail("invalid work order accepted")
 			return
 		if me == 1:
-			net._work.rpc_id(1, 5, point)
+			net._work.rpc_id(1, Game.Works.NAMES.size(), point)
 			net._work.rpc_id(1, 4, Vector2.INF)
 			net._work.rpc_id(1, "4", point)
 		if not net.play_work(WORK_KINDS[me], point):
@@ -221,6 +225,11 @@ func send_claim():
 	if custom and me == 1 and not net.play(Game.BUILD, LAST_SITE, 1):
 		fail("could not send building order to last village")
 		return
+	if line:
+		# A change in the quoted army requirement must not charge the guest.
+		var old_price: PackedInt64Array = game.frontier.terms(preview)
+		old_price[2] += 1
+		net._claim.rpc_id(1, points, old_price)
 	if not net.play_claim(points):
 		fail("play_claim rejected the adjacent strip")
 
@@ -242,6 +251,9 @@ func simulate():
 
 
 func verify_land():
+	if not custom and seats == 2 and me == 1 and not rejected_stale:
+		fail("stale land quote was not explicitly rejected")
+		return
 	if game.plot_revision != first_plot_rev or not game.s.plots.is_empty():
 		fail("a border update rebuilt town roads")
 		return

@@ -103,7 +103,7 @@ func draw(app):
 		return
 	var watch: bool = app.page == "watch"
 	var top := 82. if watch else 130.
-	var bottom := 125. if watch or (app.selected < 0 and not app.citizen) else 192.
+	var bottom := 125. if watch or app.selected < 0 else 192.
 	var safe := Rect2(10, top, app.size.x - 20., app.size.y - top - bottom)
 	var used: Array[Rect2] = []
 	var scale_y: float = app.get_viewport_transform().y.y * app.options.text * .01

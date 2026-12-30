@@ -84,7 +84,7 @@ func lobby_ok(amount: int) -> bool:
 			and net.map_kind == "wall"
 			and net.map_name == ""
 			and app.me == (0 if hosting else 1)
-			and has_button("begin") == (hosting and amount == 2)
+			and has_button("begin") == hosting
 			and L.t("atlas.wall") == ("Стенка на стенку" if hosting else "Head to head")
 		),
 		"%s · %s · %s" % [caption, L.t("atlas.wall"), L.t("room.summary") % [L.t("size.huge"), 540, bots]]
@@ -134,10 +134,17 @@ func create_room() -> bool:
 	await button("host")
 	if not await expect(func(): return app.page == "lobby", "Host opened a lobby"):
 		return false
-	if not lobby_ok(1) or not check(has_button("block"), "Start disabled before quorum"):
+	if not lobby_ok(1) or not check(app.net.can_start(), "Empty human slots never block the host"):
 		return false
-	await button("block")
-	if not check(not app.running and app.page == "lobby", "Early click cannot start the match"):
+	await button("room_lock")
+	if not check(app.net.entry_locked and not has_button("invite"), "Lock closes admission"):
+		return false
+	await button("room_lock")
+	await button("deploy_1")
+	if not check(
+		app.net.reservations[0] == 1 and not app.net.entry_locked and has_button("deploy_auto"),
+		"Host reserves second start and reopens the room"
+	):
 		return false
 	print("READY lobby")
 	if not await start_at_quorum():
@@ -164,8 +171,8 @@ func create_room() -> bool:
 			and app.game.s.claims.is_empty()
 			and 1 not in app.net.bots()
 			and app.net.bots().size() == bots
-			and has_button("block")
-			and not app.net.start_game()
+			and has_button("begin")
+			and app.net.can_start() and app.net.reservations == PackedInt32Array([1])
 		),
 		"Same lobby and map, human seat vacant, clock and commands still idle"
 	):
@@ -177,7 +184,9 @@ func start_at_quorum() -> bool:
 	if not await expect(func(): return receipts.reviewer > 1, "Guest has reviewed the lobby"):
 		return false
 	controls_fit("host lobby")
-	if not lobby_ok(2):
+	if not lobby_ok(2) or not check(
+		app.net.reservations == PackedInt32Array([1, 0]), "Guest choice visible to host"
+	):
 		return false
 	await button("begin")
 	return check(
@@ -251,6 +260,15 @@ func enter_lobby() -> bool:
 	controls_fit("guest lobby")
 	if not lobby_ok(2):
 		return false
+	await button("deploy_1")
+	if not check(app.net.reservations[1] == -1, "Host reservation cannot be stolen"):
+		return false
+	await button("deploy_0")
+	if not await expect(
+		func(): return app.net.reservations == PackedInt32Array([1, 0]),
+		"Guest reserves first start on the same terrain"
+	):
+		return false
 	receipts.lobby_seen.rpc_id(1)
 	return true
 
@@ -282,7 +300,7 @@ func draw_border(home: Vector2) -> bool:
 	for p in [Vector2(43, -10), Vector2(63, -10), Vector2(63, 10), Vector2(43, 10), Vector2(43, -10)]:
 		# The mirrored guest shore can end immediately east of the castle.
 		# Draw toward the centre of the board, where the land continues.
-		stroke.append(app.sea.screen(home + Vector2(-p.x, p.y)))
+		stroke.append(app.sea.screen(home + Vector2(p.x if home.x < 3780 else -p.x, p.y)))
 	var before: int = app.game.s.land.count(app.me + 1)
 	await drag_path(stroke)
 	if not check(
@@ -314,6 +332,7 @@ func inspect_match() -> bool:
 			and game.s.land.size() == LAND_BYTES
 			and app.sea.map_data == game.map_data
 			and game.s.who[capital] == app.me
+			and (home / Vector2(7560, 4320)).is_equal_approx(app.net.deployment.points[1 - app.me])
 			and capital in app.sea.visible_sites
 			and (bots != 0 or game.map_data.sites[game.capital(1 - app.me)] == Vector2(7560 - home.x, home.y))
 			and app.me == (0 if hosting else 1)

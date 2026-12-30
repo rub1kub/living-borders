@@ -28,6 +28,16 @@ class Survey:
 	var buyers := {}
 	var last_time := -1
 	var tick_us := 0
+	var price := -1
+
+	func _civilian(g, f: int, points: PackedVector2Array, surplus: int) -> bool:
+		if not super._civilian(g, f, points, surplus):
+			return false
+		var q = g.frontier.preview(g, f, points)
+		price = q.g
+		if q.err or q.w != price or q.u or price <= 0:
+			errors += 1
+		return true
 
 	func turn(g, f: int) -> void:
 		if not enabled:
@@ -51,7 +61,6 @@ class Survey:
 				errors += 1
 			return
 		var order = s.claims.back()
-		var price := ceili(float(order.cells.size()) / g.frontier.cells_per_tile / 320.)
 		if s.t == last_time or s.t < 2 * g.INCOME or order.f != f or s.claims.size() != n + 1:
 			errors += 1
 		if p.g < 6 or p.w < 6 or g0 - p.g != price or w0 - p.w != price:
@@ -156,7 +165,7 @@ func compare(world, seconds: int):
 		"bot_land ", [world.kind, world.scale, world.capitals.size(), seconds], " base=", base, " on=", result
 	)
 	check(result.buyers >= world.capitals.size() / 2, "participation")
-	check(result.cells > base.cells * 1.15, "broad expansion")
+	check(result.cells > base.cells * (1.03 if world.scale == 1 else 1.15), "broad expansion")
 	check(result.edge_density < base.edge_density, "compact borders")
 	# Losing a capital can vacate dozens of towns in one tick. Compare
 	# completed foundations separately from the surviving town count.

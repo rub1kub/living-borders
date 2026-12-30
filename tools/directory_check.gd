@@ -68,12 +68,21 @@ func visible(browser, code: String) -> bool:
 func test_room(host, guest, private_session: bool):
 	var d = host.directory
 	var browse = guest.directory
+	host.options.color = 6
+	host.options.flag = "0305".repeat(120)
+	guest.options.color = 14
+	guest.options.flag = "020f".repeat(120)
 	host.tap("online", Vector2.ZERO)
 	host.tap("server_create", Vector2.ZERO)
 	host.tap("private" if private_session else "public", Vector2.ZERO)
 	if not check(host.page == "network" and d.online and d.public_room != private_session, "visibility setting"):
 		return
 	host.tap("world_size_1", Vector2.ZERO)
+	if private_session:
+		# Deliberately leave one human seat vacant in the relay match.
+		if host.room.bots == 2:
+			host.tap("bots_less", Vector2.ZERO)
+		host.tap("players_more", Vector2.ZERO)
 	if host.room.bots == 0:
 		host.tap("bots_more", Vector2.ZERO)
 	host.tap("team_2", Vector2.ZERO)
@@ -97,6 +106,11 @@ func test_room(host, guest, private_session: bool):
 	if not await until(func(): return host.net.humans == 2 and guest.net.humans == 2, "join and account"):
 		return
 	check(guest.me == 1 and host.me == 0 and browse.code == code, "distinct seats, same room")
+	if not await until(
+		func(): return guest.net.member_colors == PackedInt32Array([6, 14]) and guest.net.member_flags[0] == host.options.flag.hex_decode(),
+		"lobby colours and flags"
+	):
+		return
 	if not private_session:
 		guest.tap("esc", Vector2.ZERO)
 		if not await until(func(): return host.net.humans == 1, "vacated seat"):
@@ -105,6 +119,15 @@ func test_room(host, guest, private_session: bool):
 		guest.tap("esc", Vector2.ZERO)
 		host.tap("esc", Vector2.ZERO)
 		return
+	check(host.net.player_limit == 3 and guest.net.bot_count == 1, "one vacancy before start")
+	var homes: Array = host.game.map_data.capitals.duplicate()
+	guest.tap("deploy_3", Vector2.ZERO)
+	host.tap("deploy_2", Vector2.ZERO)
+	var picks := PackedInt32Array([2, 3])
+	if not await until(
+		func(): return guest.net.reservations == picks and host.net.reservations == picks, "relay capital choices"
+	):
+		return
 	host.tap("begin", Vector2.ZERO)
 	if not await until(func(): return host.running and guest.running, "match startup", 45000):
 		return
@@ -112,6 +135,12 @@ func test_room(host, guest, private_session: bool):
 	var h = host.game
 	var g = guest.game
 	check(h.s.team_mode == Game.COOP and g.allied(0, 1), "co-op")
+	check(host.net.bots() == [2, 3] and guest.net.bot_count == 2, "vacancy becomes a bot")
+	check(h.s.sides == [0, 0, 1, 1] and h.s.sides == g.s.sides, "bots join opposing side")
+	check(g.capital(0) == homes[2] and g.capital(1) == homes[3] and g.s.land == h.s.land, "chosen starts")
+	check(g.s.relations.size() == g.seats - 1 and not g.s.relations.has(g.edge(0, 2)), "third-party trust hidden")
+	check(g.s.flags == h.s.flags and g.s.flags[1] == guest.options.flag.hex_decode(), "pixel flags")
+	check(g.s.colors == h.s.colors and g.s.colors[0] == 6 and g.s.colors[1] == 14, "country colours")
 	check(h.s.names == g.s.names and h.s.names[0] == "Мая" and g.s.names[1] == "River", "nicknames")
 	check(h.s.f[1].guard and g.s.f[1].guard, "default automatic defence")
 	check(guest.net.play(Game.GUARD, 0, 0), "guest order")
@@ -150,6 +179,9 @@ func test_room(host, guest, private_session: bool):
 
 
 func run():
+	check(Directory.PROTOCOL == 7 and Directory.compatible({"v": 7.}), "protocol 7 reply")
+	for reply in [{}, {"v": 6.}, {"v": 7.5}, {"v": "7"}, {"v": true}]:
+		check(not Directory.compatible(reply), "incompatible room acknowledgement")
 	var host = create_app("Мая")
 	var guest = create_app("River")
 	await process_frame

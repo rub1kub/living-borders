@@ -1,0 +1,9 @@
+{
+  "view.fronts": "Fronts",
+  "view.fronts_tip": "Available targets and active battles",
+  "view.fronts_key": "Gold arcs mark available targets. Arrows show marches.",
+  "view.front_busy": "Arrows show the direction of each march",
+  "view.front_none": "No targets available right now",
+  "view.front_all": "All",
+  "view.front_filter": "Show on map · %s"
+}

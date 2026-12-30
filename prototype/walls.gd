@@ -74,7 +74,7 @@ func _sync(g, view: Rect2) -> void:
 		_yards.clear()
 	# Keep a full link length beyond the scrolling margin. This catches edges
 	# crossing the view even when both ends are off screen on a large map.
-	var width: float = 2. * g.Works.fort_radius(g, 2)
+	var width: float = 2. * g.Works.fort_radius(g, 3)
 	var changed := id != _match_id or not _window.encloses(view)
 	if changed or _window.get_area() > view.grow(width).get_area():
 		changed = true
@@ -235,7 +235,8 @@ func _prepare() -> void:
 			"23222232223222222322",
 			"34433343343333434334",
 			"23332233332333223332",
-			"11011101101110111011"
+			"11011101101110111011",
+			"10000100011101001110"
 		]
 	)
 	# A view down the length of the parapet. Stagger the two rows of
@@ -286,6 +287,23 @@ func _prepare() -> void:
 				".#42331#.",
 				"#4333211#",
 				"#1111010#",
+				"#########"
+			]
+		),
+		_stone(
+			[
+				"....g....",
+				"...#h#...",
+				"..#ghb#..",
+				".#hhtbb#.",
+				"#htbbbbt#",
+				"#########",
+				"#5444332#",
+				"#4#gg#31#",
+				"#4#tt#31#",
+				"#3333221#",
+				"#3211121#",
+				"#3211011#",
 				"#########"
 			]
 		)
@@ -393,7 +411,7 @@ func _span(sea, a, b) -> void:
 	if not _spans.has(key):
 		var img := Image.create(delta.abs().x + 13, delta.abs().y + 35, false, Image.FORMAT_RGBA8)
 		_masonry(img, start - origin, finish - origin, rank)
-		var count := floori(delta.length() / (36. if rank == 2 else 46.))
+		var count := floori(delta.length() / (32. if rank == 3 else 36. if rank == 2 else 46.))
 		for i in count:
 			var pt := Vector2(start - origin) + Vector2(delta) * (i + 1.) / (count + 1.)
 			_stamp(img, _towers[rank - 1], Vector2i(pt.round()))

@@ -16,7 +16,6 @@ class Hud extends "res://main.gd":
 		add_child(discord)
 		add_child(sea)
 		add_child(soft_light)
-		add_child(music)
 		game = Game.new()
 		net = preload("res://net.gd").new()
 		net.app = self
@@ -37,7 +36,13 @@ class Hud extends "res://main.gd":
 	func _draw():
 		buttons.clear()
 		chat.draw(self)
-		draw_threat()
+		if builder.active:
+			btn(Rect2(160, 420, 210, 42), "plan_ok", "Build")
+		elif quote and not quote.err:
+			btn(Rect2(160, 420, 210, 42), "claim_ok", "Claim")
+		var incoming = danger()
+		if incoming:
+			combat.warning(self, incoming)
 
 	func tap(id, point):
 		if id.begins_with("chat_"):
@@ -85,11 +90,19 @@ func run():
 	var chat = app.chat
 	check(app.hit(Vector2(30, 140)) == "chat_open", "Chat at 22,130")
 	app.builder.active = true
+	await frame()
 	await key(KEY_ENTER)
 	app.builder.active = false
 	app.quote = {"err": ""}
+	await create_timer(.25).timeout
+	await frame()
+	await key(KEY_ENTER)
+	app.quote = {"err": "disabled"}
+	await create_timer(.25).timeout
+	await frame()
 	await key(KEY_ENTER)
 	app.quote = {}
+	await frame()
 	check(not chat.opened and app.commands == ["plan_ok", "claim_ok"], "Keep both confirmation shortcuts")
 	app.commands.clear()
 	await key(KEY_ENTER)

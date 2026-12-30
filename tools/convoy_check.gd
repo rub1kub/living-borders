@@ -7,6 +7,7 @@ const Basin = preload("res://basin.gd")
 const KEYS = ["boat", "cart", "person0", "person1"]
 var game = Game.new(51)
 var tick := 0.
+var arrived := false
 var checks := 0
 var failures := 0
 var sea := Preview.new()
@@ -115,7 +116,9 @@ func check_render():
 	for key in KEYS:
 		sea.load_sprite(key)
 	sea.visible_world = Rect2(-100, -100, 500, 500)
-	sea._tiles.resize(280 * 160)
+	sea._tiles.resize(sea.GRID.x * sea.GRID.y)
+	sea.map_data = game.map_data
+	sea.sync_identity(game)
 	sea.paths[game.edge(0, 1)] = {
 		"a": Vector2(10, 40), "b": Vector2(110, 40), "index": 14,
 		"steps": 100, "from": 0, "to": 1, "bounds": sea.visible_world
@@ -132,7 +135,7 @@ func check_render():
 		check_sprite(image, "boat", x, 30, left, 5)
 		check_sprite(image, "cart", x, 52, left, 3)
 		check_sprite(image, "cart", x, 88, left)
-		check_sprite(image, "boat", x, 112 + roundi(sin((1.5 - side) * TAU / .19)), left)
+		check_sprite(image, "boat", x, 112, left)
 	# The real-time clock advances while the simulation is paused.
 	sea.clock += 19.
 	sea.queue_redraw()
@@ -140,6 +143,16 @@ func check_render():
 	var paused := view.get_texture().get_image()
 	var trips := Rect2i(96, 79, 96, 37)
 	check(image.get_region(trips).get_data() == paused.get_region(trips).get_data(), "paused trips")
+	# The same order switches to a building site on arrival. A second
+	# travelling sprite would appear on top of the new settlement.
+	arrived = true
+	sea.queue_redraw()
+	await RenderingServer.frame_post_draw
+	var after := view.get_texture().get_image()
+	var region := after.get_region(Rect2i(96, 0, 96, 58))
+	var blank := region.duplicate()
+	blank.fill(after.get_pixel(0, 0))
+	check(region.get_data() == blank.get_data(), "settlers stop travelling on arrival")
 	if OS.has_environment("CONVOY_PREVIEW"):
 		image.resize(1152, 696, Image.INTERPOLATE_NEAREST)
 		image.save_png(OS.get_environment("CONVOY_PREVIEW"))
@@ -167,14 +180,18 @@ func paint():
 		var x := 120 + side * 48
 		var p = sea.point_on(r, side, .5)
 		# Army sprite sequences are covered separately in battle_visual.gd.
+		var order := {"a": side, "b": 1 - side, "f": 0, "kind": Game.SETTLE, "start": 2, "end": 12}
+		var stop := sea._arrival(order)
+		check(stop > order.start and stop < order.end, "founding includes travel and building")
+		tick = stop if arrived else (order.start + stop) * .5
 		for row in 2:
-			tick = 5.
-			sea._tiles.fill(0 if row == 0 else 1)
+			sea._tiles.fill(row)
 			sea.draw_set_transform(Vector2(x, 29 + 23 * row) - p)
-			sea.convoy({"a": side, "b": 1 - side, "f": 0, "kind": Game.SETTLE, "start": 0, "end": 10})
-		tick = 15. * (side + .465)
-		sea.draw_set_transform(Vector2(x, 88) - p)
-		sea._shuttle(0, 1)
-		tick = (1.5 - side) * PI / .19
-		sea.draw_set_transform(Vector2(x, 112))
-		sea._moored_boat(Vector2.ZERO)
+			sea.convoy(order)
+		# The regular delivery makes a return journey on either land or
+		# water. Advance halfway along the moving part of each 15s leg.
+		tick = 15. * (side + .93 * .5)
+		for row in 2:
+			sea._tiles.fill(1 - row)
+			sea.draw_set_transform(Vector2(x, 88 + 24 * row) - p)
+			sea._shuttle(0, 1)

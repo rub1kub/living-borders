@@ -18,12 +18,22 @@ const MOSS := [
 	Color("1b4140"), Color("22584a"), Color("438053"),
 	Color("71a448"), Color("a9c954"), Color("e1e990")
 ]
+const Deck = preload("res://deck.gd")
+const PIGMENTS := [
+	FROST, MOSS, BRASS,
+	[Color("143b45"), Color("166375"), Color("198496"), Color("48acb7"), Color("80cabe"), Color("d2eadb")],
+	[Color("652931"), Color("87352c"), Color("b94733"), Color("d5753a"), Color("eda950"), Color("ffe5aa")],
+	[Color("332c53"), Color("574979"), Color("7760a5"), Color("a580bf"), Color("c9a4e1"), Color("fce3e7")],
+	[Color("43322f"), Color("674438"), Color("925138"), Color("bd7247"), Color("d89567"), Color("ffe0af")],
+	[Color("47352f"), Color("715047"), Color("ac764a"), Color("d9a96b"), Color("ecdaaf"), Color("fff1d8")]
+]
 const PALETTE := {
 	"#": Color("1b2b31"), "t": Color("523831"), "r": Color("99613a"), "l": Color("deb173"),
 	"b": BRASS[0], "o": BRASS[2], "g": BRASS[4], "w": BRASS[5],
 	"i": FROST[1], "c": FROST[3], "s": FROST[5],
 	"j": MOSS[0], "k": MOSS[1], "m": MOSS[2], "a": MOSS[3], "y": MOSS[4],
-	"p": Color("db795a"), "f": Color("ffd69e")
+	"p": Color("db795a"), "f": Color("ffd69e"),
+	"v": Color("473366"), "u": Color("9974bd"), "x": Color("ebbdf2")
 }
 var _countries := {}
 var _sources := {}
@@ -79,35 +89,82 @@ func crown(sea, i: int, f: int, p: Vector2) -> void:
 
 
 func look_for(sea, f: int) -> Dictionary:
-	var cards = sea.model.s.f[f].cards
+	var g = sea.model
+	var p: Dictionary = g.s.f[f]
 	var cached = _countries.get(f)
-	if cached and cached.cards == cards:
+	var era: int = p.get("era", 0)
+	var choices: int = p.get("choices", -1)
+	var game_id: int = g.get_instance_id()
+	# Even a 540-town map shares just one set of textures per country.
+	# The public choice counter also advances on duplicates. Never rescan
+	# hundreds of cards in a per-district draw call.
+	if cached and cached.game_id == game_id and cached.era == era and cached.choices == choices:
 		return cached
-	# These are stages of the artwork only. Never iterate once per card copy.
+	var cards: Array = p.cards
+	var scores := [0, 0, 0, 0, 0, 0, 0, 0]
+	var sets := [0, 0, 0, 0, 0, 0, 0, 0]
+	var signature := PackedInt64Array()
+	signature.resize(Deck.PATHS.size())
 	var n := PackedInt32Array()
-	for k in 9:
-		n.append(clampi(cards[k], 0, 3))
-	if cached and n == cached.n:
-		cached.cards = cards.duplicate()
-		return cached
+	n.resize(9)
+	for k in int(cards.size() / 3):
+		var route := Deck.path(k)
+		var layer := Deck.rank(cards, k)
+		sets[route] += layer
+		scores[route] += layer * 3
+		if layer:
+			signature[route] += (k + 1) * layer
+		for j in 3:
+			var copies: int = cards[k * 3 + j]
+			scores[route] += copies
+			if route < 3:
+				n[route * 3 + j] = mini(3, n[route * 3 + j] + copies)
+	var theme := -1
+	var best: int = scores.max()
+	# Ties stay temperate without always favouring the first listed path.
+	# Use only public match data. The last pick is private on remote peers.
+	if best > 0:
+		theme = 0
+		var preferred := -1
+		for route in range(1, scores.size()):
+			if scores[route] != best:
+				continue
+			var priority := hash([g.map_data.seed, f, route, signature[route]])
+			if theme == 0 or priority > preferred:
+				theme = route
+				preferred = priority
+	var level := mini(3, sets[theme]) if theme >= 0 else 0
+	var white := theme == 0 and level > 0
+	var hint := n.find(maxi(n[0], maxi(n[1], n[2]))) if theme == 0 else -1
+	for route in 3:
+		if route != theme or (route == 0 and not white):
+			for j in 3:
+				n[route * 3 + j] = 0
+	# A second, completed path can leave a detail without eclipsing
+	# the main silhouette or repainting every tree.
+	if theme != 1 and sets[1] and scores[1] * 2 >= best:
+		n[SEED] = 1
+	if theme != 2 and sets[2] and scores[2] * 2 >= best:
+		n[GOLD] = 1
 	var ink: Color = sea.INKS[f]
 	var paint := PALETTE.duplicate()
 	paint.merge({"D": ink.darkened(.62), "C": ink.darkened(.19), "H": ink.lerp(BRASS[5], .3)})
 	var look := {
-		"cards": cards.duplicate(), "n": n, "paint": paint, "frames": {},
-		"active": n.count(0) != 9,
-		"winter": mini(3, sea.model.family(f, 0)),
-		"grove": mini(3, sea.model.family(f, 1)),
-		"assembly": mini(3, sea.model.family(f, 2))
+		"game_id": game_id, "choices": choices, "era": era, "theme": theme, "level": level,
+		"n": n, "hint": hint, "paint": paint, "frames": {}, "active": theme >= 0 or era > 0,
+		"winter": level if white else 0, "grove": level if theme == 1 else 0,
+		"assembly": level if theme == 2 else 0
 	}
-	# A first card tints the inner yard. Complete sets spread along the
-	# neighbourhoods. The artwork saturates without limiting card gameplay.
 	var frost := _cover(n, TRAIL, look.winter)
 	var leaves := _cover(n, SEED, look.grove)
 	var brass := _cover(n, BELL, look.assembly)
+	if theme in [4, 6]:
+		brass = maxf(brass, .15 + .11 * level)
+	elif theme in [3, 7]:
+		leaves = maxf(leaves, .06 + .05 * level)
 	look.radius = 41. + 54. * maxf(frost, maxf(leaves, brass))
 	look.climate = Color(frost, leaves, brass, (f + 1.) / 16.)
-	look.sets = int(look.winter > 0) + 2 * int(look.grove > 0) + 4 * int(look.assembly > 0)
+	look.sets = (1 << theme) if level else 0
 	look.beds = _beds(look)
 	_countries[f] = look
 	return look
@@ -137,6 +194,11 @@ func cottage(sea, sets: int, kind: int, original: Texture2D) -> Texture2D:
 	img.convert(Image.FORMAT_RGBA8)
 	if img.has_mipmaps():
 		img.clear_mipmaps()
+	var palette: Array = BRASS
+	for k in PIGMENTS.size():
+		if sets & (1 << k):
+			palette = PIGMENTS[k]
+			break
 	for x in img.get_width():
 		var depth := 0
 		for y in range(roundi(img.get_height() * .6)):
@@ -144,11 +206,7 @@ func cottage(sea, sets: int, kind: int, original: Texture2D) -> Texture2D:
 			if color.a == 0. or color.v < .26:
 				continue
 			var step := clampi(roundi((color.v - .29) * 7.), 0, 5)
-			var palette := MOSS if sets & 2 else BRASS
-			if sets & 4 and (depth >= 3 or x % 5 == 1):
-				palette = BRASS
-			if sets & 1 and (depth < 2 or sets == 1 or step > 3):
-				palette = FROST
+			if sets & 1:
 				step = maxi(step, 4 if depth == 0 else 2)
 			img.set_pixel(x, y, palette[step])
 			depth += 1
@@ -251,13 +309,19 @@ func _facade(sea, look: Dictionary, home: bool, detailed: bool) -> Image:
 	var snow := n[TRAIL] + n[SHORE]
 	var leaves := n[THICKET]
 	var gold := n[GOLD]
-	if snow or leaves or gold:
+	var regional: bool = look.theme >= 3
+	var rimed: bool = look.theme == 0 and not look.winter
+	if snow or leaves or gold or regional or rimed:
 		for tile: Vector4i in _roofs(sea, home, detailed):
 			var shade := tile.z
 			var capped: bool = tile.w <= n[TRAIL] or shade >= 4 or n[SHORE]
 			var color: Color
-			if snow and capped and not (gold and shade <= 2 and tile.w > 0):
+			if rimed and (tile.w < 2 or shade >= 4):
+				color = FROST[clampi(shade, 1, 4)]
+			elif snow and capped and not (gold and shade <= 2 and tile.w > 0):
 				color = FROST[mini(5, shade + int(n[SHORE] >= 2))]
+			elif regional and (not gold or tile.w > 1):
+				color = PIGMENTS[look.theme][shade]
 			elif gold:
 				# Brass cornices still peek through a heavy snowpack.
 				var shine := int(gold > 1 and shade >= 3) + int(gold == 3 and shade == 1)
@@ -277,7 +341,7 @@ func _facade(sea, look: Dictionary, home: bool, detailed: bool) -> Image:
 
 func _front(sea, face: Image, home: bool, b: int) -> ImageTexture:
 	var img := face
-	if b:
+	if b >= 1 and b <= 3:
 		img = face.duplicate()
 		var obstacle := _source(sea, ["", "mill", "store", "tower"][b])
 		var at := ORIGIN + Vector2i(31 if home else 17, 2)
@@ -447,8 +511,216 @@ func _belfry(img: Image, look: Dictionary, x: int, y: int) -> void:
 		_stamp(img, x - 7, y + 7, ["...ss.....cc...", "ssscc......sscc"])
 
 
+# A first card brings the workshop. A completed set changes the other
+# side of the skyline as well, clear of the flag and the front gate.
+func _hall(img: Image, look: Dictionary, home: bool) -> void:
+	if look.level <= 0 or look.theme < 3:
+		return
+	var x := 24 if home else 15
+	var y: int = (-40 if home else -31) - mini(3, look.era / 2) - look.level
+	match look.theme:
+		3:
+			# Square sails and shrouds, kept distinct from the match beacon.
+			_bar(img, x - 1, y + 16, 3, -y - 16, PALETTE.t)
+			_stamp(img, x - 8, y - 1, [
+				"........l........", "........lgCCCCCH.", "........lHHCCD...",
+				"........lDDD.....", "..#lllllglllll#..", "...isssslsccci...",
+				"..issssslscccii..", "..issssclccccii..", ".isssscclccciiii.",
+				".iicccciliiiiii..", "#ttlllllgllllltt#", "..issssslscccci..",
+				".isssssslsccccii.", ".issssscliccccii.", "iisssscclcccciiii",
+				"iicccciiliiiiiiii", "...i...#l#...i...", "....i..#l#..i....",
+				".....i.#l#.i.....", "..#rrlllllllrr#..", "...tobbbbbbbot..."
+			], look.paint)
+		4:
+			# A roofed trading gallery, hung with twin red lanterns.
+			_bar(img, x - 6, y + 12, 13, -y - 15, PALETTE.t)
+			for j in [-5, 0, 5]:
+				_bar(img, x + j, y + 12, 1, -y - 15, PALETTE.l)
+			_stamp(img, x - 8, y, [
+				"........g........", "......#gwo#......", ".....#ogooo#.....",
+				"....#gggoooo#....", "...#gpprrorro#...", "..#gprrbrbrbro#..",
+				".#ggggggggggoo#..", "#llltlllttltlllt#", "..#..lgggl...#...",
+				".gpg.lfffl..gpg..", ".pop.lgogl..pop..", "..r..lgggl...r...",
+				".llllloooooollll.", "..ttttttttttttt.."
+			])
+		5:
+			# The violet stone floats above an open pair of brass arms.
+			_bar(img, x - 3, y + 17, 7, -y - 18, PALETTE.v)
+			_bar(img, x - 2, y + 17, 2, -y - 18, PALETTE.u)
+			_stamp(img, x - 8, y - 2, [
+				"........s........", ".......sxc.......", "......sxuuv......",
+				".....sxxuuuv.....", "....sxxuuuuvv....", ".....xxuuuvv.....",
+				"......cuuvv......", "..g....cuu....g..", ".g......i......o.",
+				".g.............o.", "..g...........o..", "..go.........oo..",
+				"...go...c...ob...", "....og.csc.gob...", ".....ggcicgo.....",
+				".....#loool#.....", "....gllgggllo....", "....#ttttttt#...."
+			])
+		6:
+			# A clock loft, with its hands visible inside the toothed rim.
+			_bar(img, x - 4, y + 13, 9, -y - 14, PALETTE.t)
+			_bar(img, x - 3, y + 13, 4, -y - 14, PALETTE.r)
+			_stamp(img, x - 8, y, [
+				".......lll.......", "...ll..lrr..ll...", "..llrllgggllrrl..",
+				"..rllgggoggglrr..", "...lgfffffffgl...", "..lgfftfffffogl..",
+				".llgffftffffogl..", "llogffffttttggoll", "rrlgfffftfffoglrr",
+				"..lgfffffffoggl..", "..rllgffffogllr..", "...olggggggglo...",
+				"..ollrllllllrlo..", "..orr..rrr..rro..", ".......ttt......."
+			])
+		7:
+			# A felt pavilion with a woven border and wind-blown streamers.
+			_bar(img, x, y, 1, 17, PALETTE.t)
+			_bar(img, x - 7, y + 16, 15, -y - 17, PALETTE.r)
+			_stamp(img, x - 9, y - 1, [
+				".........g.........", ".........lgpppppp..", ".........looorr....",
+				".........lgfff.....", ".........l.........", ".......#trt#.......",
+				".....#lflllrt#.....", "...#ffgffllolrt#...", "..#fffglfffolllrt..",
+				".#fffglllflollllrt.", "#grrrrggrrrgggrrrr#", "#ggllggllggllggllg#",
+				".lwwwwwwfffffffllr.", ".liiiicciicciiiitr.", ".lffllggllggllfltr.",
+				".lfrrrggllgglrrltr.", ".ltrttttttttttttrr."
+			])
+			if look.level > 1:
+				_tent(img, look, x + 4, 3)
+
+
+func _landmark(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
+	var tier: int = look.level
+	var lift := mini(4, int(look.era / 2))
+	var x := (-22 if home else -14) if detailed else (-17 if home else -11)
+	var y := (-30 if home else -21) - lift - tier
+	var paint: Dictionary = look.paint
+	_hall(img, look, home)
+	match look.theme:
+		0:
+			if not tier:
+				match look.hint:
+					0:
+						_stamp(img, x - 6, y, [
+							"......c......", ".....sci.....", "....sscii....",
+							"...sscccii...", "..sscccciii..", ".ssccccciiii.",
+							"iicciciccicii", ".iicciccici..", "..iiccicii..."
+						])
+						_bar(img, x - 3, y + 9, 6, 11, PALETTE.i)
+					1:
+						_stamp(img, x - 5, y, [
+							".....s....", "....sci...", "....ici...", "...sscci..",
+							"..sscicii.", "..sccicci.", ".sccciicii", "sscccciici", "..iicici.."
+						])
+						_bar(img, x - 2, y + 9, 4, 9, PALETTE.i)
+					2:
+						_ice(img, x, y + 17, 22, 4, 3)
+						_ice(img, x - 2, y + 17, 15, 3, -4)
+		3:
+			# Rigging and a lateen sail above the roofs of a maritime town.
+			_bar(img, x, y - 7, 2, 6 - y, PALETTE.t)
+			_bar(img, x, y - 6, 1, 6 - y, PALETTE.l)
+			_stamp(img, x - 8, y - 7, [
+				"........gCCCCH", "........gHCC.", "........l", ".......sls",
+				"......sclic", ".....sscliic", "....swscliicc", "...swsscliiicc",
+				"..swsssclisccic", ".swssscclisccii.", "swwssscclisssccci", "cicccicilccccicci"
+			], paint)
+			if tier:
+				_bar(img, x - 4, y + 7, 10, -y - 9, PALETTE["#"])
+				for j in range(y + 7, -6, 5):
+					_bar(img, x - 3, j, 8, 4, PALETTE.c if j % 2 else PALETTE.i)
+				_stamp(img, x - 5, y + 3, ["glllllllllg", "#t#lwwg#bt#", ".#t#ggg#t#.", "#lllllllll#"])
+		4:
+			# The counting house keeps its gilded, tiered roof above the market.
+			_bar(img, x - 5, y + 6, 12, -y - 8, PALETTE.t)
+			for j in range(y + 9, -6, 6):
+				_stamp(img, x - 5, j, ["lffrlffrlrrt", "lgbrlgbrlbbt", "lrrrlrrrlrrt", "lllllllllllt"])
+			_stamp(img, x - 8, y - 5, [
+				"........g........", ".......lwg.......", ".......lgl.......", "......gpppo......",
+				".....glpfppo.....", "....glfrpppro....", ".g.gllfrrrrppo.g.", ".ggllfogoggppoog.",
+				"#ggggggggggggggg#", ".#ttbbbbbbbbttt#.", "..#lggglggglbt#.."
+			])
+			if tier:
+				_stamp(img, x - 9, y + 6, [".#gppppgoooppprg#.", ".ggffrrrrrrrrrpog.", "wggggggggggggggggw"])
+		5:
+			# A glass observatory with a suspended crystal and a brass ring.
+			_bar(img, x - 3, y + 5, 8, -y - 8, Color("483861"))
+			_bar(img, x - 2, y + 5, 2, -y - 8, Color("aa84c6"))
+			_stamp(img, x - 7, y - 5, [
+				".......w.......", "......wsc......", ".....wscci.....", "......cci......",
+				".......i.......", "...............", "....#gggggo....", "..#gHCCCCCDo#..",
+				".#gHHHHCCCCDo#.", ".gHHHHCCCCCDDo.", "#ggggggggggggg#", "..ttllwwwlltt.."
+			], paint)
+			if tier:
+				_stamp(img, x - 10, y - 6, [
+					"......g..............", "...gg............og..", ".gg...............og.",
+					"g...................o", "g..................go", ".gg..............ogg.",
+					"...ggg.........ogg...", "......gggggggooo....."
+				])
+		6:
+			# A kiln, chimney caps and narrow warm windows.
+			for chimney in range(1 + int(tier > 0) + int(home and tier > 1)):
+				var dx := x + chimney * 6
+				var dy := y + chimney * 4
+				_bar(img, dx - 2, dy, 6, -dy - 2, PALETTE["#"])
+				for j in range(dy, -6, 3):
+					_bar(img, dx - 1, j, 4, 2, PALETTE.r)
+					_bar(img, dx - 1, j, 1, 2, PALETTE.l)
+				_stamp(img, dx - 3, dy - 2, ["#lllllg#", ".#bbbt#.", ".#grob#."])
+			_stamp(img, x - 6, -13, [
+				"....##g##....", "..##ggggg##..", ".#ltrrrroob#.", "#lrbbbbbbobbo",
+				"tg#lwwg#gffg#", "tl#rrrb#rrrb#", "tlllllllllllt"
+			])
+		7:
+			# Stacked canvas awnings, a rooftop pennant and a saddle tent.
+			_bar(img, x, y, 1, -y, PALETTE.t)
+			_stamp(img, x, y, ["gllllggggg", "gHCCCCCH.", "gDDDD....", "g........"], paint)
+			if tier:
+				_tent(img, look, x - 2, -6)
+	if look.era > 0:
+		var v := (15 if home else 9) + int(detailed) * 7
+		var h: int = (-24 if home else -16) - look.era % 8
+		_bar(img, v, h, 1, -h, PALETTE.t)
+		_stamp(img, v, h, ["gCCCCH", "gHHCC.", "gDD..."], paint)
+		if look.era >= 2:
+			_bar(img, v - 3, h + 5, 7, -h - 8, PALETTE["#"])
+			for j in range(h + 6, -6, 4):
+				_stamp(img, v - 2, j, ["icicb", "igigb", "ccicb"])
+			_stamp(img, v - 4, -5, ["#ccccicc#", "#itbblti#", "#itbbcli#", "ttttttttt", "........."])
+			_stamp(img, v - 4, h + 3, ["####l####", "#g#lgl#g#", "#llllllg#"])
+			match look.era % 8:
+				3:
+					_stamp(img, v - 4, h - 2, ["....g....", "...sg....", "..swg....", ".sswgc...", "ssswgci..", "lllllllg."])
+				4:
+					_stamp(img, v - 4, h - 1, ["....g....", "..gccig..", ".gscciiib", "#gllgllg#", "##bbbbb##"])
+				5:
+					_stamp(img, v - 3, h - 2, ["#ll.#ll", "bro.bro", "lot.lot", "bro.bro", "lot.lot"])
+				6:
+					_stamp(img, v - 4, h, ["...glg...", ".ggooog..", "gCCCDDDgg", "HHCCDDDDg", "glllllllg"], paint)
+				7:
+					_stamp(img, v - 4, h - 3, ["....w....", "....g....", "g.giwig.g", ".ggiwigg.", "..ogigo..", "...gog..."])
+
+
+func _embroidery(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
+	var y := -13 if home else -8
+	match look.theme:
+		0:
+			if not look.winter:
+				_stamp(img, -6, y, ["sc.c..ss....c", "i.....c.....c"])
+		3:
+			_stamp(img, -7, y, ["giiicccgccccicg", ".gciiig.giiicg.", "..gggg...gggg.."])
+		4:
+			_stamp(img, -7, y - 1, ["gffwrrfffrrwffg", "gppwppwppppwppg", "bggrggbgggrggtb"])
+			if detailed and look.level:
+				_stamp(img, -11, 0, ["..oog..lgggg..olggg..", ".bbbrl#rroob##brrobb.", ".tlllot#llllot#llllot"])
+		5:
+			_stamp(img, -5, y, ["...csssc...", "..cisssic..", ".cicigicic.", "cic..i..cic"])
+		6:
+			_stamp(img, -7, y - 1, ["lgggggllggggggl", "t#glg#tt#gllg#t", "t#rrr#tt#rrrp#t"])
+		7:
+			_stamp(img, -7, y - 1, ["glwllgllwlgllwg", "CCCHCDCCCCHCDDC", ".DD..g.CC..DD.."], look.paint)
+			if detailed:
+				_tent(img, look, -26 if home else -19, 3)
+	if detailed and look.era >= 3:
+		_stamp(img, (14 if home else 8) - 1, y + 3, ["glg", "bob", "tlt", "twb", "bbb"])
+
+
 func _skyline(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
 	var n: PackedInt32Array = look.n
+	_landmark(img, look, home, detailed)
 	# Each completed family leaves a different approach to the gate.
 	if detailed:
 		if look.winter:
@@ -504,6 +776,7 @@ func _standard(img: Image, look: Dictionary, x: int, y: int, length: int) -> voi
 
 func _trim(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
 	var n: PackedInt32Array = look.n
+	_embroidery(img, look, home, detailed)
 	var eave := -14 if home else -8
 	var side := 15 if home else 10
 	if n[SHORE]:
@@ -569,21 +842,24 @@ func _trim(img: Image, look: Dictionary, home: bool, detailed: bool) -> void:
 
 func _breeze(sea, look: Dictionary, i: int, p: Vector2, home: bool) -> void:
 	var n: PackedInt32Array = look.n
-	var snow := n[TRAIL] + n[SHORE]
+	var icy: bool = look.winter > 0
 	var petals := n[SEED] + int(look.grove)
-	if not (snow or petals):
+	if not (icy or petals):
 		return
-	var span := (61 if home else 48) if look.winter else (34 if home else 23)
-	var height := (60 if home else 49) if look.winter else (43 if home else 29)
+	# Magic motes rise from the ice, while local snow falls from the sky.
+	var span := (53 if home else 37) if icy else (34 if home else 23)
+	var height := (34 if home else 25) if icy else (43 if home else 29)
 	var t: float = sea.clock
-	var flakes := (12 if sea.detail >= 1.4 else 7) if look.winter else mini(7, 2 + snow + petals)
-	for j in flakes:
+	var motes := (9 if sea.detail >= 1.4 else 5) if icy else mini(7, 2 + petals)
+	for j in motes:
 		var phase := fposmod(t * (.10 + .011 * (j % 3)) + i * .173 + j * .367, 1.)
 		var x := sin(j * 4.4 + i) * span + sin(phase * 8. + j) * 3. + 5. * phase
-		var floor_y := float((j * 23 + i) % 61 - 11) if look.winter else 0.
-		var q := p + Vector2(x, floor_y + (phase - 1.) * height)
-		if absf(x) < 8. or (look.winter and sea._water(Vector2i(q))):
+		var y := float((j * 23 + i) % 29 - 4) - phase * height if icy else (phase - 1.) * height
+		var q := p + Vector2(x, y)
+		if absf(x) < 8. or (icy and sea._water(Vector2i(q))):
 			continue
-		var c: Color = FROST[5] if snow and (not petals or j % 2) else PALETTE.f
-		c.a = .78 * smoothstep(0., .19, phase) * (1. - smoothstep(.69, 1., phase))
+		var c: Color = Color("aceaff") if icy else PALETTE.f
+		c.a = .79 * smoothstep(0., .25, phase) * (1. - smoothstep(.69, 1., phase))
 		sea.draw_rect(Rect2(q.round(), Vector2.ONE), c)
+		if icy and j % 2 == 0:
+			sea.draw_rect(Rect2(q.round() + Vector2.DOWN, Vector2.ONE), Color(FROST[2], c.a * .7))

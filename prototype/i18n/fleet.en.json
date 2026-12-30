@@ -1,0 +1,13 @@
+{
+  "fleet.convoy": "Escort",
+  "fleet.gold": "Gold aboard · %d",
+  "fleet.outbound": "Sailing for cargo",
+  "fleet.patrol": "Patrol",
+  "fleet.raid": "Raid",
+  "fleet.rebuild": "Replacement ship in %d s",
+  "fleet.ship_ready": "Hull · %d/%d",
+  "fleet.tip_convoy": "All warships escort merchants.",
+  "fleet.tip_patrol": "All warships guard the coast.",
+  "fleet.tip_raid": "All warships hunt enemy merchants.",
+  "fleet.unloaded": "Gold delivered · %d"
+}

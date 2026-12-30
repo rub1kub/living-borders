@@ -43,7 +43,6 @@ func show_title(app):
 	app.sea.reset_camera()
 	app.frac = _fraction
 	app.selected = -1
-	app.citizen = []
 	app.moving = -1
 	app.running = false
 	app.hidden_hud = false
@@ -113,14 +112,14 @@ func handle(app, key: String, p: Vector2):
 			site = -1 if site == id else id
 
 
-func keypress(app, key: int) -> bool:
-	match key:
-		KEY_SPACE:
-			handle(app, "watch_pause", Vector2.ZERO)
-		KEY_0, KEY_HOME:
+func keypress(app, action: String) -> bool:
+	match action:
+		"pause", "speed":
+			handle(app, "watch_" + action, Vector2.ZERO)
+		"normal", "home":
 			handle(app, "watch_fit", Vector2.ZERO)
-		KEY_MINUS, KEY_EQUAL:
-			app.sea.rescale(app.size * .5, app.sea.zoom * (.75 if key == KEY_MINUS else 1.34))
+		"minus", "plus":
+			app.sea.rescale(app.size * .5, app.sea.zoom * (.75 if action == "minus" else 1.34))
 		_:
 			return false
 	return true

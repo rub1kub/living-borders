@@ -1,0 +1,120 @@
+extends SceneTree
+## Fixed 5:32 economy audit. Never reads a player save. Keep two countries
+## alive, buy seven adjacent colonies over time and let residents work.
+const Game = preload("res://game.gd")
+const World = preload("res://maps/world.gd")
+var failed := 0
+
+func check(ok: bool, title: String):
+	if not ok:
+		failed += 1
+		printerr("FAIL ", title)
+
+func split_shipments():
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1229
+	for k in 1000:
+		var batch := {"gold": rng.randi_range(0, 135), "carry": [0,0,rng.randi_range(0, Game.Economy.UNIT - 1)], "civic": k % 8}
+		var singles := batch.duplicate(true)
+		var gross := rng.randi_range(1, 140)
+		var limit := rng.randi_range(30, 70)
+		var estimate := Game.Economy.amount(batch, 2, gross, limit)
+		check(batch == singles, "preview is read-only")
+		batch.gold += Game.Economy.amount(batch, 2, gross, limit, true)
+		check(batch.gold == singles.gold + estimate, "preview matches credited shipment")
+		for _n in gross:
+			singles.gold += Game.Economy.amount(singles, 2, 1, limit, true)
+		check(batch == singles, "splitting shipments must not affect stocks or science")
+	var rich := {"gold": 865, "carry": [0,0,0], "civic": 0}
+	check(Game.Economy.amount(rich, 2, 10000, 34) > 0, "no hidden hard cap on gold")
+
+
+func milestones():
+	var g = Game.new(3)
+	var p = g.s.f[0]
+	for k in 8:
+		p.civic += 1
+		check(Game.Chronicle.rate(g, 0) == 2 + int(k == 7), "eight small shipments produce a discovery")
+		Game.Chronicle.advance(g, 0)
+		check(p.civic == (k + 1) % 8, "save fractional discovery")
+	p.era = 0
+	for k in 32:
+		p.tech = Game.Chronicle.threshold(p.era) - 1
+		Game.Chronicle.advance(g, 0)
+		check(p.era == k + 1 and p.tech == 1, "carry research past era " + str(k))
+		check(Game.Chronicle.perk(p, "defense") == (k+1)/8, "benefit persists through cycles")
+
+
+func changed_land():
+	var g = Game.new(3)
+	var p = g.s.f[0]
+	var home: Vector2 = g.positions[g.capital(0)]
+	var strip := PackedVector2Array([home + Vector2(23, 0), home + Vector2(52, 0)])
+	g.s.t = 49
+	var raw = g.frontier.preview(g, 0, strip)
+	if raw.cells.is_empty():
+		check(false, "start strip available")
+		return
+	g.frontier.place(g.s, raw.cells[-1], 1)
+	var first = g.frontier.preview(g, 0, strip)
+	var agreed = g.frontier.terms(first)
+	var money := Vector3i(p.g, p.w, p.u)
+	g.s.t = 50
+	var current = g.frontier.preview(g, 0, strip)
+	check(first.err == "" and current.err == "" and first.u == 0 and current.u > 0, "one enemy parcel enters the price at 00:50")
+	check(not g.claim(0, strip, agreed), "expired land price")
+	check(money == Vector3i(p.g, p.w, p.u) and g.s.claims.is_empty(), "no mutation on rejection")
+	check(g.claim(0, strip, g.frontier.terms(current)), "fresh price accepted")
+	check(p.u == money.z - current.u, "exact approved commitment")
+
+
+func surplus_reserve():
+	var g = Game.new(3)
+	g.s.who[3] = 0
+	g.s.who[8] = 1
+	g.s.t = 60
+	var p = g.s.f[1]
+	p.u = 10
+	p.w = 30
+	g.s.f[0].skills[2] = 6
+	var offer = g.rate(1, 3, Game.ATTACK)
+	check(offer.err == "" and g.cap(1) < offer.u and offer.u < p.u and offer.siege == 0, "use excess squads from a lost barracks")
+	check(offer.w >= 0 and g.act(1, Game.ATTACK, 3) and p.w == 30 - offer.w, "a march cannot generate timber")
+
+
+func _initialize():
+	split_shipments()
+	milestones()
+	changed_land()
+	surplus_reserve()
+	var tiles = World.make_tiles("random", 1229, 56)
+	var world = World.new()
+	check(world.configure("random", 1229, "", tiles, [], 9, 8), "world")
+	for n in [1,8]:
+		var g = Game.new(12071, world)
+		g.s.beacon = false
+		var p = g.s.f[0]
+		while g.s.t < 332:
+			if g.s.t % 25 == 0 and g.count(0) < n:
+				var candidates = g.reach(0)
+				candidates.sort_custom(func(a,b): return g.positions[a].distance_squared_to(g.positions[g.capital(0)]) < g.positions[b].distance_squared_to(g.positions[g.capital(0)]))
+				for i in candidates:
+					if g.act(0, Game.SETTLE, i):
+						break
+			g.tick([])
+			if g.s.t % 60 == 0 or g.s.t == 332:
+				print("ECON ", [n, g.s.t, g.count(0), p.g, p.w, p.get("gold", 0), p.u, g.income(0)])
+			check(mini(p.g,p.w) >= 0, "negative wallet")
+			if g.s.winner >= 0:
+				break
+		check(g.count(0) == n, "all planned settlements can be afforded")
+		check(p.g < 165 and p.w < 165, "a peaceful opener must not stockpile hundreds of either material")
+		check(mini(p.g, p.w) >= 10, "still able to build")
+		if n == 8:
+			var pay = g.income(0)
+			p.g = 3
+			p.w = 3
+			var lean = g.income(0)
+			check(lean[0]+lean[1] > pay[0]+pay[1], "low stocks recover faster")
+	print("Economy failures ", failed)
+	quit(1 if failed else 0)

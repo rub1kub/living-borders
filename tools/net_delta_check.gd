@@ -10,7 +10,15 @@ static func run(game):
 	var names: Array[String] = []
 	names.assign(state.names)
 	state.names = names
-	state.f[0].cards = [2, 3, 1, 1, 6, 5, 4, 9, 8]
+	# Include the last card and current public progression, not just the opening sets.
+	for i in state.f[0].cards.size():
+		state.f[0].cards[i] = 1 + i % 8
+	state.f[0].skills = [3, 2, 1]
+	state.f[0].era = 9
+	state.f[0].gold = 33
+	state.colors[0] = 3
+	state.colors[3] = 0
+	state.flags[0] = "0f03".repeat(120).hex_decode()
 	state.f[0].hand = [1, 4, 7]
 	state.f[0].pin = 7
 	state.f[0].auto = 1
@@ -18,9 +26,7 @@ static func run(game):
 	state.f[0].guard = true
 	state.defeats = {1: {"f": 0, "at": 13, "from": game.capital(0), "power": 12, "defence": 7}}
 	sender.app = {"game": {"s": state}}
-	receiver.app = {
-		"game": {"s": game.s, "seats": game.seats, "frontier": game.frontier, "map_data": game.map_data}
-	}
+	receiver.app = {"game": game.get_script().new(221, game.map_data)}
 	var first := sender._public_update(state)
 	assert(first.villages.size() == game.seats)
 	assert(first.land[0].size() == 3628800)
@@ -29,10 +35,19 @@ static func run(game):
 	assert(public_country.cards == state.f[0].cards and public_country.hand.is_empty())
 	assert(public_country.pin == -1 and public_country.auto == -1 and public_country.draft == 0)
 	assert(public_country.g == 0 and public_country.w == 0 and public_country.u == 0)
-	assert(not public_country.has("guard") and sender._private_update(0).guard)
+	assert(public_country.gold == 0 and public_country.skills == [3, 2, 1] and public_country.era == 9)
+	assert(not public_country.has("guard") and not public_country.has("production") and not public_country.has("artillery"))
+	assert(sender._private_update(0).guard)
 	state.f[0].guard = false
 	assert(sender._private_update(0) == {"guard": false})
 	assert(game.s.f[0].hand.is_empty() and state.f[0].hand == [1, 4, 7])
+	assert(first.colors == state.colors and first.flags == state.flags)
+	var wrong_colors := first.duplicate(true)
+	wrong_colors.colors[0] = wrong_colors.colors[1]
+	assert(not receiver._restore_update(wrong_colors))
+	var wrong_flag := first.duplicate(true)
+	wrong_flag.flags[0][1] = 16
+	assert(not receiver._restore_update(wrong_flag))
 	assert(receiver._restore_update(first))
 	receiver.app.game.s = first
 	receiver._active = true
@@ -50,7 +65,9 @@ static func run(game):
 	var order_size := var_to_bytes(orders).size()
 	assert(orders.land.is_empty() and orders.villages.is_empty())
 	assert(orders.plots.is_empty() and not orders.has("names"))
+	assert(not orders.has("colors") and not orders.has("flags"))
 	assert(receiver._restore_update(orders))
+	assert(orders.colors == state.colors and orders.flags == state.flags)
 	receiver.app.game.s = orders
 	state.claims.pop_front()
 	state.claims[0].next = 16
@@ -75,6 +92,7 @@ static func run(game):
 	receiver.app.game.s = changes
 	check_plots(game, sender, receiver, state)
 	check_works(game, sender, receiver, state)
+	check_privacy(game, sender, receiver, state)
 	check_budget(sender)
 	print(
 		(
@@ -181,7 +199,7 @@ static func check_works(game, sender, receiver, state: Dictionary):
 	var idle: Dictionary = sender._public_update(state)
 	assert(not idle.has("works"))
 	for bad in [
-		{"kind": 5}, {"f": game.seats}, {"pos": Vector2(-1, 0)}, {"launch": Vector2.INF},
+		{"kind": game.Works.NAMES.size()}, {"f": game.seats}, {"pos": Vector2(-1, 0)}, {"launch": Vector2.INF},
 		{"home": state.who.size()}, {"start": -1}, {"end": "12"}
 	]:
 		var invalid := idle.duplicate()
@@ -193,6 +211,88 @@ static func check_works(game, sender, receiver, state: Dictionary):
 	assert(cleared.works.is_empty() and receiver._restore_update(cleared))
 	assert(cleared.works.is_empty() and not sender._public_update(state).has("works"))
 	print("PASS works: build, change owner in place, reuse, reject invalid data, clear")
+
+
+# Also used by the real four-player ENet match. Both owners have a laden
+# ship, one earlier payment and a camp. Their teammate gets only public art.
+static func install_receipts(game, s: Dictionary):
+	s.relations[game.edge(0, 1)] = 74
+	s.relations[game.edge(2, 3)] = -29
+	s.nomads = []
+	s.fleet = []
+	s.works = []
+	for f in [1, 2]:
+		var home: int = game.capital(f)
+		var pos: Vector2 = game.positions[home]
+		s.works.append({"kind": game.Works.HARBOR, "f": f, "pos": pos, "start": 0, "end": 12, "home": home, "launch": pos})
+		s.fleet.append({
+			"base": f - 1, "f": f, "trade": true, "p": pos, "face": Vector2.RIGHT,
+			"trail": PackedVector2Array([pos]), "hp": 4, "hull": 4, "until": 0,
+			"cargo": 4 + f, "pay": 2 + f, "paid_on": 10 + f
+		})
+		s.nomads.append({"a": home, "b": home, "start": 12, "end": 25, "host": f, "item": 1, "paid": f})
+
+
+static func check_recipient(game, me: int):
+	var s: Dictionary = game.s
+	assert(s.fleet.size() == 2 and s.nomads.size() == 2)
+	for ship in s.fleet:
+		var own: bool = me == 0 or me == ship.f
+		assert(ship.cargo == (4 + ship.f if own else 1))
+		assert(ship.pay == (2 + ship.f if own else 0) and ship.paid_on == (10 + ship.f if own else -10))
+	for camp in s.nomads:
+		assert(camp.paid == (camp.host if me == 0 or me == camp.host else 0))
+	assert(s.relations.get(game.edge(0, 1)) == (74 if me in [0, 1] else null))
+	assert(s.relations.get(game.edge(2, 3)) == (-29 if me in [0, 2, 3] else null))
+
+
+static func check_privacy(game, sender, receiver, state: Dictionary):
+	state.t = 15
+	install_receipts(game, state)
+	receiver.app.me = 1
+	var public: Dictionary = bytes_to_var(var_to_bytes(sender._public_update(state)))
+	assert(not public.has("relations") and not public.has("offers"))
+	for ship in public.fleet:
+		assert(ship.cargo == 1 and ship.pay == 0 and ship.paid_on == -10)
+	for camp in public.nomads:
+		assert(camp.paid == 0)
+	assert(receiver._restore_update(public))
+	var owner: Dictionary = sender._private_update(1)
+	assert(owner.receipts == PackedInt64Array([5, 3, 11, 1]))
+	assert(sender._private_update(3).receipts.is_empty())
+	for bad in [
+		{"production": [{}, {}, {}]}, {"artillery": -1}, {"artillery": "none"},
+		{"trust": PackedByteArray([100])}, {"trust": []}, {"receipts": []},
+		{"receipts": PackedInt64Array()}, {"receipts": PackedInt64Array([5, -1, 11, 1])},
+		{"receipts": PackedInt64Array([5, 3, 20, 1])}, {"receipts": PackedInt64Array([5, 3, 11, 3])}
+	]:
+		assert(not receiver._restore_private(public.duplicate(true), owner.merged(bad, true)))
+	assert(receiver._restore_private(public, owner))
+	receiver.app.game.s = public
+	check_recipient(receiver.app.game, 1)
+	assert(not public.f[1].has("trust") and not public.f[1].has("receipts"))
+
+	# Other ships change position in the list. Reuse the owner's previous
+	# receipt values without retransmitting them or disclosing foreign ones.
+	state.fleet.reverse()
+	state.nomads.reverse()
+	state.fleet[0].pay += 1
+	state.relations[game.edge(2, 3)] = -25
+	var same: Dictionary = sender._private_update(1)
+	var pair: Dictionary = sender._private_update(3)
+	assert(same.is_empty() and pair.size() == 1 and pair.has("trust"))
+	var next: Dictionary = sender._public_update(state)
+	assert(receiver._restore_update(next) and receiver._restore_private(next, same))
+	receiver.app.game.s = next
+	check_recipient(receiver.app.game, 1)
+	state.nomads.pop_back()
+	state.fleet.pop_back()
+	var gone: Dictionary = sender._private_update(1)
+	assert(gone.size() == 1 and gone.receipts.is_empty())
+	next = sender._public_update(state)
+	assert(receiver._restore_update(next) and receiver._restore_private(next, gone))
+	assert(next.fleet[0].pay == 0 and next.nomads[0].paid == 0)
+	print("PASS private trust, shipment and camp receipts, reordering and removal")
 
 
 static func check_budget(sender):

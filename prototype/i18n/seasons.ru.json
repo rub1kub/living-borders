@@ -1,0 +1,18 @@
+{
+  "seasons.spring": "Весна",
+  "seasons.summer": "Лето",
+  "seasons.autumn": "Осень",
+  "seasons.winter": "Зима",
+  "biomes.plain": "Равнина",
+  "biomes.forest": "Чаща",
+  "biomes.highlands": "Нагорье",
+  "biomes.dunes": "Дюны",
+  "biomes.marsh": "Топь",
+  "biomes.tundra": "Тундра",
+  "weather.clear": "Ясно",
+  "weather.cloud": "Облачно",
+  "weather.rain": "Дождь",
+  "weather.shower": "Ливень",
+  "weather.mist": "Туман",
+  "weather.snow": "Снег"
+}

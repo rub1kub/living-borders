@@ -57,8 +57,32 @@ static func quote(g, f: int, point: Vector2, from: int = -1) -> Dictionary:
 	if owner != -1 and owner != f:
 		q.err = L.t("plot.occupied")
 		return q
+	# Ice belongs to an existing crossing. A founding click in the vacant
+	# end's grid cell uses that exact site, never a new position for its ID.
+	var booked := {}
+	var at_site: int = g.frontier.centres.get(cell, -1)
+	var ice_site := -1
+	for h in s.bridges:
+		if h.end <= s.t:
+			continue
+		booked[h.a] = true
+		booked[h.b] = true
+		if from >= 0 or (at_site != h.a and at_site != h.b):
+			continue
+		if (
+			s.who[at_site] < 0 and at_site not in g.map_data.capitals
+			and h.b in g.adj[h.a] and g.cross(h.a, h.b)
+		):
+			ice_site = at_site
 	if from == g.capital(f):
+		if at_site != from and booked.has(at_site):
+			q.err = L.t("plot.close")
+			return q
 		return _capital(g, f, q)
+	if ice_site >= 0:
+		booked.erase(ice_site)
+		point = g.positions[ice_site]
+		q.pos = point
 	for b in s.works:
 		if point.distance_squared_to(b.pos) < g.Works.CLEARANCE ** 2:
 			q.err = L.t("works.distance")
@@ -69,16 +93,12 @@ static func quote(g, f: int, point: Vector2, from: int = -1) -> Dictionary:
 	):
 		q.err = L.t("rules.can_t_relocate")
 		return q
-	var booked := {}
 	for job in s.jobs:
 		if from >= 0 and job.a == from:
 			q.err = L.t("rules.order_in_progress")
 			return q
 		booked[job.b] = true
 		booked[job.a] = true
-	for h in s.bridges:
-		booked[h.a] = true
-		booked[h.b] = true
 	for order in s.claims:
 		if order.f != f and cell in order.cells:
 			q.err = L.t("rules.order_in_progress")
@@ -105,6 +125,15 @@ static func quote(g, f: int, point: Vector2, from: int = -1) -> Dictionary:
 	var reach := range_limit * 2. if owner == f else range_limit
 	var blocked := false
 	var linked = g._network(f).towns
+	# Reuse the regular site order, including which bank supplies it and
+	# whether this particular route is free. Keep the territorial check below.
+	var fixed: Dictionary = {}
+	if q.b == ice_site:
+		fixed = g.rate(f, ice_site, g.SETTLE)
+		if fixed.a < 0:
+			q.err = fixed.err
+			return q
+		linked = [fixed.a]
 	if from >= 0 and from not in linked:
 		q.err = L.t("rules.no_route_to_the_capital")
 		return q
@@ -137,6 +166,11 @@ static func quote(g, f: int, point: Vector2, from: int = -1) -> Dictionary:
 			distance = d
 	if q.a < 0:
 		q.err = L.t("plot.blocked" if blocked else "plot.far")
+		return q
+	if fixed:
+		q.merge(fixed, true)
+		q.crop = g.is_crop(ice_site)
+		q.fixed = true
 		return q
 	if q.sea and from < 0 and not g.family(f, 0) and not g.Works.active(g, q.a, g.Works.SHIPYARD):
 		q.w += 2
@@ -182,8 +216,14 @@ static func commit(g, f: int, point: Vector2, from: int = -1) -> bool:
 	var q := quote(g, f, point, from)
 	if q.err:
 		return false
+	if q.get("fixed", false):
+		return g.act(f, g.SETTLE, q.b)
 	var s = g.s
 	if from == g.capital(f):
+		if q.pos != g.positions[from]:
+			for bridge in s.bridges.duplicate():
+				if bridge.a == from or bridge.b == from:
+					s.bridges.erase(bridge)
 		var fringe = g.frontier
 		var extent: float = 37.0 if g.map_data.scale == 1 else 5.5 * fringe.tile_step
 		for cell in fringe.grid.disc(g.positions[from], extent):
@@ -209,12 +249,21 @@ static func commit(g, f: int, point: Vector2, from: int = -1) -> bool:
 static func rebuild(g):
 	# Never mutate atlas sites or their cache. An isolated preview and each
 	# network participant can rebuild these roads from the same small patch.
+	var previous: Array = g.positions
 	g.positions = g.map_data.sites.duplicate()
 	g.new_roads.clear()
 	g.new_ferries.clear()
 	var patches: Dictionary = g.s.plots
 	for i in patches:
 		g.positions[i] = patches[i][0]
+	# Retiring a plot can restore its ID to another shore. Only check
+	# restored sites here: a fresh snapshot may include new plots AND ice.
+	for h in g.s.bridges.duplicate():
+		if (
+			(not patches.has(h.a) and previous[h.a] != g.positions[h.a])
+			or (not patches.has(h.b) and previous[h.b] != g.positions[h.b])
+		):
+			g.s.bridges.erase(h)
 	for neighbours in g.adj:
 		neighbours.clear()
 	for edge in g.map_data.edges:

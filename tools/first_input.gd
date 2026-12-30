@@ -367,19 +367,14 @@ func resident():
 	await button("home")
 	await button("close")
 	check(app.sea.zoom > 3, "Zoom to capital")
-	for unit in app.sea.parish.actors:
-		if unit[4] != 0:
-			continue
-		var point = app.sea.screen(unit[0] - Vector2(0, 5))
-		if not Rect2(Vector2.ZERO, app.size).has_point(point) or app.hit(point) != "":
-			continue
-		var expected = [unit[4], unit[5]]
-		await click(point)
-		check(app.citizen == expected and app.selected == -1, "Inspect one visible resident")
-		await button("close")
-		check(app.citizen.is_empty(), "Close resident details")
-		return
-	check(false, "Visible resident on map")
+	var id: int = app.game.capital(app.me)
+	var p: Vector2 = app.game.positions[id]
+	# A villager moving across the keep must never intercept a town click.
+	app.sea.parish.actors.append([p + Vector2(0, 5), 0, 0, false, id, 0, -1])
+	await click(app.sea.screen(p))
+	check(app.selected == id and app.popup == "", "Town stays clickable through its residents")
+	await button("close")
+	check(app.selected == -1, "Close town details")
 
 
 func finish():
@@ -428,6 +423,7 @@ func run():
 	if not check(app.buttons.any(func(b): return b[1] == "claim_ok"), "Draw a closed border around Yarovoe"):
 		return finish()
 	check(player.g == food_before and player.w == wood_before, "Preview does not spend resources")
+	check(app.quote.g == 1 and app.quote.w == 1, "One compact opening plot costs one of each supply")
 	await button("claim_ok")
 	check(food_before > player.g and wood_before > player.w, "Only the outlined land costs resources")
 	check(state.who[2] == -1 and state.jobs.is_empty(), "Drawing over an old marker founds no town")
@@ -477,10 +473,11 @@ func run():
 	await button("close")
 	await button("home")
 	check(app.selected == 0, "Find capital")
+	check(player.w >= 6, "One harvest pays the rest of the mill after a plot and a town")
 	await button("build1")
 	check(not app.game.job_at(0).is_empty(), "Order mill")
 	await button("pause")
-	if not await wait_until(app.game.FIRST + 10):
+	if not await wait_until(app.game.job_at(0).end):
 		return finish()
 	check(state.build[0] == 1, "Mill built")
 	await key(KEY_ESCAPE)

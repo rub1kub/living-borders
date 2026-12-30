@@ -1,6 +1,7 @@
 extends RefCounted
 ## One opaque landscape per match. Logical 280 × 160 tiles, 3–27 pixels per cell.
 const M = preload("res://basin.gd")
+const Forest = preload("res://forest.gd")
 const W := 280
 const H := 160
 const PAD := 50
@@ -9,6 +10,7 @@ const WATER := 0
 const GRASS := 1
 const FOREST := 2
 const ROCK := 3
+const Ridges = preload("res://maps/ridges.gd")
 const SAND := 4
 const SNOW := 5
 const BENDS = [
@@ -46,44 +48,108 @@ const PALETTES := [
 	["719194", "88a3a5", "9fbab0", "aec7be", "c0d6cd", "cee2d6", "dae6d7", "ebeacf"]
 ]
 
-# Three light directions on each hand-drawn crown. Lower branches cast short shadows.
+# Asymmetric fans of needles, leaf clusters and gaps between the boughs.
+# The last two swatches are sunlit bark and a few glints on the new shoots.
 const PINE := [
-	".....e.....",
+	"......e......",
+	"......db.....",
+	".....edb.....",
+	"....dcbba....",
+	".....cbba....",
+	"....hedcba...",
+	"...edccbbba..",
+	"..dcbaccba...",
+	"...b.edcba...",
+	"...edcdbaba..",
+	"..edccbcbbb..",
+	".dcbaedcbbba.",
+	"...dccbbaa.a.",
+	".edccbaccbba.",
+	"dccbaabbabbba",
+	".ab..aga..aa.",
+	"......gf.....",
+	"....aaffaaa..",
+]
+const FIR := [
+	".....h.....",
 	".....d.....",
-	"....dcb....",
-	"....dcb....",
-	"...edcba...",
-	"....ccba...",
-	"...dccbb...",
-	"..edccbaa..",
-	"...cccba...",
-	"..dcccbba..",
-	".edcccbbba.",
-	"..ccbabb...",
-	"..baa.aaa..",
-	"....afa....",
-	"...aaaaaa.."
+	"....ecb....",
+	"....dba....",
+	"...edcbb...",
+	"....bcaa...",
+	"...ddcba...",
+	"..ecacccb..",
+	".dc.bdbba..",
+	"...edccaba.",
+	"..dcbbccab.",
+	".edabcbbba.",
+	"dc.eddcb.ba",
+	".a.cbbcba..",
+	"...a.gfa...",
+	".....gf....",
+	"...aaafaaa.",
 ]
 const OAK := [
-	"....eee....",
-	"..eedddd...",
-	"..edddccb..",
-	".edccdcbbb.",
-	"edddddcbbba",
-	"dccdccbbbba",
-	"bcccccbbba.",
-	".bbcbbbbba.",
-	"..aabaaa...",
+	"....ehde.....",
+	"...edddcbc...",
+	"..ccdcbedddb.",
+	".edbabddccbb.",
+	"hedcbedcbaabb",
+	"ddcbcdcbedcba",
+	"bcbddbaedccba",
+	".aedcbgbbcba.",
+	"..cbafgbaba..",
+	"....fgf.f....",
+	".....gff.....",
+	".....gf......",
+	"...aaffaaaa..",
+]
+const BIRCH := [
+	".....e.....",
+	"....hdd....",
+	"...edccc...",
+	"...dcbdcb..",
+	".hedcedbba.",
+	".dcbbdcb...",
+	"..bedcbdda.",
+	".edcbgcccb.",
+	"db.baebcba.",
+	".a.dbgab.a.",
+	"...b.gf....",
+	"....fg.....",
+	".....g.....",
 	".....f.....",
-	"...aaaaaa.."
+	"...aaagaaa.",
+]
+const ALPINE := [
+	"......h......",
+	".....hee.....",
+	".....edb.....",
+	"....eecbb....",
+	".....cbc.....",
+	"....hedd.....",
+	"...eedccdb...",
+	"..edcbacccb..",
+	"....bcebba...",
+	"...edeedd....",
+	"..edccbddba..",
+	"...b.eeccba..",
+	"..eedddbbdb..",
+	".eeddcbedcba.",
+	"edcbbabcbbcc.",
+	".ba..afa..aa.",
+	"......gf.....",
+	"....aaffaaa..",
 ]
 const CROWNS := [
-	["233d30", "294d35", "3c643b", "648943", "92ae55", "4e3a27"],
-	["1a3733", "234738", "2d5c43", "487849", "77a853", "47392b"],
-	["2a422f", "354f2c", "597437", "82a344", "adb954", "59472d"],
-	["53482c", "74552c", "9e742d", "c0973a", "dcaf4b", "644223"],
-	["36534e", "46726a", "648f86", "b2cec1", "e1e9d8", "67543a"]
+	["213c31", "2b5239", "456d40", "638744", "95aa53", "523e2c", "936a40", "c4c96f"],
+	["1d3834", "284d40", "35634a", "517f50", "81a65a", "493426", "805d37", "bacc79"],
+	["2d432e", "3f5a31", "607b3b", "81a147", "abb95c", "57402c", "916838", "d7cf79"],
+	["58452d", "74512b", "a3702f", "c38c3a", "dca64b", "5e3e28", "986539", "ebcd76"],
+	["30474b", "3d6362", "5c8380", "90b7b2", "cbded1", "5f4937", "8f6951", "eef2df"],
+	["354532", "4b6339", "6a8649", "89a44c", "b2c05f", "564839", "cfc5a6", "dfd889"],
 ]
+const SPECIES := [PINE, FIR, OAK, OAK, ALPINE, BIRCH]
 
 # A rematch can reuse the active texture, without pinning an old world in VRAM.
 static var _last_input: Array = []
@@ -108,6 +174,7 @@ static func paint(
 	if not ready_image:
 		ready_image = bake(tiles, sites, seed_value, scale, edges)
 	var texture := ImageTexture.create_from_image(ready_image)
+	texture.set_meta(Forest.TAG, ready_image.get_meta(Forest.TAG, {}))
 	_last_input = key.duplicate(true)
 	_last_terrain = weakref(texture)
 	return texture
@@ -424,34 +491,7 @@ static func _tree(rows: Array, colors: PackedColorArray, scale: int) -> Image:
 
 
 static func _peak(w: int, snow: bool, r: RandomNumberGenerator) -> Image:
-	var h := roundi(w * r.randf_range(1.15, 1.55))
-	var img := Image.create(w * 2 + 1, h + 3, false, Image.FORMAT_RGBA8)
-	var top := w + r.randi_range(-w / 3, w / 4)
-	for y in h + 1:
-		var f := float(y) / h
-		var ridge := top + roundi(f * (w - top) + sin(f * 7.) * 1.5)
-		var lo := maxi(0, roundi(lerpf(top, 0, f) + sin(f * 8.) * 1.5))
-		var hi := mini(w * 2, roundi(lerpf(top, 2 * w, f) + sin(f * 5.2) * 1.4))
-		for x in range(lo, hi + 1):
-			var side := x - ridge
-			var c := Color("4f605c") if side > 0 else Color("928973")
-			if side < -y * .28:
-				c = Color("bfaf87")
-			if absi(side) < 2 or absf(side - y * .39) < .8:
-				c = Color("79827a")
-			if x < ridge and absf(side + y * .45 + sin(f * 9.)) < 1.:
-				c = Color("d0bd8d")
-			if x == hi or x == lo or y == h:
-				c = Color("394a44")
-			if (
-				(snow or w > 12)
-				and y < (h * (.43 if snow else .28) + sin(x * 2.3) * 1.7 + cos(x * 1.8) * 1.4)
-			):
-				c = Color("ece4c1") if side <= 0 else Color("b2c4ba")
-			img.set_pixel(x, y, c.darkened(r.randf_range(0., .07)))
-	for q in w * 2:
-		img.set_pixel(r.randi_range(0, 2 * w), h + r.randi_range(-3, 2), Color("656944"))
-	return img
+	return Ridges.carve(w, snow, r, Forest.Rows.GUARD)
 
 
 # Blit each opaque RGB sprite with its own small alpha mask. No alpha channel
@@ -473,20 +513,22 @@ static func _plant(
 	scale: int
 ):
 	var trees := []
-	var peaks := []
+	var forest := Forest.Rows.new(img.get_width())
+	var peaks := Ridges.new(noise.seed, _peak)
 	for i in CROWNS.size():
 		var palette := PackedColorArray()
 		for hex in CROWNS[i]:
 			palette.append(Color(hex))
-		for size in [7, 9, 11]:
-			trees.append(_cutout(_tree(PINE if i in [0, 1, 4] else OAK, palette, size)))
-	for snow in [false, true]:
-		for size in [7, 9, 12, 15, 17, 20]:
-			peaks.append(_cutout(_peak(size, snow, r)))
+		for size in [8, 10, 13]:
+			var image := _tree(SPECIES[i], palette, size)
+			var stamp := _cutout(image)
+			stamp.append(Forest.Rows.depth_stamp(image, i))
+			trees.append(stamp)
 	# Visit candidate trees directly, instead of scanning millions of empty
 	# locations. Back-to-front rows give neighbouring tree crowns some overlap.
 	var rates := [0., .13, .195, .038, 0., .045]
 	for row in H:
+		forest.advance((PAD + row * scale) * 3)
 		for col in W:
 			var kind := tiles[row * W + col]
 			if kind == WATER or kind == SAND:
@@ -495,7 +537,12 @@ static func _plant(
 			var y := PAD + row * scale
 			if kind == GRASS and noise.get_noise_2d(x * .57, y * .7) < .32:
 				continue
-			var count := floori(float(rates[kind]) * scale * scale + r.randf())
+			var density: float = rates[kind]
+			if kind == FOREST:
+				# Break the continuous canopy into copses with room for clearings.
+				var thicket := noise.get_noise_2d(x * .9 + 956., y * .8 + 258.)
+				density *= .25 + .7 * smoothstep(-.34, .20, thicket)
+			var count := floori(density * scale * scale + r.randf())
 			for k in count:
 				var i := x + r.randi_range(0, scale - 1)
 				var j := y + (k * scale + r.randi_range(0, scale - 1)) / count
@@ -506,22 +553,15 @@ static func _plant(
 					continue
 				var stamp: Array
 				if kind == ROCK or (kind == SNOW and r.randf() < .33):
-					var family := 6 if kind == SNOW else 0
-					stamp = peaks[family + r.randi_range(0, 5)]
-					var wide: int = stamp[2].size.x / 6
-					if (
-						clear[idx - wide]
-						or clear[idx + wide]
-						or clear[idx - wide * stride]
-						or not ground[idx - wide]
-						or not ground[idx + wide]
-					):
-						continue
+					peaks.plant(img, ground, clear, stride, i, j, scale, kind == SNOW, forest)
+					continue
 				else:
 					var crown := 4 if kind == SNOW else r.randi_range(0, 1)
 					if kind != SNOW and r.randf() < .21:
-						crown = 3 if r.randf() < .13 else 2
+						crown = 3 if r.randf() < .13 else 5 if (i + 3 * j) % 4 == 0 else 2
 					stamp = trees[crown * 3 + r.randi_range(0, 2)]
 				var size: Vector2i = stamp[2].size
 				var pos := Vector2i(i * 3 + r.randi_range(0, 2) - size.x / 2, j * 3 - size.y + 2)
 				img.blit_rect_mask(stamp[0], stamp[1], stamp[2], pos)
+				forest.strip.blit_rect_mask(stamp[3], stamp[1], stamp[2], pos - Vector2i(0, forest.top))
+	forest.finish(img)

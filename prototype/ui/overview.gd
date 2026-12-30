@@ -27,6 +27,9 @@ func draw(app):
 		Rect2(0, app.size.y - 96, app.size.x, 96),
 		Rect2(app.size.x - 349, 78, 349, 55)
 	]
+	# Indicators are laid out by the map pass before country names.
+	if app.layers.mode == app.layers.FRONTS and app.page == "":
+		taken.append_array(app.layers.reserved)
 	var announcing = app.time < app.until and not app.notice.is_empty()
 	if announcing:
 		var span: float = (
@@ -40,6 +43,8 @@ func draw(app):
 	for i in order:
 		var pt = sea.screen(game.positions[i])
 		taken.append(Rect2(pt - Vector2(11, 11), Vector2(22, 22)))
+		if game.capital(game.s.who[i]) == i:
+			taken.append(sea.marker_flag(pt))
 	for i in order:
 		var f = game.s.who[i]
 		var forced = sea.hover == i or i == app.selected
@@ -72,6 +77,15 @@ func draw(app):
 		]
 		if i == mark:
 			offsets.reverse()
+		if game.capital(f) == i:
+			if sea.marker_flag(pt).position.x < pt.x:
+				offsets[3].x -= 14
+			else:
+				offsets[2].x += 14
+		if important and app.layers.mode == app.layers.FRONTS:
+			for distance in [28., 51.]:
+				for k in 4:
+					offsets.append(offsets[k] + offsets[k].normalized() * distance)
 		for move in offsets:
 			var rect = Rect2(pt + move - Vector2(width, height) * .5, Vector2(width, height))
 			if rect.position.x < 4 or rect.end.x > app.size.x - 4:

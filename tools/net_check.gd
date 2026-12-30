@@ -2,6 +2,7 @@ extends SceneTree
 ## Loopback fixture: -- host|client <people> [bots [scale]]. Scale 1 uses
 ## the classic map. Every other scale is generated and sent by the host.
 const MatchLink = preload("res://net.gd")
+const Delta = preload("res://../tools/net_delta_check.gd")
 const Game = preload("res://game.gd")
 const Rules = preload("res://match_rules.gd")
 const SEED := 987
@@ -32,6 +33,7 @@ var net = MatchLink.new()
 var game = Game.new(SEED)
 var me := 0
 var nickname := ""
+var options := {}
 var running := false
 var speed := 1
 var test_host := false
@@ -62,6 +64,8 @@ var leave_at := 0
 var return_at := 0
 var traffic_bytes := 0
 var traffic_packets := 0
+var pact_stage := 0
+var before_gift := 0
 
 
 func fail(msg: String):
@@ -106,8 +110,8 @@ func receive_world(payload: Dictionary) -> bool:
 	if running or test_host or not lobby_matches() or me < 1 or me >= players:
 		fail("missing or incorrect lobby settings before map transfer")
 		return false
-	if returning and (not reconnected or me != 1):
-		fail("returning guest did not reclaim the empty lobby seat")
+	if returning and (not reconnected or me != players - 2):
+		fail("returning guest did not receive the next free lobby seat")
 		return false
 	var world := Game.World.new()
 	if not world.load_wire(payload):
@@ -126,8 +130,13 @@ func close_menu():
 	assert(game.s.f.size() == game.seats and game.s.who.size() == Rules.towns(scale) + 1)
 	assert(game.s.land.size() == 280 * 160 * scale * scale)
 	assert(game.s.names.size() == game.seats and game.s.plots.is_empty())
+	assert(net.Heraldry.valid(game.s.colors, game.s.flags, game.seats) and game.s.colors[0] == 14)
+	if not test_host:
+		assert(game.s.relations.size() == game.seats - 1)
 	for f in game.seats:
 		assert(game.s.names[f] == (nick(f) if f < players else ""))
+		var banner := ("0f03" if f == 0 else "0701").repeat(120).hex_decode()
+		assert(game.s.flags[f] == (banner if f < players else PackedByteArray()))
 		assert(game.country(f) == (nick(f) if f < players else game.title(game.capital(f))))
 	print("START seat %d, map %s, people %d, bots %d" % [me, net.map_kind, players, bots])
 
@@ -139,6 +148,7 @@ func _initialize():
 func _begin():
 	var args := OS.get_cmdline_user_args()
 	test_host = args[0] == "host"
+	options = {"color": 14 if test_host else -1, "flag": ("0f03" if test_host else "0701").repeat(120)}
 	players = int(args[1])
 	bots = int(args[2]) if args.size() > 2 else 0
 	scale = int(args[3]) if args.size() > 3 else 1
@@ -169,13 +179,13 @@ func _begin():
 		game.s.beacon = use_beacon
 		assert(game.set_teams(format, players))
 		if scale == 9:
-			preload("res://../tools/net_delta_check.gd").run(game)
+			Delta.run(game)
 		assert(not net.host(1, players + bots - 1, "127.0.0.1"))
 		assert(not net.host(players, bots + 1, "127.0.0.1"))
 		assert(not net.host(players, -1, "127.0.0.1"))
 		assert(net.host(players, bots, "127.0.0.1"))
 		assert(net.humans == 1 and net.bots().size() == bots)
-		assert(not net.start_game())
+		assert(net.can_start())
 		print("READY host")
 	else:
 		assert(not net.join("invalid address"))
@@ -190,13 +200,13 @@ func check_stress_lobby():
 			original_peer = net._seats.find_key(1)
 			assert(original_peer > 1)
 		elif original_peer and net.humans == players - 2 and not saw_vacancy:
-			assert(not net._seats.has(original_peer) and 1 not in net._seats.values())
+			assert(not net._seats.has(original_peer) and net._seats.values() == range(players - 2))
 			saw_vacancy = true
 			print("PASS lobby vacancy at 14/16, no bot")
 		elif saw_vacancy and net.humans == players - 1 and not reconnected:
 			assert(net._seats.find_key(1) != original_peer)
 			reconnected = true
-			print("PASS lobby reconnect at 15/16, seat 1 refilled")
+			print("PASS lobby reconnect at 15/16, seats compacted")
 		elif net.humans == players:
 			assert(reconnected and net._seats.size() == players)
 			print("PASS lobby quorum 16/16, zero bots")
@@ -308,6 +318,8 @@ func send_found():
 
 
 func check_first_deal():
+	if players == 4:
+		Delta.check_recipient(game, me)
 	assert(game.s.plots.size() == players + int(move_capital))
 	targets.resize(players)
 	targets.fill(-1)
@@ -335,7 +347,7 @@ func check_first_deal():
 			if f != me:
 				var rival = game.s.f[f]
 				assert(rival.hand.is_empty() and rival.w == 0 and rival.g == 0)
-				assert(rival.u == 0 and rival.draft == 0 and rival.auto == -1)
+				assert(rival.gold == 0 and rival.u == 0 and rival.draft == 0 and rival.auto == -1)
 				assert(not rival.has("guard"))
 		assert(game.s.offers.size() == int(me == 1 and game.seats >= 3))
 	var mine = game.s.f[me]
@@ -387,6 +399,46 @@ func check_move() -> bool:
 	return true
 
 
+# Two real peers negotiate, tear down their pact, then send the highest
+# command ID. No timer sleeps, simulated bot decisions or direct RPC calls.
+func check_treaties() -> bool:
+	if pact_stage >= 3:
+		return true
+	var t = game.treaties
+	var id = game.edge(0, 1)
+	var offer = game.s.offers.get(id, [])
+	if test_host:
+		if not offer or offer[0] != 1:
+			return false
+		if pact_stage == 0:
+			assert(offer[3] == t.ALLIANCE and net.play(Game.TREATY, 1, t.ACCEPT))
+			assert(game.peace(0, 1) and not game.allied(0, 1))
+			pact_stage = 1
+			return false
+		assert(offer[3] == t.GOLD_GIFT and not id in game.s.alliances and game.peace(0, 1))
+		var balance: int = game.s.f[0].gold
+		assert(net.play(Game.TREATY, 1, t.ACCEPT) and game.s.f[0].gold == balance + 3)
+		pact_stage = 3
+		return true
+	if pact_stage == 0:
+		assert(offer[3] == t.GIFT and net.play(Game.TREATY, 0, t.DECLINE))
+		assert(net.play(Game.TREATY, 0, t.ALLIANCE))
+		pact_stage = 1
+	elif pact_stage == 1 and id in game.s.alliances:
+		assert(game.peace(0, 1) and t.support(game, 1) == 1)
+		assert(net.play(Game.TREATY, 0, t.DISSOLVE))
+		before_gift = game.s.f[1].gold
+		assert(before_gift >= 3 and net.play(Game.TREATY, 0, t.GOLD_GIFT))
+		pact_stage = 2
+	elif pact_stage == 2 and game.s.f[1].gold == before_gift - 3:
+		assert(id in game.s.truce and not id in game.s.alliances and not offer)
+		assert(game.s.f[0].gold == 0 and t.support(game, 1) == 0)
+		pact_stage = 3
+		print("PASS alliance, notice, gold and private balances")
+		return true
+	return false
+
+
 func _process(_dt):
 	if started < 0 or done:
 		return false
@@ -400,7 +452,7 @@ func _process(_dt):
 		check_stress_lobby()
 	if test_host and not running:
 		if net.humans < players:
-			assert(not net.start_game())
+			assert(net.can_start())
 			return false
 		assert(lobby_matches() and net.start_game())
 		assert(net.bots().size() == bots and not net.start_game())
@@ -427,6 +479,8 @@ func _process(_dt):
 				game.s.f[1].hand[2] = 7
 			if game.seats >= 3:
 				assert(game.act(0, Game.TREATY, 1, 3))
+			if players == 4:
+				Delta.install_receipts(game, game.s)
 			net.sync()
 	if stress and game.s.t < 20:
 		if test_host and (game.s.t > 0 or game.s.jobs.size() == players):
@@ -435,6 +489,8 @@ func _process(_dt):
 	if game.s.deal == 1 and not picked:
 		check_first_deal()
 	if picked and not game.s.f[me].hand and not seen_all:
+		if players == 4:
+			Delta.check_recipient(game, me)
 		assert(game.s.f[me].guard)
 		seen_all = true
 		print("PASS seat ", me, " settled and picked ", game.s.f[me].cards)
@@ -447,6 +503,8 @@ func _process(_dt):
 	# This makes the host wait for confirmation without a timing-based grace period.
 	if seen_all and net.humans == 2:
 		assert(net.bot_count == game.seats - 2)
+		if move_capital and not check_treaties():
+			return false
 		if geometry and not check_move():
 			return false
 		if me == 1 and not confirmed:

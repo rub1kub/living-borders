@@ -1,8 +1,10 @@
 extends Node2D
 ## City climates are painted over the existing relief. One quad per visible
 ## town, sharing the ownership and pending-claim masks with the frontier.
+const Forest = preload("res://forest.gd")
 const SURFACE := """
 shader_type canvas_item;
+""" + Forest.SHADER + """
 uniform sampler2D holdings : filter_nearest, repeat_disable;
 uniform sampler2D pending : filter_nearest, repeat_disable;
 uniform sampler2D coast : filter_nearest, repeat_disable;
@@ -60,7 +62,9 @@ void fragment() {
 			(d.x != 1 && d.y != 1 && owner(cell + d - ivec2(1)) != id))) {
 		discard;
 	}
-	vec3 base = texelFetch(TEXTURE, px + ivec2(150), 0).rgb;
+	int depth;
+	ivec2 paint_px = foliage(world, depth);
+	vec3 base = texelFetch(TEXTURE, paint_px + ivec2(150), 0).rgb;
 	if (base.b > base.r + .072) {
 		discard;
 	}
@@ -92,7 +96,9 @@ void fragment() {
 	frost = mix(frost, fir, crown);
 	frost += .076 * fleck + .025 * noise + .078 * (bank - .5);
 	float cover = snow * (1. + .08 * fleck - .29 * square - .17 * grove * crown);
-	COLOR = vec4(mix(soil, frost, cover), falloff * (land == 0 ? .75 : .98));
+	// Leave seasonal grass visible where this style paints no material.
+	float pigment = min(1.0, 1.35 * max(cover, max(grove, square)));
+	COLOR = vec4(mix(soil, frost, cover), pigment * falloff * (land == 0 ? .75 : .98));
 }
 """
 

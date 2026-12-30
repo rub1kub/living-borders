@@ -11,7 +11,7 @@ var yields := PackedByteArray()
 # individual cells so partially occupied tiles contribute without rounding.
 var cells_per_tile := 1
 var tile_step := 3
-var harvest_threshold := 360
+var harvest_threshold := 640
 
 
 func setup(g):
@@ -22,7 +22,7 @@ func setup(g):
 	var economic_scale = mini(3, g.map_data.scale)
 	cells_per_tile = economic_scale * economic_scale
 	tile_step = grid.STEP * economic_scale
-	harvest_threshold = 360 * cells_per_tile
+	harvest_threshold = 640 * cells_per_tile
 	s.land = PackedByteArray()
 	s.land.resize(grid.COUNT)
 	s.land_rev = 1
@@ -102,7 +102,10 @@ func preview(g, f, points):
 		q.err = L.t("borders.draw_a_loop_around_land")
 		return q
 	var occupied := {}
+	var pending := 0
 	for progress in s.claims:
+		if progress.f == f:
+			pending += progress.cells.size() - progress.next
 		for idx in progress.cells:
 			occupied[idx] = true
 	for job in s.jobs:
@@ -156,12 +159,27 @@ func preview(g, f, points):
 		else:
 			q.err = L.t("borders.overlap_your_land_or_a_dock")
 		return q
-	var n = float(q.cells.size()) / cells_per_tile
-	q.time = clampi(3 + ceili(n / 105.), 4, 12)
-	q.g = ceili(n / 320.)
+	# Price only the connected, available land. Charge for the territory
+	# already in flight, so splitting one huge order gives no discount.
+	var n: float = float(q.cells.size()) / cells_per_tile
+	var towns: Array = g._network(f).towns
+	var owned_tiles: float = float(s.area[f][0] + s.area[f][1] + pending) / cells_per_tile
+	var network := maxi(1, towns.size())
+	var overreach := maxf(0., owned_tiles + .5 * n - 550. * network) / (1600. + 600. * network)
+	# Price the least supplied cell. The breadth-first order can end at a
+	# nearby coast when a long strip also overlaps a more distant border.
+	var distance := _farthest(q.cells, towns)
+	var span := maxf(0., sqrt(distance) / (tile_step * 32.) - 1.)
+	# One compact opening plot leaves room for a charter and a mill.
+	var starter: bool = not p.settled and n <= 210. and span < .5 and not q.foreign
+	var cost := 1. if starter else n * (1. + overreach + span * .42) / 135.
+	var discount: int = g.perk(f, "claim")
+	q.g = maxi(1, ceili(cost * 100. / (100. + discount)))
 	q.w = q.g
+	q.time = clampi(4 + ceili(n / 78. + span * 3. + overreach * 2.), 5, 90)
+	q.remote = span > 0.5
 	if q.foreign:
-		q.u = maxi(1, ceili(n / 450.))
+		q.u = maxi(1, ceili(n / 260.))
 	if p.g < q.g:
 		q.err = L.t("borders.food_shortfall") % (q.g - p.g)
 	elif p.w < q.w:
@@ -171,9 +189,38 @@ func preview(g, f, points):
 	return q
 
 
-func order(g, f, points):
+func _farthest(cells: PackedInt32Array, towns: Array) -> float:
+	if towns.is_empty():
+		return 0.
+	var longest := 0.
+	var anchor: Vector2 = sites[towns[0]]
+	# Any known town inside the current radius proves this cell cannot
+	# increase the maximum. Adjacent cells usually share that witness.
+	for idx in cells:
+		var p: Vector2 = grid.center(idx)
+		var nearest := p.distance_squared_to(anchor)
+		if nearest <= longest:
+			continue
+		for i in towns:
+			var dist := p.distance_squared_to(sites[i])
+			if dist < nearest:
+				anchor = sites[i]
+				nearest = dist
+				if nearest <= longest:
+					break
+		longest = maxf(longest, nearest)
+	return longest
+
+
+static func terms(q: Dictionary) -> PackedInt64Array:
+	if q.is_empty() or q.err or q.cells.is_empty():
+		return PackedInt64Array()
+	return PackedInt64Array([q.g, q.w, q.u, q.time, q.cells.size(), hash(q.cells)])
+
+
+func order(g, f, points, agreed := PackedInt64Array()):
 	var q = preview(g, f, points)
-	if q.err:
+	if q.err or (not agreed.is_empty() and agreed != terms(q)):
 		return false
 	var s = g.s
 	var p = s.f[f]
@@ -209,17 +256,17 @@ func step(g):
 			s.claims.erase(progress)
 
 
-func settled(g, j, previous: int = -1):
+func capture_preview(g, i: int, f: int) -> PackedInt32Array:
+	if i < 0 or i >= sites.size() or i == g.BEACON or g.s.who[i] < 0 or g.s.who[i] == f:
+		return PackedInt32Array()
+	return _district(g, i, f, true, g.s.who[i])
+
+
+func _district(g, i: int, f: int, captured: bool, previous: int) -> PackedInt32Array:
 	var s = g.s
-	var f: int = j.f
-	var i: int = j.b
-	if i == g.BEACON:
-		return
 	var center: Vector2 = sites[i]
-	place(s, grid.index_of(center), f)
 	# A captured town takes its surrounding district with it. Only the two
 	# belligerents are affected. Stop at the watershed of the next settlement.
-	var captured: bool = j.kind == g.ATTACK and previous >= 0
 	var radius: float = 32.0 if g.map_data.scale == 1 else 49.0
 	if captured:
 		radius *= 1.7
@@ -227,13 +274,19 @@ func settled(g, j, previous: int = -1):
 	for k in sites.size():
 		if k == i or s.who[k] < 0 or k == g.BEACON:
 			continue
+		if captured and i == g.capital(previous) and s.who[k] == previous:
+			continue
 		if center.distance_squared_to(sites[k]) < radius * radius * 4:
 			neighbours.append(sites[k])
 	var area: PackedInt32Array = grid.disc(center, radius)
-	var cells := PackedInt32Array()
+	var seed: int = grid.index_of(center)
+	var cells := PackedInt32Array([seed])
 	for idx in area:
 		var holder: int = s.land[idx] - 1
-		if holder >= 0 and (not captured or holder != previous):
+		if idx == seed or (holder >= 0 and (not captured or holder != previous)):
+			continue
+		if neighbours.is_empty():
+			cells.append(idx)
 			continue
 		var p: Vector2 = grid.center(idx)
 		var d := p.distance_squared_to(center)
@@ -245,9 +298,38 @@ func settled(g, j, previous: int = -1):
 		if local:
 			cells.append(idx)
 	# Do not let a charter jump a channel or claim a detached island.
-	var connected: PackedInt32Array = grid.touching(cells, s.land, f)
-	for idx in connected:
-		place(s, idx, f)
+	return grid.touching(cells, s.land, f, seed)
+
+
+# Districts and their supply corridors claim mostly empty ground. Apply
+# the harvest totals once per batch. Conquests still debit the old owner.
+func _claim(s, cells: PackedInt32Array, f: int, corridor: bool):
+	var land: PackedByteArray = s.land
+	var taken := 0
+	var timber := 0
+	for idx in cells:
+		if land[idx]:
+			if not corridor:
+				place(s, idx, f)
+			continue
+		if corridor and centres.has(idx) and s.who[centres[idx]] >= 0:
+			continue
+		land[idx] = f + 1
+		timber += yields[idx]
+		taken += 1
+	s.area[f][0] += taken - timber
+	s.area[f][1] += timber
+
+
+func settled(g, j, previous: int = -1):
+	var s = g.s
+	var f: int = j.f
+	var i: int = j.b
+	if i == g.BEACON:
+		return
+	var center: Vector2 = sites[i]
+	var connected := _district(g, i, f, j.kind == g.ATTACK and previous >= 0, previous)
+	_claim(s, connected, f, false)
 	if j.a != g.BEACON and not g.cross(j.a, i):
 		var a: Vector2 = sites[j.a]
 		var v := a.direction_to(center).orthogonal()
@@ -259,9 +341,7 @@ func settled(g, j, previous: int = -1):
 			var sway := 3.0 * sin(PI * u) * sin(float(i) + u * 4.)
 			var side := 1. if k <= 6 else -1.
 			points.append(a.lerp(center, u) + v * (sway + side * width * (1.4 - .5 * sin(PI*u))))
-		for idx in grid.polygon(points):
-			if not s.land[idx] and not (centres.has(idx) and s.who[centres[idx]] >= 0):
-				place(s, idx, f)
+		_claim(s, grid.polygon(points), f, true)
 	s.land_rev += 1
 
 

@@ -1,4 +1,5 @@
 extends RefCounted
+## Treaty commands and prices are shared by the host, the offer sheet and the bots.
 
 const PEACE = 0
 const FOOD = 1
@@ -6,9 +7,32 @@ const WOOD = 2
 const GIFT = 3
 const ACCEPT = 4
 const DECLINE = 5
+const ALLIANCE = 6
+const DISSOLVE = 7
+const BUY_FOOD = 8
+const BUY_WOOD = 9
+const SELL_FOOD = 10
+const SELL_WOOD = 11
+const TRIBUTE = 12
+const GOLD_GIFT = 13
+const LAST = GOLD_GIFT
 const TTL = 16
-# Net cost to the sender. The recipient pays the opposite amount.
-const COST = [Vector2i.ZERO, Vector2i(4, -4), Vector2i(-4, 4), Vector2i(3, 0)]
+const NOTICE = 12
+const DURATION = {PEACE: 60, ALLIANCE: 180, TRIBUTE: 90}
+# The sender pays positive amounts and receives negative amounts (food, wood, gold).
+const COST = {
+	PEACE: Vector3i.ZERO,
+	FOOD: Vector3i(4, -4, 0),
+	WOOD: Vector3i(-4, 4, 0),
+	GIFT: Vector3i(3, 0, 0),
+	ALLIANCE: Vector3i.ZERO,
+	BUY_FOOD: Vector3i(-5, 0, 3),
+	BUY_WOOD: Vector3i(0, -5, 3),
+	SELL_FOOD: Vector3i(5, 0, -3),
+	SELL_WOOD: Vector3i(0, 5, -3),
+	TRIBUTE: Vector3i(0, 0, 4),
+	GOLD_GIFT: Vector3i(0, 0, 3)
+}
 
 # Bot initiative is host-local. These limits never prevent a player's offer.
 var _rng := RandomNumberGenerator.new()
@@ -19,6 +43,7 @@ var _pair_after := {}
 
 func setup(g):
 	g.s.relations = {}
+	g.s.alliances = {}
 	for a in g.seats:
 		for b in range(a + 1, g.seats):
 			g.s.relations[g.edge(a, b)] = 0
@@ -28,13 +53,79 @@ func _trust(s, id, change):
 	s.relations[id] = clampi(s.relations[id] + change, -100, 100)
 
 
+# A reply is bound to the offer the client saw, including its direction and deadline.
+func terms(g, f: int, i: int, opt: int) -> PackedInt64Array:
+	if opt in [ACCEPT, DECLINE]:
+		return PackedInt64Array(g.s.offers.get(g.edge(f, i), []))
+	return PackedInt64Array()
+
+
+static func duration(g, opt: int) -> int:
+	var seconds: int = DURATION[opt]
+	return clampi(g.open_at - g.s.t, 0, seconds) if g.s.beacon else seconds
+
+
+static func affordable(p: Dictionary, cost: Vector3i) -> bool:
+	return p.g >= cost.x and p.w >= cost.y and p.gold >= cost.z
+
+
+# An alliance is a bilateral pact. It never changes victory, chat or team membership.
+func alliance(g, f: int, i: int) -> bool:
+	if g.s.alliances.is_empty() or g.s.teams:
+		return false
+	var pact: Array = g.s.alliances.get(g.edge(f, i), [])
+	return (
+		not pact.is_empty() and pact[2] > g.s.t and g.alive(f) and g.alive(i)
+		and g.countries() >= 3 and g.s.winner < 0
+	)
+
+
+func support(g, f: int) -> int:
+	for pact in g.s.alliances.values():
+		if (pact[0] == f or pact[1] == f) and alliance(g, pact[0], pact[1]):
+			return 1
+	return 0
+
+
+func notice(g, id: int) -> int:
+	var deadline: int = mini(g.s.alliances[id][2], g.s.t + NOTICE)
+	# Ending a pact must not shorten a previously signed truce.
+	return maxi(deadline, g.s.truce.get(id, 0)) - g.s.t
+
+
+func _dissolve(g, f: int, i: int, id: int) -> bool:
+	if not alliance(g, f, i):
+		return false
+	g.s.truce[id] = g.s.t + notice(g, id)
+	g.s.alliances.erase(id)
+	g.s.offers.erase(id)
+	_trust(g.s, id, -25)
+	g.note("event.alliance_end", [g.capital(f), g.capital(i)])
+	return true
+
+
+func _pact(g, f: int, i: int, id: int, opt: int):
+	var deadline = g.s.t + duration(g, opt)
+	if opt == ALLIANCE:
+		g.s.alliances[id] = [f, i, deadline]
+	else:
+		g.s.truce[id] = deadline
+	for j in g.s.jobs.duplicate():
+		var target = g.s.who[j.b]
+		if j.kind == g.ATTACK and target >= 0 and g.edge(j.f, target) == id:
+			g.cancel(j, true)
+	g.note("event.alliance" if opt == ALLIANCE else "event.truce", [g.capital(f), g.capital(i)])
+
+
 func act(g, f, i, opt):
 	var s = g.s
-	if opt < PEACE or opt > DECLINE or f == i or not g.alive(f) or not g.alive(i):
+	if opt < PEACE or opt > LAST or f == i or not g.alive(f) or not g.alive(i):
 		return false
 	if s.winner >= 0 or g.countries() < 3:
 		return false
 	var id = g.edge(f, i)
+	if opt == DISSOLVE:
+		return _dissolve(g, f, i, id)
 	var offer = s.offers.get(id, [])
 	if opt == DECLINE:
 		if not offer or offer[2] <= s.t:
@@ -50,33 +141,35 @@ func act(g, f, i, opt):
 		opt = offer[3]
 	elif offer:
 		return false
-	if opt == PEACE and ((s.beacon and s.t >= g.open_at) or g.peace(f, i)):
-		return false
+	if opt in DURATION:
+		if duration(g, opt) == 0:
+			return false
+		if opt == ALLIANCE:
+			if s.teams or alliance(g, f, i):
+				return false
+		elif g.peace(f, i):
+			return false
 	var sender = s.f[i if accepting else f]
 	var recipient = s.f[f if accepting else i]
-	var cost = COST[opt]
+	var cost: Vector3i = COST[opt]
 	# No escrow. Check both balances atomically when accepting.
-	if sender.g < cost.x or sender.w < cost.y:
+	if not affordable(sender, cost):
 		return false
 	if not accepting:
 		s.offers[id] = [f, i, s.t + TTL, opt]
 		return true
-	if recipient.g < -cost.x or recipient.w < -cost.y:
+	if not affordable(recipient, -cost):
 		return false
 	s.offers.erase(id)
-	if opt == PEACE:
-		s.truce[id] = mini(s.t + 60, g.open_at) if s.beacon else s.t + 60
-		for j in s.jobs.duplicate():
-			var target = s.who[j.b]
-			if j.kind == g.ATTACK and target >= 0 and g.edge(j.f, target) == id:
-				g.cancel(j, true)
-		g.note("event.truce", [g.capital(f), g.capital(i)])
-	else:
-		sender.g -= cost.x
-		sender.w -= cost.y
-		recipient.g += cost.x
-		recipient.w += cost.y
-	_trust(s, id, 25 if opt == GIFT else 12 if opt == PEACE else 15)
+	sender.g -= cost.x
+	sender.w -= cost.y
+	sender.gold -= cost.z
+	recipient.g += cost.x
+	recipient.w += cost.y
+	recipient.gold += cost.z
+	if opt in DURATION:
+		_pact(g, f, i, id, opt)
+	_trust(s, id, 25 if opt in [GIFT, GOLD_GIFT] else 12 if opt in DURATION else 15)
 	return true
 
 
@@ -113,25 +206,40 @@ func leader(g) -> int:
 
 
 func _wants(g, offer, trust):
-	var p = g.s.f[offer[1]]
-	match offer[3]:
-		GIFT:
+	var sender = offer[0]
+	var bot = offer[1]
+	var kind = offer[3]
+	var p = g.s.f[bot]
+	match kind:
+		GIFT, GOLD_GIFT:
 			return true
-		PEACE:
+		PEACE, ALLIANCE, TRIBUTE:
 			var rival := leader(g)
-			if rival == offer[0]:
-				return false
-			if rival >= 0 and rival != offer[1] and trust > -50:
-				return true
 			# Do not throw away an imminent capture for a routine request.
-			var siege = g.job_at(g.capital(offer[0]))
-			if siege.get("kind", -1) == g.ATTACK and siege.f == offer[1]:
+			var siege = g.job_at(g.capital(sender))
+			if siege.get("kind", -1) == g.ATTACK and siege.f == bot:
 				return false
-			var pressure = g.count(offer[0]) - g.count(offer[1])
+			if rival == sender:
+				return false
+			var common = rival >= 0 and rival != bot
+			if kind == ALLIANCE:
+				return trust >= 20 or (common and trust >= 0)
+			if kind == TRIBUTE:
+				return trust > -50 or g.count(sender) >= g.count(bot) + 2
+			if common and trust > -50:
+				return true
+			var pressure = g.count(sender) - g.count(bot)
 			return trust >= 20 or (trust > -20 and pressure >= -1) or pressure > 2
 		FOOD, WOOD:
-			var surplus = p.w - p.g if offer[3] == FOOD else p.g - p.w
+			var surplus = p.w - p.g if kind == FOOD else p.g - p.w
 			return surplus >= (8 if trust <= -20 else -1 if trust >= 20 else 3)
+		BUY_FOOD, BUY_WOOD:
+			# The other country is buying from us. Keep reserves for construction.
+			var stock = p.g if kind == BUY_FOOD else p.w
+			return stock >= (14 if trust <= -20 else 9 if trust >= 20 else 11)
+		SELL_FOOD, SELL_WOOD:
+			var stock = p.g if kind == SELL_FOOD else p.w
+			return stock < (3 if trust <= -20 else 9 if trust >= 20 else 6) and p.gold >= 5
 	return false
 
 
@@ -173,12 +281,27 @@ func _initiative(g, bots):
 			):
 				plan = GIFT
 				score = 90
+			elif (
+				not s.teams and not alliance(g, f, i) and duration(g, ALLIANCE) > TTL
+				and (trust >= 20 or (common and trust >= 0 and i in neighbors))
+			):
+				plan = ALLIANCE
+				score = 75
 			elif common and can_pause and trust > -50:
 				# Give both sides a chance to stop a runaway neighbour.
 				plan = PEACE
 				score = 70
 			elif trust <= -20:
 				continue
+			elif can_pause and p.gold >= 7 and attacked.get(f, -1) == i:
+				plan = TRIBUTE
+				score = 60
+			elif p.gold >= 7 and mini(p.g, p.w) < 4:
+				plan = BUY_FOOD if p.g < p.w else BUY_WOOD
+				score = 30
+			elif p.gold < 4 and maxi(p.g, p.w) >= 12:
+				plan = SELL_FOOD if p.g > p.w else SELL_WOOD
+				score = 30
 			elif p.g >= 8 and p.g >= p.w + 5:
 				plan = FOOD
 				score = 25
@@ -215,7 +338,13 @@ func tick(g, bots):
 	if g.countries() < 3 or s.winner >= 0:
 		s.offers.clear()
 		s.truce.clear()
+		s.alliances.clear()
 		return
+	for id in s.alliances.keys():
+		var pact = s.alliances[id]
+		if not alliance(g, pact[0], pact[1]):
+			s.alliances.erase(id)
+			g.note("event.alliance_end", [g.capital(pact[0]), g.capital(pact[1])])
 	for id in s.truce.keys():
 		if s.truce[id] <= s.t:
 			s.truce.erase(id)
@@ -227,10 +356,10 @@ func tick(g, bots):
 			_trust(s, g.edge(j.f, owner), -30)
 	for id in s.offers.keys():
 		var o = s.offers[id]
-		if o[2] <= s.t or not g.alive(o[0]) or not g.alive(o[1]) or (s.beacon and o[3] == PEACE and s.t >= g.open_at):
+		if o[2] <= s.t or not g.alive(o[0]) or not g.alive(o[1]) or (o[3] in DURATION and duration(g, o[3]) == 0):
 			s.offers.erase(id)
 		elif o[1] in bots:
-			var simple = o[3] == GIFT or s.relations[id] <= -20
+			var simple = o[3] in [GIFT, GOLD_GIFT] or s.relations[id] <= -20
 			var delay := 2 + hash([id, o[2], o[3]]) % (2 if simple else 6)
 			if s.t < o[2] - TTL + delay:
 				continue

@@ -126,6 +126,25 @@ func curves_and_coasts(grid: Grid):
 	check(grid.index_of(b) not in adjacent, "no leap across the channel")
 
 
+# The town flood uses only a slice of the world mask. Seeds near the
+# edges must keep the same left/right/up/down order, with no row wrap.
+func district(grid: Grid):
+	var land := PackedByteArray()
+	land.resize(grid.COUNT)
+	for seed in [0, grid.W - 1, grid.COUNT - grid.W, grid.COUNT - 1, grid.W * 10 + 8]:
+		var expected := PackedInt32Array([seed])
+		var cells := PackedInt32Array([-1, seed, seed, grid.COUNT])
+		for offset in [-1, 1, -grid.W, grid.W]:
+			var idx: int = seed + offset
+			cells.append(idx)
+			if grid.site(idx) >= 0 and absi(idx % grid.W - seed % grid.W) <= 1:
+				expected.append(idx)
+		cells.append(seed + (4 if seed % grid.W == 0 else -4))
+		cells.reverse()
+		check(grid.touching(cells, land, 0, seed) == expected, "ordered district from %d" % seed)
+	check(grid.touching(PackedInt32Array([-1, grid.COUNT]), land, 0, 0).is_empty(), "no valid district cells")
+
+
 func invalid(grid: Grid):
 	var p := Vector2(72, 72)
 	for points in [
@@ -153,6 +172,8 @@ func _init():
 	curves_and_coasts(grid)
 	invalid(grid)
 	var huge := flat_map(9)
+	district(grid)
+	district(huge)
 	var path := PackedVector2Array([Vector2(5, 7), Vector2(7505, 4210)])
 	var dense := sampled(path, 191)
 	var start := Time.get_ticks_usec()

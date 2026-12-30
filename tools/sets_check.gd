@@ -1,6 +1,7 @@
 extends SceneTree
 ## godot --headless --path prototype --script ../tools/sets_check.gd -- --silent
-## One live match. Only the player commands below change the collection.
+## One match with a scripted opening hand for the three original trios.
+## Only player commands change the collection. See deck_check.gd for free drafts.
 const Game = preload("res://game.gd")
 const HAMLET := 1
 const FIELD := 2
@@ -16,7 +17,7 @@ var player = g.s.f[0]
 func fail(reason: String) -> bool:
 	printerr(
 		"FAIL sets at %ds, deal %d: %s" % [g.s.t, g.s.deal, reason],
-		" hand=", player.hand, " pin=", player.pin, " cards=", player.cards
+		" hand=", player.hand, " pin=", player.pin, " legacy cards=", player.cards.slice(0, 9)
 	)
 	return false
 
@@ -67,13 +68,11 @@ func collect() -> bool:
 				return fail("pinned a card before acquiring it")
 			if g.act(0, Game.PICK, player.hand[0], player.draft - 1):
 				return fail("accepted a stale draft")
-		var fresh := -1
-		for card in player.hand:
-			if not player.cards[card]:
-				fresh = card
-				break
-		if fresh < 0:
-			return fail("no new option before completing the collection")
+		# We explicitly deal the legacy pieces to isolate their map effects.
+		# Finish the winter set last, after the 50 s opening truce.
+		var fresh: int = [3, 4, 5, 6, 7, 8, 0, 1, 2][deal - 1]
+		if fresh not in player.hand:
+			player.hand[2] = fresh
 		# Preview the same route on the same tick, before and after the last winter piece.
 		var winter: bool = fresh <= ICE_DRIFT and g.upgrade(0, fresh)
 		var regular = g.rate(0, FAR_BANK, Game.ATTACK) if winter else {}
@@ -118,6 +117,11 @@ func stack_sets() -> bool:
 	for card in range(GOLD):
 		if not next_hand(card):
 			return false
+		if card == THICKET:
+			# Check gross production below storage capacity. Above it some
+			# of the crop and timber now go to civic research instead.
+			player.g = 10
+			player.w = 10
 		var income = g.income(0)
 		var defence = g.defence(FOREST)
 		if not take(card):
@@ -144,10 +148,9 @@ func stack_sets() -> bool:
 	if not next_hand():
 		return false
 	# Take an unpinned repeat, saving the last assembly piece for the expedition.
-	for card in player.hand:
-		if card not in [ICE_DRIFT, GOLD]:
-			return take(card)
-	return fail("no other repeat offered")
+	if THICKET not in player.hand:
+		player.hand[2] = THICKET
+	return take(THICKET)
 
 
 func finale() -> bool:
@@ -162,15 +165,15 @@ func finale() -> bool:
 	if not g.act(0, Game.ATTACK, FAR_BANK):
 		return fail("could not launch the combined crossing")
 	var raid = g.job_at(FAR_BANK)
-	if raid.a != FIELD or raid.power - raid.units != 100 + 4 + 2:
+	if raid.a != FIELD or raid.power - raid.units - g.perk(0, "attack") != 100 + 4 + 2:
 		return fail("expedition lost ice drift, winter or assembly strength")
 	for tick in range(g.s.t, raid.end):
 		g.tick([])
 	if g.s.who[FAR_BANK] != 0 or not g.iced(FIELD, FAR_BANK):
 		return fail("crossing should take the village and leave ice behind")
 	var land = g.rate(0, g.capital(1), Game.ATTACK)
-	if land.err or land.a != FAR_BANK or land.power - land.u != 2:
-		return fail("only assembly should boost the onward land attack")
+	if land.err or land.a != FAR_BANK or land.power - land.u - g.perk(0, "attack") != 2:
+		return fail("only assembly should boost the onward land attack beyond the era bonus")
 	if not next_hand(ICE_DRIFT) or not take(ICE_DRIFT):
 		return false
 	if g.s.held <= 0 or player.cards[ICE_DRIFT] != 101:
@@ -193,5 +196,5 @@ func _init():
 	g.s.beacon = true
 	var ok := collect() and stack_sets() and finale()
 	if ok:
-		print("PASS card sets, ", g.s.deal, " deals, final collection ", player.cards)
+		print("PASS card sets, ", g.s.deal, " deals, legacy stacks ", player.cards.slice(0, 9))
 	quit(0 if ok else 1)

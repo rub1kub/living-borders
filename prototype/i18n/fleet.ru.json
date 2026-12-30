@@ -1,0 +1,13 @@
+{
+  "fleet.convoy": "Конвой",
+  "fleet.gold": "Везёт золото · %d",
+  "fleet.outbound": "Идёт за грузом",
+  "fleet.patrol": "Дозор",
+  "fleet.raid": "Рейд",
+  "fleet.rebuild": "Новый корабль через %d с",
+  "fleet.ship_ready": "Прочность корабля · %d/%d",
+  "fleet.tip_convoy": "Весь флот сопровождает купцов.",
+  "fleet.tip_patrol": "Весь флот защищает берега.",
+  "fleet.tip_raid": "Весь флот ищет вражеских купцов.",
+  "fleet.unloaded": "Прибыло золото · %d"
+}

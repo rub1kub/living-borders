@@ -2,7 +2,9 @@ extends "first_input.gd"
 ## godot --headless --fixed-fps 30 --path prototype --script ../tools/defence_input.gd -- --silent
 ## Prepare deterministic opponents in the bay. Only player input can mobilize our militia.
 const Game = preload("res://game.gd")
-const SHIELD := Vector2(300, 49)
+func shield() -> Vector2:
+	var r: Rect2 = app.ledger.bounds
+	return Vector2(r.end.x - (r.size.x - 53.) / 8., r.get_center().y)
 
 
 func fixture():
@@ -70,13 +72,13 @@ func touch_warning(id: String):
 func rows() -> Array:
 	var result := []
 	for b in app.buttons:
-		if b[1].begins_with("alert") and b[0].size.x > 400 and app.hit(b[0].get_center()) == b[1]:
+		if b[1].begins_with("alert") and b[0].position.y > 80 and b[0].size.x > 400 and app.hit(b[0].get_center()) == b[1]:
 			result.append(b)
 	return result
 
 
 func guard_on():
-	await click(SHIELD)
+	await click(shield())
 	if not check(
 		app.popup == "army" and visible_button("guard"), "Militia standing order available"
 	):
@@ -133,11 +135,11 @@ func simultaneous():
 	if app.hidden_hud:
 		await key(KEY_F2)
 	check(
-		app.hit(Vector2(57, 52)) == "home" and app.hit(SHIELD) == "army",
+		app.hit(Vector2(57, 52)) == "home" and app.hit(shield()) == "army",
 		"Shield is separate from home"
 	)
 	var focus = app.sea.focus
-	await click(SHIELD)
+	await click(shield())
 	var first := rows()
 	if not check(
 		app.popup == "army" and app.selected == -1 and app.sea.focus == focus and first.size() == 3,
@@ -171,7 +173,7 @@ func overlay_rally():
 	var g = await fixture()
 	check(g.act(3, Game.ATTACK, 1), "Attack during army review")
 	await frame()
-	await click(SHIELD)
+	await click(shield())
 	check(app.popup == "army" and visible_button("rally1"), "Top warning above the army window")
 	await button("rally1")
 	check(
@@ -490,6 +492,8 @@ func reports():
 		"Battle result stays visible when a new hand arrives")
 	check(not app.net._public_countries(g.s.f)[0].has("reports"), "Personal history stays private")
 	await button("army")
+	check(not visible_button("alert3"), "History stays out of the live overview")
+	await button("army_history")
 	check(visible_button("alert3"), "Read a finished battle from the army screen")
 	await button("alert3")
 	check(app.selected == 3 and app.popup == "", "Locate the town of the finished battle")
@@ -510,6 +514,7 @@ func reports():
 	check(history.size() == 6 and history.back().time == 2 and history.front().time == 7,
 		"History keeps the six latest entries")
 	await button("army")
+	await button("army_history")
 	await button("army_next")
 	check(app.army.page == 1 and visible_button("army_prev"), "Earlier battle page")
 	await button("close")

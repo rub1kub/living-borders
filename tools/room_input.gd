@@ -287,9 +287,22 @@ func _restart_from_title():
 		return
 	await key(KEY_ESCAPE)
 	await button("solo")
+	controls_fit("Solo map")
+	await button("deploy_7")
+	check(app.room.solo_site == starts[7] and active("deploy_auto"), "Столицу можно выбрать на мини-карте")
+	await button("deploy_auto")
+	check(app.room.solo_site == -1, "Можно вернуть автоматический выбор")
+	await button("deploy_5")
+	app.options.color = 6
+	app.options.flag = "0109".repeat(120)
+	var old = starts[0]
+	starts[0] = starts[5]
+	starts[5] = old
 	if not await launch_match("play_solo"):
 		return
 	var world = app.game.map_data
+	check(app.game.s.colors[0] == 6 and app.game.s.colors[6] == 0, "Цвет игрока имеет приоритет перед ботом")
+	check(app.game.s.flags[0] == app.options.flag.hex_decode(), "Нарисованный флаг в одиночной игре")
 	check(
 		(
 			app.net.mode == 0
@@ -297,6 +310,8 @@ func _restart_from_title():
 			and world.kind == "world"
 			and world.scale == 9
 			and world.capitals == starts
+			and app.game.capital(0) == app.room.solo_site
+			and app.game.s.who[starts[0]] == 0
 			and world == app.chosen_world
 		),
 		"Повторный запуск с девятью ботами и обновлёнными стартовыми позициями"

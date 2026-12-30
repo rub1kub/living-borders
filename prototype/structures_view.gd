@@ -1,13 +1,13 @@
 extends RefCounted
 ## Free-standing works, drawn in Sea's world transform. Only icon() uses UI units.
-const MILL := 1
-const STORE := 2
-const FORT := 3
-const YARD := 4
+const Works = preload("res://works.gd")
+const Muster = preload("res://muster.gd")
 const INK := Color("202b2e")
 const VACANT := Color("9cb0a9")
 const FLAGS := [
-	Vector2.ZERO, Vector2(0, -26), Vector2(-5, -17), Vector2(-11, -22), Vector2(-9, -19)
+	Vector2.ZERO, Vector2(0, -26), Vector2(-5, -17), Vector2(-11, -22), Vector2(-9, -19),
+	Vector2(0, -23), Vector2(-11, -17), Vector2(-10, -20), Vector2(-2, -17),
+	Vector2(-6, -20), Vector2(-9, -24), Vector2(-5, -24)
 ]
 const MOORINGS := [
 	Vector2(6, 14),
@@ -152,15 +152,214 @@ const MILL_BODY := [
 	"#################"
 ]
 
+const MINE := [
+	"..........######",
+	".........#hhottb#",
+	"........#hottotoo#",
+	".......#btbbbbbbbb#",
+	"........#o##hh##o#",
+	"........#h#t33t#t#",
+	"........#t#2332#o#",
+	"........#o##bb##b#",
+	".......#oh#d.t.#ot#",
+	".......#th##ot##oo#",
+	"......#4#hthhhhooob#####",
+	"....##431#oo#t#oo1#43112#",
+	"...#432421#4#t#4321033421#",
+	"..#4313032#hhttttttob##120#",
+	"..#32014#hthhhthhhhtto#00210#",
+	".#21322#bbdbbbbbbbbbbbo#13#1#",
+	".#44320#ho#dddddddd#tb#211220#",
+	"#342110#tt#d######d#oo#120110#",
+	"#210200#ot#d######d#to#01100#",
+	".#20#0##ho#oo####oo#ob##0#0#",
+	"..######bb#bhhttttb#bb######",
+	"...#tob#oo#1#2422#1#oo#htb#",
+	"..#bobbb##1#222222#1##bbbb#",
+	"...######1##########1#####"
+]
+const MARKET := [
+	"....#............#",
+	"....#t#....##....#t#",
+	"....#o#####ht#####o#",
+	"....#hhRRppRRppRRhh#",
+	"...#ptOOppOOppOOppOO#...###",
+	"...#hhRRppRRppRRppRR####hh#",
+	"..#ptOOppOOppOOppOOpp#jjjgg#",
+	".#hhRRppRRppRRppRRppRR#jaaac#",
+	"#phhRRppRRppRRppRRppRRh#hhggg#",
+	"#tttrrhhrrhhrrhhrrhhrrh#caaggg#",
+	".##oo##oo##oo##oo##oo##gg##gg#",
+	"..#ho#dddd#bbb#dddd#ot#ddooo#",
+	"..#to#dppd#YRY#dhhd#tb#hhhtb#",
+	"..#to#Yhht#pRp#hhhh#ob#boobb#",
+	".#hhhpptttthhhtttthhhto##hth#",
+	".#bobobboobobobboobobob#hthh#",
+	".#odddbooobdddbooobddd#btbbb#",
+	".#bb###bbb#####bbb###bb#bdbd#",
+	"..##...###.....###...#######"
+]
+const BARRACKS := [
+	"....#.....##",
+	"....#....#Rb#",
+	"....#...#ORrr#######",
+	"....#..#hOrRRbrrrrrr####",
+	"....#.#hROrRrrbRRRRrrrbb#",
+	"....##hRORRRRrrbrrrrrRrrb#",
+	"....#hRORrRRRrrrbRRRrrRrbb#",
+	"...#bbbbbbbbbbbbbbrrrrrrrbb#",
+	"....#hpppoohhppp##bbbbbbbbb#",
+	"....#tpoo##oopht#442324322#",
+	"....#t#h#YY#htot#4#Y##Y#21#",
+	"..###thh####hhbt#322122122#",
+	"..#h#tttttttttto#322223221#",
+	"..#t#t###bb###ot#110010010#",
+	"..#t#th#toobh#bt#1#Y##Y#00#",
+	".#b##to#ottbo#bo#110010010#",
+	".#ht#ot#boYbo#bb#223222221#",
+	"#hbh#ob#toobo#ob#001111110#",
+	"#obh#11#toobb#11##########",
+	".#bo#00#32221#00#....#tb#",
+	"..#####244332####....####",
+	".......######"
+]
+const BATTERY := [
+	"..........####.....####",
+	"..........#54#.....#34#",
+	"..........#33#######32#",
+	".........#4423223323321#",
+	".......##442#322143#2111#",
+	"......#54332#Y33332#Y211#",
+	".....#433112111122120110#",
+	".....####################",
+	".####...####....####...####",
+	".#54#...#44#....#43#...#33#",
+	".#43#####33######32#####32#",
+	"#544343334332244333334423321#",
+	"#432233233322332212322322312#",
+	"#333222111222111123322111221#",
+	"#332211###11211###21211###20#",
+	"#212311###21211###11120###00#",
+	"#222122222231112122211211010#",
+	"#320011111110111110100011110#",
+	"#111211220110012102211111120#",
+	".#0010011001100000011000000#",
+	"..#########################"
+]
+const ACADEMY := [
+	"..............#",
+	".............#Y#",
+	"..............#",
+	".............#o#",
+	"...........##hjc##",
+	"..........#jjjaaac#",
+	".........#jjajaacag#",
+	"........#jaajaaaccgg#",
+	"........#aaajaaacggg#",
+	".......#aaccaccgcgggg#",
+	".......#gccccgcgggggg#",
+	".......#hhhhttthhtoob#",
+	"........#45444333321#",
+	"........#4#p#4#Y#3#0#",
+	"........#44#444#3321#",
+	"......####htttttttob####",
+	".....#jjcaaoootttbobgcgg#",
+	"....#jacaca#4hhttth#gaagg#",
+	"...#agggggghhhhhhttooooggg#",
+	"...########################",
+	"....#55443#433333432#43221#",
+	"....#4#p#3#44###4432#3#Y#1#",
+	"....#4#h#3#4#tto#432#3#t#1#",
+	"....#44433#4#obb#332#32221#",
+	"....#32122#4#tbY#332#21211#",
+	"....#22111#3#ott#321#11100#",
+	"....#######122332211######",
+	".........#4433333321#",
+	"........#233222222211#",
+	".........############"
+]
+const HARBOR := [
+	"......#",
+	".....#o#",
+	"....#ORr#",
+	"...#hOrRr#",
+	"..#OORrrrb#",
+	"..#bbbbbbb#",
+	"...#p#Y#h#",
+	"...#Y#Y#Y#",
+	"..#ttttoob#",
+	"..#########",
+	"...#54432#",
+	"...#44432#",
+	"...#ORRrr#.....#####",
+	"...#RRrrr#....#jaagg#######",
+	"...#54432#...#jaaggcgacccgg#",
+	"...#4#Y21#..#jaacgggagcggcgg#",
+	"..#5443321##jaaaggcgggcgggggg#",
+	"..#RRRRrrr#hhhhhttttttttoooobb#",
+	"..#ORRrrrr####################",
+	"..#5443331#htoo#tttoo#hhhtoo#",
+	"..#44#Y321#hbbt#ddYbb#tbdtoo#",
+	".#433332211#bbo#boobb#tbtbob#",
+	".#322233211#ooo#boobb#bbttbb#",
+	"#2212221111#htttttththhhhhto#",
+	"#0000000000#oooboobooobbboob#",
+	".###########db#..##...#db#.##"
+]
+const GRANARY := [
+	".......##",
+	"......#ph#",
+	".....#phht#",
+	"....#hhhttb#",
+	"...#phttttob#",
+	"..#hhttototob#..###",
+	".#hhttototttob##hht#",
+	"#httototttotobb#hhtb#",
+	".#bbbbbbbbbbbb#hhttob#",
+	"..#ppphhhhhtb#hhthtoob#",
+	"..#htththtto#hthtototob#",
+	"..#htth#Y#to#bbbbbbbbbb#",
+	"..#hhtth#hto#pphhhtttob#",
+	"..#bbboobbbb#hththtttob#",
+	"..#hththotob#hth#Y#htob#",
+	"..#httothtob#httththtob#",
+	".#tththtttob#bbbbbbbbbb#",
+	".#bbbbbbbbbb#htotththob#",
+	".#hh######tb#hththtttob#",
+	".#to#tooo#ob#hththtttob#",
+	".#oo#bboo#ob#bbbbbbbbbb#",
+	".#bb#bYtb#bb##htttttbb#",
+	".###222221##.#########",
+	"..#44333221#..#b#.##",
+	"...########....##"
+]
+const SPIRE := [
+	"....#",
+	"...#Y#",
+	"...#h#",
+	"..#hOt#",
+	"..#ORr#",
+	".#hORrr#",
+	".#ORRrr#",
+	"#hORRrrb#",
+	"#########",
+	".#54543#",
+	".#4#Y#3#",
+	".#44#33#",
+	".#32221#",
+	".#21110#",
+	".#######"
+]
+
 const ROTOR_STEPS := 24
 var _buildings: Array[Texture2D] = []
 var _rotors: Array[Texture2D] = []
-var _pennants: Array[Texture2D] = []
 var _planks: Array[Texture2D] = []
 var _post: Texture2D
 var _skiff: Texture2D
 var _mill_body: Texture2D
 var _keep: Texture2D
+var _spire: Texture2D
 
 
 func _pixels(rows: Array) -> Image:
@@ -186,7 +385,10 @@ func _prepare(sea) -> void:
 		ImageTexture.create_from_image(_pixels(GATEHOUSE)),
 		ImageTexture.create_from_image(_pixels(SHIPWRIGHT))
 	]
+	for motif in [MINE, MARKET, BARRACKS, BATTERY, ACADEMY, HARBOR, GRANARY]:
+		_buildings.append(ImageTexture.create_from_image(_pixels(motif)))
 	_keep = ImageTexture.create_from_image(_pixels(KEEP))
+	_spire = ImageTexture.create_from_image(_pixels(SPIRE))
 	_post = ImageTexture.create_from_image(_pixels(["###", "#p#", "#o#", "#b#", "#d#"]))
 	_skiff = ImageTexture.create_from_image(
 		_pixels(["..#######..", "##ttbttbt##", "#phhhthhhp#", ".#tooboot#.", "..#######.."])
@@ -195,17 +397,6 @@ func _prepare(sea) -> void:
 	_planks.append(ImageTexture.create_from_image(board))
 	board.rotate_90(CLOCKWISE)
 	_planks.append(ImageTexture.create_from_image(board))
-	# A smaller standard than the town flag. Modulate a common cloth by team colour.
-	for bend in [-1, 0, 1]:
-		var cloth := Image.create(8, 9, false, Image.FORMAT_RGBA8)
-		for x in 8:
-			var y: int = 2 + (bend if x >= 5 else 0)
-			var height := 5 - maxi(0, x - 3)
-			var light := .76 if x == 0 or x == 4 else .88 if x > 4 else 1.
-			cloth.fill_rect(Rect2i(x, y - 1, 1, height + 2), Color("364048"))
-			cloth.fill_rect(Rect2i(x, y, 1, height), Color(light, light, light))
-			cloth.set_pixel(x, y + height - 1, Color("aca592"))
-		_pennants.append(ImageTexture.create_from_image(cloth))
 
 
 # Rasterize one quarter turn, once. No rotating canvases, filtering or subpixel jitter.
@@ -247,16 +438,134 @@ func paint(sea) -> void:
 		return
 	_prepare(sea)
 	var now: float = sea.app.now()
-	var window: Rect2 = sea.visible_world
+	var visible := []
 	for work in works:
-		if not window.has_point(work.pos):
-			continue
+		if sea.visible_world.has_point(work.pos):
+			visible.append(work)
+	var standards := _standards(visible, sea.detail, now)
+	var orders := {}
+	if visible and sea.detail >= .82 and sea.app.page == "" and sea.app.running and not sea.app.spectating:
+		orders = _production(sea.model, sea.app.me, now)
+	for work in visible:
 		var progress := 1. - clampf((work.end - now) / maxf(1., work.end - work.start), 0., 1.)
 		var tower := 0.
-		if work.kind == FORT and work.get("upgrade_end", 0) > 0:
+		if work.kind == Works.FORT and work.get("upgrade_end", 0) > 0:
 			var duration: float = sea.model.Works.UPGRADE_TIME
 			tower = clampf(1. - (work.upgrade_end - now) / duration, 0., 1.)
-		_draw_work(sea, work.kind, work.pos.round(), work.f, work.launch, now, progress, tower)
+			if work.get("keep_end", 0) > 0:
+				tower += clampf(1. - (work.keep_end - now) / Works.KEEP_TIME, 0., 1.)
+		_draw_work(sea, work.kind, work.pos.round(), work.f, work.launch, now, progress, tower, standards.has(work.pos))
+		if orders.has(work.pos):
+			_workshop(sea, work, orders[work.pos], now)
+
+
+# Each order belongs to the country. Only one supplied workshop carries
+# its activity, even if the camera pans past a dozen interchangeable ones.
+# A completed vessel always signals at the actual launch berth.
+func _production(g, me: int, now: float) -> Dictionary:
+	var sites := {}
+	if not g.alive(me):
+		return sites
+	var lines: Array = g.s.f[me].get("production", [])
+	for kind in lines.size():
+		var line: Dictionary = lines[kind]
+		var finished: int = line.get("finished", -1)
+		var fresh := finished >= 0 and now >= finished and now - finished < 2.
+		var pending: bool = line.quantity > 0
+		if not pending and not fresh:
+			continue
+		var berths := {}
+		if kind == Muster.SHIP:
+			for ship in g.s.fleet:
+				if ship.f == me and ship.hp > 0 and ship.get("extra", false):
+					berths[ship.base] = ship.get("launched", -1)
+		for i in g.s.works.size():
+			var b: Dictionary = g.s.works[i]
+			if b.kind != Muster.PLANTS[kind] or b.f != me or not Works.operational(g, b):
+				continue
+			var working := pending and not berths.has(i)
+			var done: bool = fresh and b.end <= finished and (kind != Muster.SHIP or berths.get(i, -1) == finished)
+			if working or done:
+				sites[b.pos] = {
+					"progress": clampf(1. - (line.end - now) / Muster.SECONDS[kind], 0., 1.) if working else -1.,
+					"age": now - finished if done else -1.
+				}
+				pending = pending and not working
+				fresh = fresh and not done
+				if not pending and not fresh:
+					break
+	return sites
+
+
+func _workshop(sea, work: Dictionary, state: Dictionary, now: float):
+	var p: Vector2 = work.pos.round()
+	var side := -1. if work.kind == Works.SHIPYARD and work.launch.x < p.x else 1.
+	var progress: float = state.progress
+	var age: float = state.age
+	var lamp := p + Vector2(-5, -11)
+	if work.kind == Works.SHIPYARD:
+		lamp = p + Vector2(-10. * side, -14)
+	elif work.kind == Works.BATTERY:
+		lamp = p + Vector2(6, -15)
+	var tint := Color("ffcb69")
+	var pulse := .5 + .5 * sin(now * 5.)
+	if progress >= 1.:
+		# A paid order is held at capacity. Leave a steady, low light.
+		tint = Color("c98b45")
+		pulse = 0.
+	elif progress >= 0. and sea.detail >= 1.15:
+		if work.kind == Works.SHIPYARD:
+			var crane := p + Vector2(12. * side, -13.)
+			var hook := crane + Vector2(0, 4 + roundf(sin(progress * TAU * 3.) * 3.))
+			sea.line(crane, hook, INK)
+			sea.draw_rect(Rect2(hook - Vector2(4, 0), Vector2(8, 3)), INK)
+			sea.draw_rect(Rect2(hook - Vector2(3, -1), Vector2(6, 1)), PALETTE.h)
+		else:
+			# Steam escapes from the rear of the roof while the lamps are on.
+			var roof := p + Vector2(6, -19)
+			for n in 3:
+				var u := fposmod(now * .58 + n / 3., 1.)
+				var cloud := roof + Vector2(roundf(u * 6. * sea._side), -roundf(u * 10.))
+				sea.draw_rect(Rect2(cloud, Vector2.ONE * (1. + roundf(u * 3.))), Color(PALETTE.p, .66 * (1. - u)))
+	if age >= 0.:
+		tint = Color("acffe0")
+		pulse = 1. - age * .5
+		# A brief glint is tied to successful delivery, never to a due date.
+		var star := lamp + Vector2(0, -7. - roundf(age * 8.))
+		var w := 1. + roundf(2. * sin(age * PI * .5))
+		sea.line(star + Vector2.LEFT * w, star + Vector2.RIGHT * w, Color(tint, pulse))
+		sea.line(star + Vector2.UP * (w + 1.), star + Vector2.DOWN * (w + 1.), Color(tint, pulse))
+		sea.draw_rect(Rect2(star - Vector2.ONE, Vector2(2, 2)), Color(Color.WHITE, pulse))
+		if work.kind == Works.SHIPYARD:
+			for n in 9:
+				var wave: Vector2 = (work.launch + Vector2.from_angle(n * TAU / 9.) * (3. + age * 7.)).round()
+				if sea._water(Vector2i(wave)):
+					sea.draw_rect(Rect2(wave, Vector2(3, 1)), Color(tint, pulse))
+	for radius in [6., 4., 3.]:
+		sea.draw_circle(lamp, radius + pulse, Color(tint, .037 + .052 * pulse))
+	sea.draw_rect(Rect2(lamp - Vector2(2, 2), Vector2(4, 4)), INK)
+	sea.draw_rect(Rect2(lamp - Vector2.ONE, Vector2(2, 2)), tint.lerp(PALETTE.Y, pulse * .35))
+
+
+# One flag per nearby group, preferring completed forts. Rival colours must
+# always remain distinct, even on opposite sides of a narrow border.
+func _standards(visible: Array, detail: float, now: float) -> Dictionary:
+	var spacing := 92. if detail < 1.2 else 66. if detail < 2.4 else 52.
+	var posts := {}
+	for fort in [true, false]:
+		if not fort and detail < .82:
+			break
+		for work in visible:
+			if (work.kind == Works.FORT) != fort or work.f < 0 or work.end > now:
+				continue
+			var clear := true
+			for p: Vector2 in posts:
+				if posts[p] == work.f and p.distance_squared_to(work.pos) < spacing * spacing:
+					clear = false
+					break
+			if clear:
+				posts[work.pos] = work.f
+	return posts
 
 
 func fort_area(
@@ -294,15 +603,15 @@ func fort_area(
 
 
 func preview(sea, kind: int, pos: Vector2, f: int, valid: bool, launch: Vector2) -> void:
-	if kind < MILL or kind > YARD or not pos.is_finite() or sea.overview:
+	if kind < Works.MILL or kind >= Works.NAMES.size() or not pos.is_finite() or sea.overview:
 		return
 	_prepare(sea)
 	var p := pos.round()
 	var ok := valid and f >= 0
 	var tone := Color("b9edb0") if ok else Color("ff8875")
 	var tint := Color("bcffdcad") if ok else Color("ff988585")
-	var side := -1 if kind == YARD and launch.round().x < p.x else 1
-	if kind == YARD and launch.is_finite() and pos.distance_squared_to(launch) >= 1.:
+	var side := -1 if kind in [Works.SHIPYARD, Works.HARBOR] and launch.round().x < p.x else 1
+	if kind in [Works.SHIPYARD, Works.HARBOR] and launch.is_finite() and pos.distance_squared_to(launch) >= 1.:
 		_dock(sea, p, launch.round(), side, 0., 1., tint, true)
 	_stamp(sea, _buildings[kind], p, tint, side, 1.)
 	# Construction draws the exclusion circle. Keep only a small sign at its centre.
@@ -318,22 +627,26 @@ func preview(sea, kind: int, pos: Vector2, f: int, valid: bool, launch: Vector2)
 
 
 func icon(app, kind: int, center: Vector2, size: float, level := 1) -> void:
-	if size <= 0. or kind < MILL or kind > YARD:
+	if size <= 0. or kind < Works.MILL or kind >= Works.NAMES.size():
 		return
 	_prepare(app.sea)
 	var tex := _buildings[kind]
 	var dims := tex.get_size()
-	if kind == FORT and level == 2:
+	if kind == Works.FORT and level >= 2:
 		var scale := size / 34.
 		var crown := (_keep.get_size() * scale).round()
 		var anchor := center + Vector2(0., 17. * scale)
 		var corner := anchor - Vector2(crown.x * .5, 34. * scale)
 		app.draw_texture_rect(_keep, Rect2(corner.round(), crown), false)
+		if level == 3:
+			for offset in [-16, 7]:
+				var top := anchor + Vector2(offset, -33) * scale
+				app.draw_texture_rect(_spire, Rect2(top.round(), (_spire.get_size() * scale).round()), false)
 		dims = (dims * scale).round()
 		var base := anchor - Vector2(dims.x * .5, dims.y)
 		app.draw_texture_rect(tex, Rect2(base.round(), dims), false)
 		return
-	if kind == YARD:
+	if kind == Works.SHIPYARD:
 		# Leave room for the sail beside the hoist even on the smallest menu.
 		var unit := size / 40.
 		var top := center - Vector2(20, 14) * unit
@@ -363,16 +676,17 @@ func _stamp(sea, tex: Texture2D, p: Vector2, tint: Color, side: int, fraction: f
 
 
 func _draw_work(
-	sea, kind: int, p: Vector2, f: int, launch: Vector2, now: float, progress: float, tower: float
+	sea, kind: int, p: Vector2, f: int, launch: Vector2, now: float, progress: float, tower: float,
+	standard: bool
 ) -> void:
-	var side := -1 if kind == YARD and launch.round().x < p.x else 1
+	var side := -1 if kind in [Works.SHIPYARD, Works.HARBOR] and launch.round().x < p.x else 1
 	var detailed: bool = sea.detail >= .82
 	var tint := Color.WHITE if f >= 0 else VACANT
 	var phase := now + p.x * .047 + p.y * .019
 	var tex := _buildings[kind]
 	if detailed:
 		sea.shade(p, floori(tex.get_width() * .46))
-	if kind == YARD and launch.is_finite() and p.distance_squared_to(launch) > 1.:
+	if kind in [Works.SHIPYARD, Works.HARBOR] and launch.is_finite() and p.distance_squared_to(launch) > 1.:
 		_dock(sea, p, launch.round(), side, phase, progress, tint, false)
 	if progress < 1.:
 		_stamp(sea, tex, p, tint, side, .09 + progress * .88)
@@ -384,13 +698,18 @@ func _draw_work(
 			_worker(sea, p, phase)
 		return
 	if tower > 0.:
-		_stamp(sea, _keep, p - Vector2(0, 14), tint, 1, tower)
-		if tower < 1. and detailed:
+		_stamp(sea, _keep, p - Vector2(0, 14), tint, 1, minf(tower, 1.))
+		if tower > 1.:
+			for offset in [-11, 12]:
+				_stamp(sea, _spire, p + Vector2(offset, -18), tint, 1, tower - 1.)
+		if (tower < 1. or (tower > 1. and tower < 2.)) and detailed:
 			sea.parish.img(sea, "scaff", p + Vector2(13, -7), false, tint)
-	if f >= 0:
+	if standard:
 		var flag: Vector2 = Vector2(0, -34) if tower >= 1. else FLAGS[kind] * Vector2(side, 1)
-		_flag(sea, p + flag, sea.INKS[f], phase)
-	if kind == MILL and detailed and f >= 0:
+		if kind == Works.ACADEMY:
+			flag.x = sea.Wind.direction(sea.map_data.seed) * 6
+		sea.roof_flag(p + flag, f, 9 if kind == Works.FORT else 7, 4 if kind == Works.MILL else 0)
+	if kind == Works.MILL and detailed and f >= 0:
 		if _rotors.is_empty():
 			_prepare_mill()
 		_stamp(sea, _mill_body, p, tint, 1, 1.)
@@ -401,50 +720,73 @@ func _draw_work(
 	if not detailed or f < 0:
 		return
 	match kind:
-		MILL:
+		Works.MILL:
 			sea.parish.img(sea, "stack", p + Vector2(-10, 2))
-		STORE:
+		Works.STORE:
 			sea.parish.img(sea, "logs", p + Vector2(-10, 2))
-		FORT:
+		Works.MINE:
+			# The lift returns empty and descends loaded.
+			var hook := p + Vector2(4., -15. + roundf(sin(phase) * 3.))
+			sea.draw_rect(Rect2(hook - Vector2(2, 1), Vector2(5, 4)), INK)
+			sea.draw_rect(Rect2(hook - Vector2(1, 0), Vector2(3, 2)), PALETTE.h if cos(phase) > 0. else PALETTE.b)
+			sea.draw_rect(Rect2(p + Vector2(10, -3), Vector2(3, 2)), PALETTE.h)
+		Works.MARKET:
+			var goods := [PALETTE.R, PALETTE.h, PALETTE.a]
+			for i in 3:
+				sea.draw_rect(Rect2(p + Vector2(i * 6 - 10, -7), Vector2(4, 2)), goods[i])
+		Works.BARRACKS, Works.BATTERY:
+			var anchor := p + (Vector2(7, -13) if kind == Works.BARRACKS else Vector2(-1, -8))
+			sea.draw_rect(Rect2(anchor, Vector2(4, 6)), INK)
+			sea.draw_rect(Rect2(anchor + Vector2(1, 0), Vector2(2, 5)), sea.INKS[f])
+		Works.ACADEMY:
+			var glint := Color(PALETTE.Y, .4 + .35 * sin(phase * 2.))
+			sea.draw_rect(Rect2(p + Vector2(0, -29), Vector2(3, 1)), glint)
+			sea.draw_rect(Rect2(p + Vector2(1, -30), Vector2(1, 3)), glint)
+		Works.HARBOR:
+			var tower_tip := p + Vector2(-8 * side, -19)
+			sea.draw_circle(tower_tip, 5., Color("ffda7528"))
+			sea.draw_rect(Rect2(tower_tip - Vector2(1, 1), Vector2(2, 2)), PALETTE.Y)
+		Works.GRANARY:
+			sea.parish.img(sea, "stack", p + Vector2(10, 2))
+		Works.FORT:
 			var cloth: Color = sea.INKS[f]
 			sea.draw_rect(Rect2(p + Vector2(9, -14), Vector2(6, 1)), INK)
 			sea.draw_rect(Rect2(p + Vector2(10, -13), Vector2(4, 7)), cloth.darkened(.42))
 			sea.draw_rect(Rect2(p + Vector2(10, -13), Vector2(3, 5)), cloth)
 			sea.draw_rect(Rect2(p + Vector2(11, -12), Vector2(1, 3)), cloth.lightened(.48))
 			sea.draw_rect(Rect2(p + Vector2(11, -8), Vector2(1, 1)), cloth)
+	if sea.model.s.f[f].get("era", 0) >= 2:
+		# Later settlements lay a stepped stone threshold in front of their workshops.
+		for i in 3:
+			var corner := p + Vector2(4 * i - 6, i % 2)
+			sea.draw_rect(Rect2(corner, Vector2(4, 2)), INK)
+			sea.draw_rect(Rect2(corner, Vector2(3, 1)), PALETTE["4"])
 	if sea.detail >= 1.35:
 		_worker(sea, p, phase, kind, launch)
 
 
-func _flag(sea, p: Vector2, color: Color, phase: float) -> void:
-	var tip := p - Vector2(0, 10)
-	sea.draw_rect(Rect2(tip, Vector2(2, 11)), INK)
-	sea.draw_rect(Rect2(tip, Vector2(1, 10)), PALETTE.t)
-	sea.draw_rect(Rect2(tip - Vector2(0, 1), Vector2(2, 2)), PALETTE.p)
-	var fold := 1 + roundi(sin(phase * 3.))
-	sea.draw_texture(_pennants[fold], tip + Vector2.RIGHT, color)
-
-
 func _worker(sea, p: Vector2, phase: float, kind: int = 0, launch := Vector2.ZERO) -> void:
-	var angle := phase * (1.2 if kind == FORT else 1.7)
+	var angle := phase * (1.2 if kind == Works.FORT else 1.7)
 	var x := sin(angle)
 	var step := int(phase * 5.) % 2 if absf(x) < .95 else 0
-	var foot := p + Vector2(roundf(x * (11. if kind == FORT else 7.)), 4 + step)
+	var foot := p + Vector2(roundf(x * (11. if kind == Works.FORT else 7.)), 4 + step)
 	var left := cos(angle) < 0.
-	if kind == YARD and launch.is_finite() and launch.y > p.y:
+	if kind in [Works.SHIPYARD, Works.HARBOR] and launch.is_finite() and launch.y > p.y:
 		foot = p + ((launch - p).limit_length(16.) * (.45 + x * .35)).round()
 		left = left != (launch.x < p.x)
 	elif sea._water(Vector2i(foot)):
 		foot = p
 	sea.draw_rect(Rect2(foot - Vector2(3, 0), Vector2(7, 1)), Color("16251f80"))
-	if kind == FORT:
+	if kind in [Works.FORT, Works.BARRACKS, Works.BATTERY]:
 		sea.sprite("person" + str(step), foot, Color.WHITE, left)
 		return
 	# The carrier picks up a sack or a log at the stockpile on the left.
 	var skin := 5
-	if kind == MILL:
+	if kind in [Works.MILL, Works.MARKET, Works.GRANARY]:
 		skin = 0 if left else 3
-	elif kind == STORE and not left:
+	elif kind == Works.ACADEMY:
+		skin = 2
+	elif kind == Works.STORE and not left:
 		skin = 4
 	sea.parish.img(sea, "villager%d_%d" % [skin, step], foot, left)
 
@@ -512,18 +854,10 @@ func _dock(
 	var axis := Vector2(0, 3) if widthwise else Vector2(3, 0)
 	for post in [pier - axis, pier + axis]:
 		sea.draw_texture(_post, post - Vector2(1, 4), tint)
-	if progress < 1. or tint == VACANT or not berth.is_finite():
+	# A live port has its own vessel. Reserve the stationary skiff for previews.
+	if progress < 1. or tint == VACANT or not berth.is_finite() or not ghost:
 		return
 	var boat := berth + Vector2(0, 2 + roundf(sin(phase * 1.8) * .85))
-	if sea.detail >= .8 and not ghost:
-		var bow := boat - Vector2(signf(boat.x - pier.x) * (4 if small else 7), 4)
-		sea.line(pier + axis - Vector2(0, 2), bow, PALETTE.b)
-		for i in 3:
-			var u := fposmod(phase * .52 + i / 3., 1.)
-			var start := berth + Vector2(-9. + 3. * i + 2. * sin(phase + i), 1. + u * 5.)
-			sea.draw_rect(
-				Rect2(start.round(), Vector2(11 - 2 * i, 1)), Color(.72, .92, .85, .8 * (1. - u))
-			)
 	if small:
 		_stamp(sea, _skiff, boat, tint, side, 1.)
 	else:

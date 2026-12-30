@@ -186,6 +186,9 @@ func begin():
 	app.open_menu("pause")
 	app.menu.handle("settings")
 	await snap("settings")
+	app.tap("settings_keys", Vector2.ZERO)
+	await snap("hotkeys")
+	app.tap("esc", Vector2.ZERO)
 	app.tap("settings_audio", Vector2.ZERO)
 	await snap("audio")
 	app.close_menu()
@@ -196,9 +199,7 @@ func begin():
 	app.sea.zoom = 3.85
 	app.sea.focus = Vector2(167, 145)
 	app.sea.change()
-	app.citizen = [0, 0]
 	await snap("street")
-	app.citizen = []
 	app.open_menu("help")
 	await snap("help")
 	var old = app.options.duplicate()
@@ -288,6 +289,7 @@ func district():
 		g.tick([])
 	app.notice = ""
 	app.tap("army", Vector2.ZERO)
+	app.tap("army_history", Vector2.ZERO)
 	await snap("battle_history")
 	app.tap("army", Vector2.ZERO)
 	app.look_at_site(3)
@@ -307,7 +309,10 @@ func district():
 	await snap("siege")
 	app.tap("close", Vector2.ZERO)
 	app.sea.focus = home + Vector2(5, 18)
-	g.s.f[0].cards = [1, 1, 2, 1, 1, 1, 0, 1, 2]
+	var sample := [1, 1, 2, 1, 1, 1, 0, 1, 2]
+	for i in sample.size():
+		g.s.f[0].cards[i] = sample[i]
+	g.s.f[0].choices = g.Deck.total(g.s.f[0].cards)
 	app.notice = ""
 	app.sea.zoom = 3.35
 	app.sea.change()

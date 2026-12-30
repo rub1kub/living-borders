@@ -12,6 +12,18 @@ func fail(message: String):
 
 
 func catalog(locale: String) -> Dictionary:
+	var merged = read_json(locale)
+	for filename in DirAccess.get_files_at("res://i18n/"):
+		if filename.ends_with("." + locale + ".json"):
+			var module := read_json(filename.get_basename())
+			for k in module:
+				if merged.has(k):
+					fail("%s: duplicate key %s" % [filename, k])
+			merged.merge(module)
+	return merged
+
+
+func read_json(locale: String) -> Dictionary:
 	var path := "res://i18n/%s.json" % locale
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -51,7 +63,13 @@ func _init():
 	var locales: Array[String] = ["en"]
 	for filename in DirAccess.get_files_at("res://i18n/"):
 		var locale := filename.get_basename()
-		if filename.get_extension() == "json" and locale not in ["ru", "en"]:
+		if filename.get_extension() != "json":
+			continue
+		if locale.contains("."):
+			if not FileAccess.file_exists("res://i18n/" + locale.get_extension() + ".json"):
+				fail("No base catalog for " + filename)
+			continue
+		if locale not in ["ru", "en"]:
 			locales.append(locale)
 	for locale in locales:
 		compare(ru, locale, catalog(locale))

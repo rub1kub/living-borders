@@ -130,6 +130,65 @@ func click_button(key: String) -> bool:
 	return true
 
 
+func advance_to(tick: int) -> bool:
+	var g = app.game
+	if host:
+		while g.s.t < tick:
+			g.tick(app.net.bots())
+		app.net.sync()
+	if not await wait_for(func(): return g.s.t == tick):
+		failed("advance to " + str(tick))
+		return false
+	fingerprint()
+	return true
+
+
+# Exercise a paid guest order in the shipped UI. Both peers see the finished
+# building, but the guest must never receive the host's order book.
+func production() -> bool:
+	var g = app.game
+	if not await advance_to(75):
+		return false
+	var plant: int = g.Works.BATTERY
+	if not host:
+		var point: Vector2 = g.Works.suggest(g, 1, g.capital(1), plant)
+		if not point.is_finite() or not app.net.play_work(plant, point):
+			failed("cannot commission bastion")
+			return false
+	elif not await wait_for(func(): return g.s.works.any(func(b): return b.f == 1 and b.kind == plant)):
+		failed("guest building did not reach the host")
+		return false
+	if not await advance_to(105):
+		return false
+	var line: int = g.Muster.ARTILLERY
+	var gold: int = g.s.f[1].gold
+	var wood: int = g.s.f[1].w
+	var stored: int = g.s.f[1].artillery
+	if not host:
+		if g.s.f[0].has("production") or g.s.f[0].has("artillery"):
+			failed("host production leaked")
+			return false
+		for key in ["army", "army_produce", "muster_line_1", "muster_add_1"]:
+			if not await click_button(key):
+				return false
+	elif not await wait_for(func(): return g.s.f[1].production[line].quantity == 1):
+		failed("guest production not queued")
+		return false
+	if host:
+		var p: Dictionary = g.s.f[1]
+		if p.gold != gold - g.Muster.GOLD[line] or p.w != wood - g.Muster.WOOD[line] or p.production[line].end != 123:
+			failed("wrong production time or price")
+			return false
+	if not await advance_to(123):
+		return false
+	var player: Dictionary = g.s.f[1]
+	if player.artillery != stored + 1 or player.production[line].quantity or player.production[line].get("finished") != 123:
+		failed("order did not arrive on time")
+		return false
+	states.append("Guest order %d %d %d" % [player.artillery, player.gold, player.w])
+	return true
+
+
 func run():
 	var link = app.net
 	var bots := 14 if coop else 0
@@ -265,14 +324,17 @@ func run():
 			return failed("pin")
 		if not await wait_for(func(): return g.s.f[1].pin == card):
 			return failed("pin receipt")
+	elif not await wait_for(func(): return g.s.f[1].pin == card):
+		return failed("host did not receive pin")
+	if not await production():
+		return
+	if not host:
 		report.rpc_id(1, states)
 		if not await wait_for(func(): return matched):
 			return failed("host did not confirm checkpoints")
 	else:
 		if not await wait_for(func(): return not guest_states.is_empty()):
 			return failed("guest did not report checkpoints")
-		if g.s.f[1].pin != card:
-			return failed("pin confirmation")
 		if guest_states != states:
 			return failed("version or checkpoint mismatch, guest " + str(guest_states))
 		accepted.rpc()

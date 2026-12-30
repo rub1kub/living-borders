@@ -263,18 +263,6 @@ func release(p):
 	painting = false
 
 
-func shortcut(e):
-	if field.has_focus():
-		if e.keycode == KEY_ESCAPE:
-			field.release_focus()
-			return true
-		return false
-	if editing and (e.ctrl_pressed or e.meta_pressed) and e.keycode in [KEY_Z, KEY_Y]:
-		handle("redo" if e.shift_pressed or e.keycode == KEY_Y else "undo")
-		return true
-	return false
-
-
 func handle(key):
 	if painting:
 		release(cursor)

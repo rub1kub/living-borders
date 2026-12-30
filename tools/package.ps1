@@ -6,6 +6,8 @@ param(
     [string]$DirectoryUrl = $env:TIDE_DIRECTORY,
     [string]$DirectoryCA = $env:TIDE_DIRECTORY_CA,
     [string]$DiscordId = $env:TIDE_DISCORD_ID,
+    [string]$SteamAddon = '',
+    [uint32]$SteamAppId = 0,
     [string]$OutputDirectory = ''
 )
 # Requires Godot 4.8 stable x86_64 Windows (including console launcher) and the
@@ -16,6 +18,18 @@ $build = Join-Path $root 'build'
 if ($OutputDirectory) {
     if ($OutputDirectory -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$') { throw 'Specify a folder name inside build/' }
     $build = Join-Path $build $OutputDirectory
+}
+# A Steam-enabled export is opt-in, with an isolated output. The public game
+# never bundles local Steam SDK binaries or a developer's steam_appid.txt.
+if ($SteamAddon -or $SteamAppId) {
+    if (!$SteamAddon -or !$SteamAppId -or $SteamAppId -eq 480) { throw 'Supply the GodotSteam folder and your own Steamworks App ID together' }
+    if (!$OutputDirectory) { throw 'Give the private Steam build its own OutputDirectory' }
+    $SteamAddon = (Get-Item -LiteralPath $SteamAddon -ErrorAction Stop).FullName
+    foreach ($required in 'godotsteam.gdextension','license.md') {
+        if (!(Test-Path -LiteralPath (Join-Path $SteamAddon $required) -PathType Leaf)) { throw "Missing $required in GodotSteam directory" }
+    }
+} elseif ((Test-Path -LiteralPath $build) -and (Get-ChildItem -LiteralPath $build -File | Where-Object { $_.Name -match '^(libgodotsteam|steam_appid|steam_api|libsteam_api)' })) {
+    throw 'Choose a separate OutputDirectory for non-Steam builds'
 }
 if ($DiscordId -and $DiscordId -notmatch '^[1-9][0-9]{16,19}$') { throw 'Invalid public Discord application ID' }
 if ($DiscordId -and !$Go) { $Go = (Get-Command go -ErrorAction Stop).Source }
@@ -52,8 +66,19 @@ foreach ($pair in $platforms.Values) {
 # Stage only the game project, never the editor cache, the tools or the test scripts.
 $stage = Join-Path $work ('stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
-Get-ChildItem -LiteralPath $source -Force | Where-Object { $_.Name -notin '.godot','.git' } |
+Get-ChildItem -LiteralPath $source -Force | Where-Object { $_.Name -notin '.godot','.git','addons','steam_appid.txt','override.cfg','export_credentials.cfg' } |
     Copy-Item -Recurse -Destination $stage
+$addons = Join-Path $source 'addons'
+if ((Test-Path -LiteralPath $addons) -or $SteamAddon) {
+    $targetAddons = (New-Item -ItemType Directory -Path (Join-Path $stage 'addons') -Force).FullName
+    if (Test-Path -LiteralPath $addons) {
+        Get-ChildItem -LiteralPath $addons | Where-Object { $_.Name -ne 'godotsteam' } |
+            Copy-Item -Recurse -Destination $targetAddons
+    }
+    if ($SteamAddon) {
+        Copy-Item -LiteralPath $SteamAddon -Destination (Join-Path $targetAddons 'godotsteam') -Recurse
+    }
+}
 # Inject only public connection data into this throwaway export stage.
 $extra = @('', '[tide]')
 if ($DirectoryUrl) {
@@ -67,6 +92,7 @@ if ($DirectoryUrl) {
     }
 }
 if ($DiscordId) { $extra += 'discord/application_id="' + $DiscordId + '"' }
+if ($SteamAddon) { $extra += "steam/application_id=$SteamAppId" }
 if ($extra.Count -gt 2) {
     [IO.File]::AppendAllText((Join-Path $stage 'project.godot'), ($extra -join "`n") + "`n", $utf8)
 }
@@ -113,6 +139,11 @@ $notices = @("$gameName / Original game and artwork", (Get-Content -LiteralPath 
 foreach ($font in Get-ChildItem -LiteralPath (Join-Path $source 'fonts') -Filter '*.txt') {
     $notices += Get-Content -LiteralPath $font.FullName -Raw -Encoding UTF8
 }
+if ($SteamAddon) {
+    $notices += 'GodotSteam / https://godotsteam.com/'
+    $notices += Get-Content -LiteralPath (Join-Path $SteamAddon 'license.md') -Raw -Encoding UTF8
+    $notices += 'Steamworks SDK and runtime are provided by Valve under separate terms.'
+}
 if ($Go) {
     $compiler = (Get-Command $Go -CommandType Application -ErrorAction Stop).Source
     $goRoot = & $compiler env GOROOT
@@ -140,11 +171,20 @@ Write-Host 'Importing assets...'
 Invoke-PrilivEditor @('--import') 'import'
 foreach ($name in $platforms.Keys) {
     $pair = $platforms[$name]
-    $tempOut = Join-Path $work $pair[1]
+    # Never pick up a dependency from a previous export.
+    $exportDir = (New-Item -ItemType Directory -Path (Join-Path $work ("out-" + $stage.Split([IO.Path]::DirectorySeparatorChar)[-1] + "-" + $name)) -Force).FullName
+    $tempOut = Join-Path $exportDir $pair[1]
     Invoke-PrilivEditor @('--export-release',$name,$tempOut) $name
     $file = Get-Item -LiteralPath $tempOut
     if ($file.Length -le (Get-Item -LiteralPath (Join-Path $templates $pair[0])).Length) {
         throw "Missing embedded PCK in $tempOut"
+    }
+    if ($SteamAddon) {
+        $runtime = if ($name -eq 'Windows') { 'steam_api64.dll' } else { 'libsteam_api.so' }
+        $native = if ($name -eq 'Windows') { 'libgodotsteam.windows.template_release.x86_64.dll' } else { 'libgodotsteam.linux.template_release.x86_64.so' }
+        foreach ($lib in $native, $runtime) {
+            Copy-Item -LiteralPath (Join-Path $exportDir $lib) -Destination $build -Force
+        }
     }
     Copy-Item -LiteralPath $file.FullName -Destination $build -Force
     Write-Host "$name exported: $($file.Name) ($($file.Length) bytes)"

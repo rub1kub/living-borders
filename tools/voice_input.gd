@@ -58,7 +58,7 @@ func run():
 	await press(KEY_V, false)
 	check(not app.options.mic and mic.starts == 0, "Default microphone is off")
 	await button("voice_setup")
-	check(app.page == "settings" and app.menu.audio_tab, "Go straight to audio")
+	check(app.page == "settings" and app.menu.preferences.audio_tab, "Go straight to audio")
 	await button("toggle_mic")
 	check(app.options.mic and not mic.held and mic.starts == 0, "Enabling does not record")
 	await button("esc")

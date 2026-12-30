@@ -5,7 +5,7 @@ const L = preload("res://i18n/catalog.gd")
 const Rules = preload("res://match_rules.gd")
 const World = preload("res://maps/world.gd")
 const Relay = preload("res://relay_peer.gd")
-const PROTOCOL := 6
+const PROTOCOL := preload("res://net.gd").PROTOCOL
 const TIMEOUT := 12000
 
 var rooms := []
@@ -177,6 +177,11 @@ func _fail(app, reason := "offline"):
 		app.open_menu("servers")
 
 
+static func compatible(result: Dictionary) -> bool:
+	# Godot parses JSON numbers as floats. Reject fractional, string and absent versions.
+	return typeof(result.get("v")) in [TYPE_FLOAT, TYPE_INT] and result.v == PROTOCOL
+
+
 func _read_rooms(raw: Array):
 	rooms.clear()
 	for entry in raw.slice(0, 64):
@@ -230,6 +235,9 @@ func poll(app):
 		return
 	if result.op == "error":
 		_fail(app, str(result.get("reason", "offline")))
+		return
+	if not compatible(result):
+		_fail(app, "version")
 		return
 	connected = true
 	status = ""

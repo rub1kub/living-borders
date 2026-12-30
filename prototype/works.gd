@@ -7,19 +7,32 @@ const MILL := 1
 const STORE := 2
 const FORT := 3
 const SHIPYARD := 4
+const MINE := 5
+const MARKET := 6
+const BARRACKS := 7
+const BATTERY := 8
+const ACADEMY := 9
+const HARBOR := 10
+const GRANARY := 11
 const NAMES = [
-	"hud.found_a_village", "rules.mill", "rules.storehouse", "works.fort", "works.shipyard"
+	"hud.found_a_village", "rules.mill", "rules.storehouse", "works.fort", "works.shipyard",
+	"works.mine", "works.market", "works.barracks", "works.battery", "works.academy",
+	"works.harbor", "works.granary"
 ]
-const COST = [0, 5, 5, 7, 8]
-const TIME = [0, 8, 8, 10, 12]
+const COST = [0, 5, 5, 7, 8, 9, 8, 9, 12, 11, 9, 7]
+const GOLD = [0, 0, 0, 0, 0, 2, 2, 3, 6, 5, 3, 1]
+const TIME = [0, 8, 8, 10, 12, 15, 11, 14, 18, 18, 14, 10]
 const UPGRADE_COST := 9
 const UPGRADE_TIME := 12
+const KEEP_COST := 14
+const KEEP_GOLD := 6
+const KEEP_TIME := 18
 
 
 static func fort_radius(g, level: int = 1) -> float:
 	# Physical town spacing grows once beyond the classic bay. The larger
 	# worlds then add more towns, not progressively larger buildings.
-	return (84. if g.map_data.scale == 1 else 132.) * (1.25 if level == 2 else 1.)
+	return (84. if g.map_data.scale == 1 else 132.) * (1. + .25 * (level - 1))
 
 
 static func covers(g, pos: Vector2, i: int, level: int = 1) -> bool:
@@ -30,15 +43,29 @@ static func covers(g, pos: Vector2, i: int, level: int = 1) -> bool:
 
 
 static func level(g, b: Dictionary, at: int = -1) -> int:
-	var finish: int = b.get("upgrade_end", 0)
-	return 2 if finish > 0 and finish <= (g.s.t if at < 0 else at) else 1
+	var tick: int = g.s.t if at < 0 else at
+	if b.get("keep_end", 0) > 0 and b.keep_end <= tick:
+		return 3
+	return 2 if b.get("upgrade_end", 0) > 0 and b.upgrade_end <= tick else 1
 
 
-static func _supplied(g, b: Dictionary, f: int) -> bool:
+static func supplied(g, b: Dictionary, f: int) -> bool:
 	return (
-		b.f == f and b.home >= 0 and b.home < g.s.who.size()
+		b.f == f and b.home >= 0 and b.home < g.s.who.size() and g.s.who[b.home] == f
 		and g._network(f).linked[b.home] and _owned(g, g.frontier.grid.index_of(b.pos), f)
 	)
+
+
+static func operational(g, b: Dictionary) -> bool:
+	return b.f >= 0 and b.f < g.seats and b.end <= g.s.t and supplied(g, b, b.f)
+
+
+static func count(g, f: int, kind: int) -> int:
+	var n := 0
+	for b in g.s.works:
+		if b.kind == kind and b.f == f and operational(g, b):
+			n += 1
+	return n
 
 
 static func fort_bonus(g, i: int, at: int = -1) -> int:
@@ -54,9 +81,9 @@ static func fort_bonus(g, i: int, at: int = -1) -> int:
 		if b.kind != FORT or b.f != owner or b.end > tick:
 			continue
 		var rank := level(g, b, tick)
-		if rank + 1 > bonus and covers(g, b.pos, i, rank) and _supplied(g, b, owner):
+		if rank + 1 > bonus and covers(g, b.pos, i, rank) and supplied(g, b, owner):
 			bonus = rank + 1
-			if rank == 2:
+			if rank == 3:
 				break
 	return bonus
 
@@ -67,19 +94,24 @@ static func defended(g, i: int) -> bool:
 
 static func upgrade_quote(g, f: int, index: int) -> Dictionary:
 	var s = g.s
-	var q := {"err": "", "w": UPGRADE_COST, "time": UPGRADE_TIME}
+	var q := {"err": "", "w": UPGRADE_COST, "gold": 0, "time": UPGRADE_TIME, "level": 2}
 	if index < 0 or index >= s.works.size() or s.winner >= 0 or not g.alive(f):
 		q.err = L.t("rules.unavailable")
 		return q
 	var b = s.works[index]
-	if b.kind != FORT or b.end > s.t or not _supplied(g, b, f):
+	if b.kind != FORT or b.end > s.t or not supplied(g, b, f):
 		q.err = L.t("rules.unavailable")
-	elif b.get("upgrade_end", 0) > s.t:
+	elif b.get("upgrade_end", 0) > s.t or b.get("keep_end", 0) > s.t:
 		q.err = L.t("works.fort_upgrading")
-	elif level(g, b) == 2:
+	elif level(g, b) == 3:
 		q.err = L.t("works.fort_max")
-	elif s.f[f].w < q.w:
-		q.err = L.t("rules.wood_shortfall") % (q.w - s.f[f].w)
+	else:
+		if level(g, b) == 2:
+			q.level = 3
+			q.w = KEEP_COST
+			q.gold = KEEP_GOLD
+			q.time = KEEP_TIME
+		q.err = _cost_error(s.f[f], q)
 	return q
 
 
@@ -88,8 +120,18 @@ static func upgrade(g, f: int, index: int) -> bool:
 	if q.err:
 		return false
 	g.s.f[f].w -= q.w
-	g.s.works[index].upgrade_end = g.s.t + q.time
+	if q.gold > 0:
+		g.s.f[f].gold -= q.gold
+	g.s.works[index]["keep_end" if q.level == 3 else "upgrade_end"] = g.s.t + q.time
 	return true
+
+
+static func _cost_error(wallet: Dictionary, q: Dictionary) -> String:
+	if wallet.w < q.w:
+		return L.t("rules.wood_shortfall") % (q.w - wallet.w)
+	if wallet.get("gold", 0) < q.gold:
+		return L.t("works.gold_shortfall") % (q.gold - wallet.get("gold", 0))
+	return ""
 
 
 static func _owned(g, idx: int, f: int) -> bool:
@@ -140,7 +182,7 @@ static func _fort_site(g, f: int, point: Vector2) -> bool:
 		if b.kind != FORT or b.f != f or b.end > g.s.t:
 			continue
 		var reach := fort_radius(g) + fort_radius(g, level(g, b))
-		if point.distance_squared_to(b.pos) > reach * reach or not _supplied(g, b, f):
+		if point.distance_squared_to(b.pos) > reach * reach or not supplied(g, b, f):
 			continue
 		if can_link(g, f, point, b.pos):
 			return true
@@ -179,15 +221,17 @@ static func _site_error(g, f: int, kind: int, q: Dictionary) -> String:
 static func quote(g, f: int, kind: int, point: Vector2) -> Dictionary:
 	var s = g.s
 	var grid = g.frontier.grid
-	var q := {"err": "", "g": 0, "w": 0, "u": 0, "time": 0, "launch": point, "a": -1, "pos": point}
+	var q := {"err": "", "g": 0, "w": 0, "gold": 0, "u": 0, "time": 0, "launch": point, "a": -1, "pos": point}
 	var idx: int = grid.index_of(point)
-	if not g.alive(f) or s.winner >= 0 or kind < MILL or kind > SHIPYARD:
+	if not g.alive(f) or s.winner >= 0 or kind < MILL or kind >= NAMES.size():
 		q.err = L.t("rules.unavailable")
 		return q
-	q.time = TIME[kind]
+	var speed: int = maxi(0, g.perk(f, "build")) if g.has_method("perk") else 0
+	q.time = maxi(2, ceili(TIME[kind] * 100. / (100. + speed)))
 	q.w = COST[kind]
+	q.gold = GOLD[kind]
 	if idx < 0 or grid.site(idx) < 0:
-		q.err = L.t("works.shore" if kind == SHIPYARD else "plot.land")
+		q.err = L.t("works.shore" if kind in [SHIPYARD, HARBOR] else "plot.land")
 		return q
 	if s.land[idx] != f + 1:
 		q.err = L.t("works.own")
@@ -197,26 +241,46 @@ static func quote(g, f: int, kind: int, point: Vector2) -> Dictionary:
 		return q
 	if kind == FORT and not _fort_site(g, f, point):
 		q.err = L.t("works.fort_range")
-	elif kind == SHIPYARD:
-		var port := coast(grid, point)
+	elif kind in [SHIPYARD, HARBOR]:
+		var port := coast(g, point)
 		if not port.is_finite():
 			q.err = L.t("works.shore")
 			return q
 		q.launch = port
-	if not q.err and s.f[f].w < q.w:
-		q.err = L.t("rules.wood_shortfall") % (q.w - s.f[f].w)
+	if not q.err:
+		q.err = _cost_error(s.f[f], q)
 	return q
 
 
-static func coast(grid, pos: Vector2) -> Vector2:
+# Sailing uses the map's own 280 × 160 water cells, not the claim grid:
+# the latter also marks the beacon island as unclaimable.
+static func water(g, p: Vector2) -> bool:
+	var grid = g.frontier.grid
+	var idx: int = grid.index_of(p)
+	if idx < 0:
+		return false
+	if g.map_data.classic:
+		return grid.site(idx) < 0 and p.distance_squared_to(g.map_data.sites[g.BEACON]) > 27. ** 2
+	var cell: int = grid.STEP * g.map_data.scale
+	return g.map_data.tiles[floori(p.y / cell) * g.map_data.W + floori(p.x / cell)] == 0
+
+
+static func coast(g, pos: Vector2) -> Vector2:
+	var step: int = g.frontier.grid.STEP * g.map_data.scale
 	for r in range(6, 34, 3):
 		for n in 16:
-			var dir := Vector2.from_angle(n * TAU / 16.0)
-			var q := pos + dir * r
-			var cell: int = grid.index_of(q)
-			var beyond: int = grid.index_of(q + dir * 6.)
-			if cell >= 0 and beyond >= 0 and grid.site(cell) < 0 and grid.site(beyond) < 0:
-				return q + dir * 4.
+			var dir := Vector2.from_angle(n * TAU / 16.)
+			var q: Vector2 = pos + dir * r
+			var launch := q + dir * 4.
+			if not water(g, q) or not water(g, launch) or not water(g, q + dir * 6.):
+				continue
+			# Never commission a ship in an isolated single-tile pond.
+			var center := ((launch / step).floor() + Vector2(.5, .5)) * step
+			if not water(g, center):
+				continue
+			for d in [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
+				if water(g, center + d * step):
+					return launch
 	return Vector2.INF
 
 
@@ -226,6 +290,8 @@ static func commit(g, f: int, kind: int, point: Vector2) -> bool:
 		return false
 	var s = g.s
 	s.f[f].w -= q.w
+	if q.gold > 0:
+		s.f[f].gold -= q.gold
 	s.works.append({
 		"kind": kind, "pos": point, "f": f, "home": q.a, "start": s.t,
 		"end": s.t + q.time, "launch": q.launch
@@ -261,7 +327,7 @@ static func active(g, i: int, kind: int) -> bool:
 		return defended(g, i)
 	var s = g.s
 	for b in s.works:
-		if b.kind == kind and b.home == i and b.end <= s.t and b.f >= 0 and b.f == s.who[i]:
+		if b.kind == kind and b.home == i and operational(g, b):
 			return true
 	return false
 

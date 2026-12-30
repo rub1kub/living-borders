@@ -203,23 +203,27 @@ func _submit(raw: String):
 	_field.grab_focus()
 
 
-func input(app, e) -> bool:
-	if not e is InputEventKey or not e.pressed or not _available(app):
-		return false
+func input(app, e: InputEventKey, action := "") -> bool:
 	if opened:
-		if e.keycode == KEY_F2:
+		if app.hotkeys.physical(e) == KEY_ESCAPE:
 			close()
-			return false
-		if e.keycode == KEY_ESCAPE:
-			close()
-			app.get_viewport().set_input_as_handled()
-		# Let the native editor receive typing, IME and text_submitted after _input.
-		return e.keycode != KEY_F11
-	if e.keycode in [KEY_ENTER, KEY_KP_ENTER] and not e.echo and not app.pressed:
-		_open(app)
-		app.get_viewport().set_input_as_handled()
+			return true
+		if app.hotkeys.physical(e) == KEY_TAB:
+			if _field and _field.visible:
+				_field.grab_focus()
+			return true
+		# Native LineEdit owns text entry, IME and Enter while chatting.
+		return e.echo and app.hotkeys.physical(e) == KEY_ENTER
+	if not _available(app) or app.pressed or e.echo:
+		return false
+	if action == "chat_team_open" and not has_team():
+		app.toast(L.t("voice.no_team"))
 		return true
-	return false
+	if action in ["chat_all_open", "chat_team_open"]:
+		_team = action == "chat_team_open"
+	app.mic.stop()
+	_open(app)
+	return true
 
 
 func handle(app, key: String) -> bool:
@@ -333,7 +337,7 @@ func draw(app):
 	var x := ORIGIN.x
 	var y := ORIGIN.y
 	if not opened:
-		if Rect2(22, 19, 370, 62).has_point(app.pointer):
+		if app.ledger.bounds.has_point(app.pointer):
 			return  # The resource tooltip occupies this spot.
 		app.btn(Rect2(x, y, 90, 40), "chat_open", L.t("chat.open"), false, 17)
 		_draw_lines(app, x + 10, y + 52)

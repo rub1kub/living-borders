@@ -7,6 +7,7 @@ const COMMON := "voice_all"
 const ALLIES := "voice_team"
 
 var held := ""
+var _held_mods := 0
 var channel := ""
 var _enabled_before := false
 var _hardware := false
@@ -49,6 +50,7 @@ func stop():
 	_floor = 0.
 	channel = ""
 	held = ""
+	_held_mods = 0
 
 
 func _start(app, button: String, token: String):
@@ -75,13 +77,16 @@ func input(app, e: InputEvent) -> bool:
 	var action := ""
 	var pressed := false
 	if e is InputEventKey:
-		if e.pressed and (e.ctrl_pressed or e.alt_pressed or e.meta_pressed):
-			return false
-		if e.physical_keycode not in [KEY_V, KEY_G] or e.echo:
-			return false
-		token = "key" + str(e.physical_keycode)
-		action = COMMON if e.physical_keycode == KEY_V else ALLIES
+		var scan: int = app.hotkeys.physical(e)
+		token = "key" + str(scan)
 		pressed = e.pressed
+		if not pressed and _held_mods & int(app.hotkeys.MODIFIERS.get(scan, 0)):
+			stop()
+			return true
+		if pressed:
+			if e.echo:
+				return false
+			action = app.hotkeys.action(app, e)
 	elif e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		action = app.hit(e.position)
 		# Godot sends an emulated mouse press before the original touch.
@@ -108,6 +113,8 @@ func input(app, e: InputEvent) -> bool:
 	if e is InputEventScreenTouch:
 		app.last_touch = app.time
 	_start(app, action, token)
+	if e is InputEventKey and held == token:
+		_held_mods = int(e.get_modifiers_mask()) & app.hotkeys.MODS
 	return true
 
 
@@ -163,7 +170,7 @@ func mix(app):
 func draw(app):
 	if not _available(app):
 		return
-	if Rect2(22, 19, 370, 62).has_point(app.pointer) and not held:
+	if app.ledger.bounds.has_point(app.pointer) and not held:
 		return
 	var x := 120.
 	if not app.options.mic or not app.options.sound or not app.options.volume:
@@ -173,7 +180,7 @@ func draw(app):
 		for k in [COMMON, ALLIES]:
 			if k == ALLIES and not app.net.comms.has_team():
 				continue
-			var label = L.t("voice.public" if k == COMMON else "voice.allies")
+			var label = app.hotkeys.prefix(k) + L.t("voice.public" if k == COMMON else "voice.allies")
 			if channel == k:
 				label = L.t("voice.on_air")
 			app.btn(Rect2(x, 130, 152, 40), k, label, channel == k, 16)

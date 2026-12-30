@@ -170,8 +170,8 @@ func overview_drag():
 	var path := PackedVector2Array([center, center + Vector2(52, 9), center + delta])
 	await drag_path(path)
 	check(
-		overview() and app.quote.is_empty() and not app.sketching and app.line_points.is_empty(),
-		"Жест ЛКМ в полном обзоре не вызывает захват или случайное приближение"
+		overview() and not app.quote.is_empty() and not app.sketching and app.line_points.size() >= 2,
+		"ЛКМ рисует границу и ждёт подтверждения в полном обзоре"
 	)
 	if app.quote:
 		await key(KEY_ESCAPE)
@@ -184,13 +184,16 @@ func overview_drag():
 	check(
 		(
 			sea.overview
-			and (sea.screen(before) - center).distance_to(delta) <= 2
-			and app.quote.is_empty()
-			and app.line_points.is_empty()
+			and sea.screen(before).distance_to(center) <= 2
+			and not app.quote.is_empty()
+			and app.line_points.size() >= 2
 			and not app.sketching
 		),
-		"ЛКМ панорамирует обзор на длину жеста без контура"
+		"Независимо от масштаба ЛКМ рисует, не двигая камеру"
 	)
+	await key(KEY_ESCAPE)
+	await right_mouse(center, center + delta)
+	check((sea.screen(before) - center).distance_to(delta) <= 2, "ПКМ перемещает обзор")
 	await right_mouse(center + delta, center)
 	check(
 		sea.overview and sea.screen(before).distance_to(center) <= 2 and app.page == "",
