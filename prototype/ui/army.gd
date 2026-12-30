@@ -90,6 +90,13 @@ func _fronts(g, me: int) -> Array:
 	return jobs
 
 
+func march_base(g, me: int, rival: int) -> int:
+	if rival < 0 or g.job_at(rival):
+		return -1
+	var start: int = g.route(me, rival)
+	return start if start >= 0 and start != g.BEACON and not g.job_at(start) else -1
+
+
 func _rival(g, me: int) -> int:
 	# Prefer a reachable target. Early on, offer a nearby capital to scout.
 	var home: Vector2 = g.positions[g.capital(me)]
@@ -257,7 +264,11 @@ func _overview(jobs: Array, pages: int):
 	text_at(x + 54, bottom + 32, L.t("army.guard_yes" if p.guard else "army.guard_no"), 18, guard, app.bold, 0, toggle.size.x - 58)
 	var rival := _rival(g, app.me)
 	if rival >= 0:
-		btn(Rect2(x + INNER - 198, bottom, 198, 50), "alert" + str(rival), L.t("army.rival"), false, 18)
+		var button := Rect2(x + INNER - 198, bottom, 198, 50)
+		if march_base(g, app.me, rival) >= 0:
+			btn(button, "march_choose", L.t("war.choose"), false, 18)
+		else:
+			btn(button, "alert" + str(rival), L.t("army.rival"), false, 18)
 
 
 func _report_details(x: float, y: float, record: Dictionary):

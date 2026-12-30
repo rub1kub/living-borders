@@ -320,8 +320,8 @@ func refresh(app, force := false):
 
 
 func handle(app, key: String, p: Vector2) -> bool:
-	if key == "plan_page" and source < 0 and app.popup in ["", "plans"]:
-		app.popup = "" if app.popup else "plans"
+	if key == "plan_page" and source < 0 and app.popup in ["", "plans", "draft", "book"]:
+		app.popup = "" if app.popup == "plans" else "plans"
 		_shown_point = Vector2.INF
 		return true
 	if app.popup == "plans":

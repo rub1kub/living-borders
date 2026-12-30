@@ -7,10 +7,15 @@ var profile := ""
 
 
 func isolate_profile():
+	# With an already redirected test profile, retain the startup shader cache.
+	var temp := OS.get_environment("TEMP").replace("\\", "/").trim_suffix("/")
+	var original := ProjectSettings.globalize_path("user://interface.cfg")
+	if not temp.is_empty() and original.begins_with(temp + "/") and not FileAccess.file_exists(original):
+		profile = original.get_base_dir()
+		return true
 	# Only this process sees the test project name. Refuse writes if user://
 	# has been cached by the platform or if the generated profile exists.
 	var token = "isles_input_%s_%s" % [OS.get_process_id(), Time.get_ticks_usec()]
-	var original = ProjectSettings.globalize_path("user://interface.cfg")
 	ProjectSettings.set_setting("application/config/name", token)
 	var path = ProjectSettings.globalize_path("user://interface.cfg")
 	if path == original or path.get_base_dir().get_file() != token:

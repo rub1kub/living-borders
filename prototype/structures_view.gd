@@ -121,7 +121,7 @@ const SHIPWRIGHT := [
 	".#dd#....#dd#..###....###..#d#"
 ]
 
-# The village mill has fixed sails. Its moving version needs a clear facade.
+# The mill icon includes fixed sails. In the world the tower and rotor are separate.
 const MILL_BODY := [
 	"........#",
 	".......#h#",
@@ -399,9 +399,24 @@ func _prepare(sea) -> void:
 	_planks.append(ImageTexture.create_from_image(board))
 
 
+func mill_body() -> Texture2D:
+	if not _mill_body:
+		_mill_body = ImageTexture.create_from_image(_pixels(MILL_BODY))
+	return _mill_body
+
+
+# The town annex and the free-standing mill share a single set of sails.
+func mill(sea, p: Vector2, now: float, tint := Color.WHITE, turning := true) -> void:
+	if _rotors.is_empty():
+		_prepare_rotors()
+	_stamp(sea, mill_body(), p, tint, 1, 1.)
+	var phase := now + p.x * .047 + p.y * .019
+	var frame := posmod(floori(phase * 12.), ROTOR_STEPS) if turning else ROTOR_STEPS / 2
+	sea.draw_texture(_rotors[frame], p - Vector2(13, 30), tint)
+
+
 # Rasterize one quarter turn, once. No rotating canvases, filtering or subpixel jitter.
-func _prepare_mill() -> void:
-	_mill_body = ImageTexture.create_from_image(_pixels(MILL_BODY))
+func _prepare_rotors() -> void:
 	for i in ROTOR_STEPS:
 		var image := Image.create(27, 27, false, Image.FORMAT_RGBA8)
 		var axis := Vector2.from_angle(i * PI * .5 / ROTOR_STEPS)
@@ -613,7 +628,10 @@ func preview(sea, kind: int, pos: Vector2, f: int, valid: bool, launch: Vector2)
 	var side := -1 if kind in [Works.SHIPYARD, Works.HARBOR] and launch.round().x < p.x else 1
 	if kind in [Works.SHIPYARD, Works.HARBOR] and launch.is_finite() and pos.distance_squared_to(launch) >= 1.:
 		_dock(sea, p, launch.round(), side, 0., 1., tint, true)
-	_stamp(sea, _buildings[kind], p, tint, side, 1.)
+	if kind == Works.MILL:
+		mill(sea, p, 0., tint, false)
+	else:
+		_stamp(sea, _buildings[kind], p, tint, side, 1.)
 	# Construction draws the exclusion circle. Keep only a small sign at its centre.
 	if ok:
 		var tick := PackedVector2Array([p - Vector2(3, 0), p + Vector2(-1, 2), p + Vector2(3, -2)])
@@ -683,7 +701,7 @@ func _draw_work(
 	var detailed: bool = sea.detail >= .82
 	var tint := Color.WHITE if f >= 0 else VACANT
 	var phase := now + p.x * .047 + p.y * .019
-	var tex := _buildings[kind]
+	var tex := mill_body() if kind == Works.MILL else _buildings[kind]
 	if detailed:
 		sea.shade(p, floori(tex.get_width() * .46))
 	if kind in [Works.SHIPYARD, Works.HARBOR] and launch.is_finite() and p.distance_squared_to(launch) > 1.:
@@ -709,12 +727,8 @@ func _draw_work(
 		if kind == Works.ACADEMY:
 			flag.x = sea.Wind.direction(sea.map_data.seed) * 6
 		sea.roof_flag(p + flag, f, 9 if kind == Works.FORT else 7, 4 if kind == Works.MILL else 0)
-	if kind == Works.MILL and detailed and f >= 0:
-		if _rotors.is_empty():
-			_prepare_mill()
-		_stamp(sea, _mill_body, p, tint, 1, 1.)
-		var frame := floori(phase * 12.) % ROTOR_STEPS
-		sea.draw_texture(_rotors[frame], p - Vector2(13, 30))
+	if kind == Works.MILL:
+		mill(sea, p, now, tint, f >= 0)
 	else:
 		_stamp(sea, tex, p, tint, side, 1.)
 	if not detailed or f < 0:

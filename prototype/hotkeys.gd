@@ -68,7 +68,7 @@ const GROUPS := {
 	],
 	"build": [
 		["construct", KEY_B, FIELD | PLAN],
-		["plan_page", KEY_N, FIELD | PLAN],
+		["plan_page", KEY_N, FIELD | PLAN | DRAFT | INFO],
 		["slot_0", KEY_1, FIELD | PLAN],
 		["slot_1", KEY_2, FIELD | PLAN],
 		["slot_2", KEY_3, FIELD | PLAN],
@@ -98,6 +98,7 @@ const GROUPS := {
 		["claim_ok", KEY_ENTER, CLAIM],
 		["confirm", KEY_MASK_CTRL | KEY_ENTER, FIELD],
 		["bridgehead", KEY_Z, FIELD],
+		["march_choose", KEY_X, FIELD | ARMY],
 		["march_less", KEY_BRACKETLEFT, FIELD],
 		["march_more", KEY_BRACKETRIGHT, FIELD],
 		["march_siege", KEY_S, FIELD],

@@ -168,10 +168,7 @@ func far_view():
 
 
 func run():
-	var temp := OS.get_environment("TEMP").replace("\\", "/").trim_suffix("/")
-	var prefs := ProjectSettings.globalize_path("user://interface.cfg")
-	var isolated := not temp.is_empty() and prefs.begins_with(temp + "/") and not FileAccess.file_exists(prefs)
-	if not isolated and not isolate_profile():
+	if not isolate_profile():
 		quit(1)
 		return
 	root.mode = Window.MODE_WINDOWED

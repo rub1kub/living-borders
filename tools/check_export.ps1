@@ -164,7 +164,7 @@ function Update-ExportPeer($Peer) {
     if (
         $Peer.Process.ExitCode -ne 0 -or ($side -eq 'host' -and !$Peer.Ready) -or
         !($lines -match "^BOOT export (Windows|Linux) x86_64 .+ $scenario$") -or
-        (!$Coop -and !$MixedPatch -and ($lines -match '^BOOT export .+ 0\.7\.1 ') -and
+        (!$Coop -and !$MixedPatch -and ($lines -match '^BOOT export .+ 0\.7\.[1-9]\d* ') -and
             !($lines -match '^PASS declared war without a land transfer$')) -or
         ($ticks -join ',') -notin @('0,15,30,75,105,123', '0,45,60,75,105,123') -or !($lines -match "^PASS export $side (Windows|Linux)$")
     ) {

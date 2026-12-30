@@ -67,8 +67,27 @@ func rect_for(action: String) -> Rect2:
 
 
 func exercise_input():
+	var cue := rect_for("cards")
+	var hand: Array = player.hand.duplicate()
 	await button("cards")
-	check(app.popup == "draft", "Open a real hand")
+	check(app.popup == "draft" and cue.is_equal_approx(rect_for("cards")), "Open without moving the hand button")
+	await click(cue.get_center())
+	check(not app.popup and player.hand == hand and not player.choices, "Same button closes without picking")
+	await button("cards")
+	await key(KEY_ESCAPE)
+	check(not app.popup and player.hand == hand and app.page == "", "Escape leaves the hand available")
+	await button("cards")
+	var expanded := rect_for("plan_page")
+	await button("plan_page")
+	check(app.popup == "plans" and expanded == rect_for("plan_page") and cue == rect_for("cards"),
+		"Switch from hand to building list without moving either button")
+	await button("cards")
+	check(app.popup == "draft" and player.hand == hand and not player.choices and not app.builder.active,
+		"Returning from construction neither spends resources nor picks a card")
+	await key(KEY_N)
+	check(app.popup == "plans", "N reaches the same shelf from a hand")
+	await key(KEY_C)
+	check(app.popup == "draft" and player.hand == hand, "C restores the same hand")
 	var close := rect_for("close")
 	for down in [true, false]:
 		var event := InputEventKey.new()
@@ -79,7 +98,8 @@ func exercise_input():
 		Input.parse_input_event(event)
 		await frame()
 	check(app.popup == "book", "Shift+C opens the collection from the hand")
-	await button("cards")
+	await click(cue.get_center())
+	check(app.popup == "draft" and player.hand == hand, "The original button returns to all three choices")
 	await button("book")
 	check(app.popup == "book" and app.almanac.all_sets, "No holdings opens the full deck")
 	check(close.is_equal_approx(rect_for("close")), "Switch pages without moving the close button")
@@ -241,17 +261,21 @@ func capture(label: String):
 	await frame()
 	var name := prefix + label
 	var found := Rect2()
+	var close := rect_for("close")
+	var cue: Rect2 = app.almanac.anchor
 	var start := -1
 	for i in app.buttons.size():
 		var row: Array = app.buttons[i]
-		if row[1] == "block" and row[0].position.is_equal_approx(Vector2(20, 86)):
+		if row[1] == "block" and close.has_area() and row[0].encloses(close):
 			found = row[0]
 			start = i
 			break
 	if not panel.has_area():
 		panel = found
 	var ok := found.has_area() and found.is_equal_approx(panel)
-	ok = ok and found.end.x <= app.size.x * .47 and found.end.y <= app.size.y - 101
+	ok = ok and found.end.x <= app.size.x * .47 and found.position.y >= app.ledger.bounds.end.y
+	ok = ok and is_equal_approx(found.position.x, cue.position.x) and is_equal_approx(found.end.y + 6., cue.position.y)
+	ok = ok and cue.has_area() and app.hit(cue.get_center()) == "cards" and not found.intersects(cue)
 	var last := 0.
 	var targets := 0
 	for i in range(start + 1, app.buttons.size()):
@@ -273,7 +297,7 @@ func capture(label: String):
 			ok = ok and app.hit(rect_for(key).get_center()) == key
 	for corner in corners():
 		ok = ok and app.hit(corner) == ""
-	check(ok, name + " side panel, targets and free map corners")
+	check(ok, name + " above button, reachable controls and free map corners")
 	if "--shots" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 		var folder := OS.get_environment("TEMP").path_join("Godot_Isles")

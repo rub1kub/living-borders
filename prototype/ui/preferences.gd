@@ -3,7 +3,7 @@ extends "dialog_layout.gd"
 const L = preload("res://i18n/catalog.gd")
 const DisplayMode = preload("res://window_mode.gd")
 const PANEL_WIDTH := 492
-const TRACK_INSET := 42
+const TRACK_INSET := 96
 const TRACK_WIDTH := PANEL_WIDTH - 2 * TRACK_INSET
 const ADJUST = {
 	"ui": ["menu.ui_scale", 65, 110, 5],
@@ -93,12 +93,13 @@ func draw(owner):
 		_discord(x, y)
 	elif audio_tab:
 		_switch(x, y + 158, "sound", L.t("menu.all_sounds"))
-		_switch(x, y + 202, "mic", L.t("voice.switch"))
-		_divider(x, y + 228)
-		var cy := y + 256
+		_switch(x, y + 199, "mic", L.t("voice.switch"))
+		_switch(x, y + 240, "spaced_music", L.t("music.spaced"))
+		_divider(x, y + 265)
+		var cy := y + 291
 		for k in LEVELS:
 			_level(x, cy, k)
-			cy += 68
+			cy += 59
 	else:
 		var cy := y + 162
 		for k in ADJUST:
@@ -203,12 +204,15 @@ func _level_at(k: String, px: float) -> int:
 
 func _level(x, y, k: String):
 	var key := "level_" + k
-	var hover = target(Rect2(x + 29, y + 21, 434, 26), key)
+	var hover = target(Rect2(x + TRACK_INSET - 14, y + 13, TRACK_WIDTH + 28, 32), key)
 	var dragging: bool = app.pressed and app.pressed_id == key
 	var value: int = _level_at(k, app.pointer.x) if dragging else app.options[k]
-	_adjust(x, y, k, LEVELS[k], value)
+	text_at(x + TRACK_INSET, y + 8, L.t(LEVELS[k][0]), 18, app.BONE, app.body, 0, TRACK_WIDTH - 72)
+	text_at(x + PANEL_WIDTH - TRACK_INSET, y + 8, str(value) + "%", 18, app.GOLD, app.bold, 2, 68)
+	btn(Rect2(x + 29, y - 2, 46, 44), "less_" + k, "−", false, 22, value == 0)
+	btn(Rect2(x + 417, y - 2, 46, 44), "more_" + k, "+", false, 22, value == 100)
 	var fill := roundi(TRACK_WIDTH * value * .01)
-	var start := Vector2(x + TRACK_INSET, y + 34)
+	var start := Vector2(x + TRACK_INSET, y + 29)
 	var tone = app.GOLD if app.options.sound else app.DIM
 	app.draw_rect(box(Rect2(start - Vector2(0, 2), Vector2(TRACK_WIDTH, 4))), Color("385255"))
 	if fill:
@@ -252,7 +256,7 @@ func handle(owner, key: String):
 		app.set_option("language", L.next_code())
 	elif key.begins_with("toggle_"):
 		var k = key.trim_prefix("toggle_")
-		if (audio_tab and k in ["sound", "mic"]) or (discord_tab and k == "discord") or (
+		if (audio_tab and k in ["sound", "mic", "spaced_music"]) or (discord_tab and k == "discord") or (
 			not audio_tab and not discord_tab and not display_tab and SWITCH.has(k)
 		):
 			app.set_option(k, not app.options[k])

@@ -653,7 +653,7 @@ func building(i, f, p):
 			var annex: int = job.opt if job and job.kind == Game.BUILD else b
 			if _side < 0:
 				roof_flag(p + Vector2(-26, -18), f)
-			elif annex != 1:  # Keep the right wing clear of rotating sails.
+			elif annex != Game.Works.MILL:  # Keep the right wing clear of rotating sails.
 				roof_flag(p + (Vector2(31, -20) if annex == 3 else Vector2(27, -17)), f)
 		sprite("keep" + key, p)
 		flag(p - Vector2(3, 38), f, true)
@@ -666,23 +666,21 @@ func building(i, f, p):
 		flag(p - Vector2(7, 22), f, false)
 		if quiet:
 			smoke(p + Vector2(6, -17))
-	if job and job.kind == Game.BUILD:
-		var site: Vector2 = p + Vector2(31 if home else 17, 2)
-		if parish.solid(self, i, site):
-			var tex: Texture2D = sprites[["", "mill", "store", "tower"][job.opt]]
-			var corner := site - Vector2(floorf(tex.get_width() * .5), tex.get_height())
-			var progress: float = (app.now() - job.start) / maxf(1., job.end - job.start)
-			parish.raise_frame(self, tex, Rect2(corner.round(), tex.get_size()), progress)
-			return
+	var site: Vector2 = p + Vector2(31 if home else 17, 2)
+	if job and job.kind == Game.BUILD and parish.solid(self, i, site):
+		var tex: Texture2D = (
+			structures.mill_body() if job.opt == Game.Works.MILL
+			else sprites.store if job.opt == Game.Works.STORE else sprites.tower
+		)
+		var corner := site - Vector2(floorf(tex.get_width() * .5), tex.get_height())
+		var progress: float = (app.now() - job.start) / maxf(1., job.end - job.start)
+		parish.raise_frame(self, tex, Rect2(corner.round(), tex.get_size()), progress)
+		return
 	if b > 0:
-		var an = p + Vector2(31 if home else 17, 2)
-		sprite(["", "mill", "store", "tower"][b], an)
-		if b == 1:
-			var ax = an + Vector2(0, -17)
-			for n in 4:
-				var vec = Vector2.from_angle(clock * .82 + n * PI / 2)
-				line(ax, ax + vec * 11, Color("4a3729"))
-				line(ax + vec * 4, ax + vec * 11, Color("e7d3a5"), 2)
+		if b == Game.Works.MILL:
+			structures.mill(self, site.round(), clock)
+		else:
+			sprite("store" if b == Game.Works.STORE else "tower", site)
 	if model.s.f[f].cards[8] and b > 0:
 		for k in 4:
 			var t = fposmod(clock * .55 + k * .25, 1)

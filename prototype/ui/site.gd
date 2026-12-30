@@ -215,9 +215,12 @@ func _focus(i: int, x: float, y: float, job: Dictionary, linked: bool):
 		if _terms != _order(app, offer):
 			reset()
 	var heading := L.t("city_trade.confirm" if _choice else "city_trade.title")
-	text_at(x, y + 32, heading, 22, app.GOLD, app.bold, 0, 281)
-	var status := L.t("city_trade.linked" if linked else "city_trade.cut")
-	text_at(x + 448, y + 32, status, 16, app.MINT if linked else app.RED, app.bold, 2, 156)
+	text_at(x, y + 32, heading, 22, app.GOLD, app.bold, 0, 235)
+	if linked and not _choice:
+		btn(Rect2(x + 246, y + 4, 207, 36), "march_choose", L.t("war.choose"), false, 18)
+	else:
+		var status := L.t("city_trade.linked" if linked else "city_trade.cut")
+		text_at(x + 448, y + 32, status, 16, app.MINT if linked else app.RED, app.bold, 2, 156)
 
 	if _choice or job or (current and not auto):
 		var kind: int = _choice if _choice else job.get("opt", current)
@@ -258,14 +261,14 @@ func _options(i: int, x: float, y: float, auto: int):
 	var detail := L.t("city_trade.automatic") % Game.Hearth.STAGE_DELIVERIES[1]
 	if auto:
 		detail = L.t("city_trade.residents") % [L.t(FOCUS[auto]), _effect(auto, true)]
-	text_at(x, y + 56, detail, 17, app.BONE, app.body, 0, 482)
+	text_at(x, y + 59, detail, 17, app.BONE, app.body, 0, 482)
 	for kind in range(1, 4):
 		var quote: Dictionary = app.game.rate(app.me, i, Game.BUILD, kind)
 		# All three choices share one price. The first can always be
 		# upgraded, even if the residents already chose farming.
 		if kind == 1:
 			offer = quote
-		var b := Rect2(x + (kind - 1) * 164, y + 63, 154, 52)
+		var b := Rect2(x + (kind - 1) * 164, y + 66, 154, 49)
 		var disabled: bool = not quote.err.is_empty()
 		var hover := target(b, "block" if disabled else "build" + str(kind)) and not disabled
 		var fill := Color("14282e") if disabled else Color("365054") if hover else Color("20353b")

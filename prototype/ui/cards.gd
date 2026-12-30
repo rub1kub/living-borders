@@ -8,6 +8,7 @@ const Deck = preload("res://deck.gd")
 const WIDTH := 552.
 const HEIGHT := 618.
 const MARGIN := 12.
+const GAP := 6.
 const INNER := WIDTH - 2 * MARGIN
 const BASE_TEXT := Vector2(INNER - 244, 86)
 const OFFER_TEXT := Vector2(INNER - 206, 60)
@@ -18,6 +19,7 @@ const COLORS := [
 	Color("f1c982"), Color("ceb1dc"), Color("d5ab92"), Color("e5cb94")
 ]
 var ui := preload("res://ui/dialog_layout.gd").new()
+var anchor := Rect2()
 var all_sets := false
 var page := 0
 var path := -1
@@ -105,15 +107,15 @@ func _description(a, label: String, rect: Rect2, shade: Color, size := 19, middl
 			text.lines[j], text.size, shade, a.body, 0, rect.size.x)
 
 
-func _picture(a, id: int, slot: Rect2, caption: String, color: Color, marked := false):
+func _picture(a, id: int, slot: Rect2, caption := "", color := Color.WHITE, pinned := false):
 	# Retain the 120 x 54 pixel painting's aspect ratio at every UI scale.
 	var art := Rect2(slot.position, Vector2(slot.size.x, slot.size.x * .45))
 	art.position.y += (slot.size.y - art.size.y - (26. if caption else 0.)) * .5
 	a.draw_texture_rect(Art.card(id, Deck.path(int(id / 3))), ui.box(art), false)
 	if caption:
-		if marked:
+		if pinned:
 			var tag := Rect2(art.position.x, art.end.y, art.size.x, 26)
-			a.draw_rect(ui.box(tag), Color("483b28") if color == a.GOLD else Color("50312a"))
+			a.draw_rect(ui.box(tag), Color("483b28"))
 		ui.center(art.get_center().x, art.end.y + 19, caption, _type_size(a, 17), color, a.bold, art.size.x - 6)
 
 
@@ -133,11 +135,27 @@ func _bonus(a, k: int, level: int, unlock: bool) -> String:
 	return title + " " + a.game.bonus(k, maxi(1, level))
 
 
+# Let the hand button keep its hit area. The book and the three choices
+# occupy the same rectangle, even when the player's UI scale changes.
+func _sheet(a, title: String) -> Rect2:
+	var b := ui.fit(a, Vector2(WIDTH, HEIGHT), .73)
+	var bottom := anchor.position.y - GAP
+	var room: float = bottom - a.ledger.bounds.end.y - GAP
+	ui.scale = minf(ui.scale, minf(room / HEIGHT, (a.size.x * .46 - anchor.position.x) / WIDTH))
+	var origin := Vector2(anchor.position.x, bottom - HEIGHT * ui.scale)
+	b.position += (origin - ui.box(b).position) / ui.scale
+	ui.target(b, "block")
+	ui.panel(b, Color("10242cfc"), a.LINE, 6)
+	ui.text_at(b.position.x + 20, b.position.y + 40, title, 26, a.BONE, a.head, 0, WIDTH - 262)
+	ui.btn(Rect2(b.end.x - 57, b.position.y + 10, 44, 42), "close", "×", false, 23)
+	return b
+
+
 func draft(a):
 	var p: Dictionary = a.game.s.f[a.me]
 	if p.hand.size() != 3:
 		return
-	var b := ui.side(a, L.t("hud.your_nation_s_fate"), WIDTH, HEIGHT)
+	var b := _sheet(a, L.t("hud.your_nation_s_fate"))
 	ui.btn(Rect2(b.end.x - 232, b.position.y + 10, 164, 42), "book", L.t("deal.library"), false, _type_size(a, 19))
 	for j in 3:
 		var card := Rect2(b.position.x + MARGIN, b.position.y + 62 + j * 184, INNER, 176)
@@ -152,12 +170,12 @@ func _offer(a, p: Dictionary, id: int, card: Rect2):
 	var fill := Color("40504a") if down else Color("28454a") if hover else Color("19343c")
 	a.draw_rect(ui.box(card), fill)
 	var unlock: bool = a.game.upgrade(a.me, id)
-	var auto := ""
-	var time: int = a.game.s.next - a.game.s.t
 	if p.auto == id:
-		auto = L.t("hud.auto_pick") + a.fmt(time)
+		# Match the single countdown on the hand button.
+		var tint: Color = a.RED if a.game.s.next - a.game.s.t <= 7 else a.GOLD
+		a.draw_rect(ui.box(card.grow(-1.)), tint, false, 1.5 * ui.scale)
 	var art := Rect2(card.position + Vector2(12, 0), Vector2(170, 108) if unlock else Vector2(208, 176))
-	_picture(a, id, art, auto, a.RED if time <= 7 else a.GOLD, p.auto == id)
+	_picture(a, id, art)
 	var x := art.end.x + 12
 	var w := card.end.x - x - 12
 	var y := card.position.y + (0 if unlock else 15)
@@ -194,7 +212,7 @@ func collection(a):
 	var groups := _sets(p)
 	var count := groups.size()
 	page = clampi(page, 0, maxi(0, count - 1))
-	var b := ui.side(a, L.t("deal.library") + " (%d)" % Deck.CARDS.size(), WIDTH, HEIGHT)
+	var b := _sheet(a, L.t("deal.library") + " (%d)" % Deck.CARDS.size())
 	var x := b.position.x + MARGIN
 	var y := b.position.y
 	if p.hand:

@@ -349,9 +349,10 @@ func _front(sea, face: Image, home: bool, b: int) -> ImageTexture:
 		var blank := Image.create(obstacle.get_width(), obstacle.get_height(), false, Image.FORMAT_RGBA8)
 		img.blit_rect_mask(blank, obstacle, Rect2i(Vector2i.ZERO, obstacle.get_size()), dst)
 		if b == 1:
-			# Rotating blades must remain in front at every angle.
-			for y in range(-12, 13):
-				var half := ceili(sqrt(144 - y * y))
+			# Clear the full 27-pixel rotor, including its rounded tip pixels.
+			var radius := 13.5
+			for y in range(-13, 14):
+				var half := floori(sqrt(radius * radius - y * y))
 				img.fill_rect(Rect2i(at.x - half, at.y - 17 + y, 2 * half + 1, 1), Color.TRANSPARENT)
 	return ImageTexture.create_from_image(img) if not img.is_invisible() else null
 

@@ -24,7 +24,7 @@
   "city_trade.replace": "Заменит выбор жителей «%s» (%s).",
   "city_trade.residents": "Выбор жителей     %s    %s",
   "city_trade.supply_rule": "Производство требует связи со столицей.",
-  "city_trade.title": "Специализация города",
+  "city_trade.title": "Специализация",
   "city_trade.upgrade": "Усилить",
   "city_trade.wood": "+%d дерева за %d с",
   "keys.action.build1": "Город • земледелие",

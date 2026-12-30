@@ -8,7 +8,10 @@ const SONGS := {
 	"night": preload("res://audio/tide_night.ogg"),
 	"march": preload("res://audio/tide_march.ogg")
 }
-const TRIM := {"coast": 8., "night": -2., "march": 9.}
+# Measured source levels are -32.1, -21.2 and -33.3 LUFS respectively.
+const TRIM := {"coast": 5., "night": -6., "march": 5.7}
+const REST := 480.
+const SHORT_REST := 180.
 const CUES := {
 	"tap": -7., "back": -3., "coin": -6., "deal": -1.,
 	"wood": -11., "bell": -4., "signal": -1., "paper": -10.,
@@ -24,11 +27,13 @@ var _town_tick := -1
 var _town_game := -1
 var _heard_goods := 0.
 var last_track := ""
-var next_music := 0.
+var _last_end := {}
+var _rest_started := -INF
+var _break := 0.
+var _active := false
+var _score_rng := RandomNumberGenerator.new()
 var next_place := 0.
 var duck_to := 0.
-var played_title := false
-var was_running := false
 var ambience: AudioStreamPlayer
 
 
@@ -126,12 +131,32 @@ func button(app, key: String):
 	cue(app, "back" if key in ["close", "esc", "plan_cancel", "claim_cancel"] else "tap")
 
 
+# The menu, solos and network games share a listening history. Changing
+# screens or speeding up the simulation must never advance the soundtrack.
+func _piece(app) -> String:
+	if not app.running:
+		if last_track or app.page != "title":
+			return ""
+		return "coast" if _score_rng.randf() < .5 else "night"
+	if app.paused or app.page:
+		return ""
+	var sparse: bool = app.options.spaced_music
+	var wait := _break if sparse else _break * .33
+	if app.time - _rest_started < wait:
+		return ""
+	var rest := REST if sparse else SHORT_REST
+	var alarm: bool = app.last_attack >= 0 or (app.battle_until > 0. and app.time < app.battle_until + 16.)
+	if alarm and app.time - _last_end.get("march", -INF) >= rest:
+		return "march"
+	var hour := fposmod(app.now(), DAY.CYCLE)
+	var theme := "night" if hour >= 70. and hour < 125. else "coast"
+	if app.time - _last_end.get(theme, -INF) < rest:
+		return ""
+	return theme
+
+
 func _song(app, dt: float):
 	var hear: bool = _listen(app, "music") and app.page != "watch"
-	if was_running != app.running:
-		was_running = app.running
-		played_title = false
-		next_music = app.time + (2. if was_running else 0.)
 	if music.playing or music.stream_paused:
 		music.stream_paused = not hear
 		if not hear:
@@ -144,26 +169,23 @@ func _song(app, dt: float):
 			target -= 3.
 		music.volume_db = move_toward(music.volume_db, target, dt * 29.)
 		return
-	if not hear or app.time < next_music:
+	# Count from actual playback end. A mute or a visit to the spectator
+	# screen can pause a piece for much longer than its nominal duration.
+	if _active:
+		_active = false
+		_last_end[last_track] = app.time
+		_rest_started = app.time
+		_break = _score_rng.randf_range(75., 115.)
+	if not hear:
 		return
-	var track := "coast"
-	if app.running:
-		var hour := fposmod(app.now(), DAY.CYCLE)
-		if last_track != "march" and (app.last_attack >= 0 or app.time < app.battle_until + 16. and app.battle_until > 0.):
-			track = "march"
-		elif hour >= 70. and hour < 125.:
-			track = "night"
-		if track == last_track and app.time < next_music + 18.:
-			return
-	else:
-		if played_title:
-			return
-		played_title = true
+	var track := _piece(app)
+	if not track:
+		return
 	last_track = track
 	music.stream = SONGS[track]
 	music.volume_db = app.gain("music") + TRIM[track] - 8.
 	music.play()
-	next_music = app.time + music.stream.get_length() + 13.
+	_active = true
 
 
 func _place(app, dt: float):

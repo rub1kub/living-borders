@@ -4,18 +4,15 @@ extends RefCounted
 const L = preload("res://i18n/catalog.gd")
 const Works = preload("res://works.gd")
 const QUICK := [0, Works.MILL, Works.STORE, Works.FORT, Works.SHIPYARD]
-const GROUPS := [
-	[0, Works.MILL, Works.GRANARY, Works.STORE],
-	[Works.MINE, Works.MARKET, Works.HARBOR, Works.ACADEMY],
-	[Works.FORT, Works.BARRACKS, Works.BATTERY, Works.SHIPYARD]
+const MORE := [
+	[Works.BARRACKS, Works.BATTERY, Works.ACADEMY],
+	[Works.GRANARY, Works.MINE, Works.MARKET, Works.HARBOR]
 ]
-const HEADINGS := ["plan.growth", "plan.prosperity", "plan.security"]
 const INFO := [
 	"plot.tip", "works.mill", "works.tip_store", "works.defence", "works.tip_shipyard",
 	"works.tip_mine", "works.tip_market", "works.tip_barracks", "works.tip_battery",
 	"works.tip_academy", "works.tip_harbor", "works.tip_granary"
 ]
-var _panel := preload("res://ui/dialog_layout.gd").new()
 
 
 static func key(k: int) -> String:
@@ -85,7 +82,7 @@ static func _cost(app, k: int, x: float, y: float, ratio: float):
 		price(app, x + (52 if wood >= 10 else 42) * ratio, y, "gold", Works.GOLD[k], stock.gold, ratio)
 
 
-func _tile(app, k: int, tile: Rect2, ratio: float, full: bool) -> bool:
+func _tile(app, k: int, tile: Rect2, ratio: float, extra := false):
 	var button := key(k)
 	var over: bool = app.target(tile, button) or app.hotkeys.focused(button)
 	var selected: bool = app.builder.active and app.builder.kind == k
@@ -94,11 +91,7 @@ func _tile(app, k: int, tile: Rect2, ratio: float, full: bool) -> bool:
 	var ink: Color = app.GOLD if selected or over else app.BONE
 	var x := tile.position.x
 	var y := tile.get_center().y
-	if full:
-		_sprite(app, k, Vector2(x + 36 * ratio, y), 46 * ratio)
-		app.text_at(x + 71 * ratio, y - 5 * ratio, title(k), 19 * ratio, ink, app.bold, 0, tile.size.x - 82 * ratio)
-		_cost(app, k, x + 71 * ratio, y + 14 * ratio, ratio)
-	elif app.options.compact:
+	if app.options.compact and not extra:
 		var span := minf(40. * ratio, tile.size.x * .3)
 		_sprite(app, k, Vector2(x + span * .5 + 3., y), span)
 		app.text_at(x + span + 6., y + 6 * ratio, title(k), 17 * ratio, ink, app.bold, 0, tile.size.x - span - 10.)
@@ -109,7 +102,6 @@ func _tile(app, k: int, tile: Rect2, ratio: float, full: bool) -> bool:
 		app.center(mid, y - 7 * ratio, title(k), 17 * ratio, ink, app.bold, tile.size.x - 8.)
 		_sprite(app, k, Vector2(mid - offset, y + 11 * ratio), span)
 		_cost(app, k, mid - offset + span * .6, y + 12 * ratio, ratio)
-	return over
 
 
 func shelf(app):
@@ -121,12 +113,13 @@ func shelf(app):
 	app.target(b, "block")
 	for slot in QUICK.size():
 		var tile := Rect2(b.position + Vector2(4. + step * slot, 3.), Vector2(step, b.size.y - 6.))
-		_tile(app, QUICK[slot], tile, ratio, false)
+		_tile(app, QUICK[slot], tile, ratio)
 	var all := Rect2(b.end.x - end - 5., b.position.y + 5., end, b.size.y - 10.)
 	var hover: bool = app.target(all, "plan_page")
-	var active: bool = app.builder.active and app.builder.kind not in QUICK
+	var opened: bool = app.popup == "plans"
+	var active: bool = opened or (app.builder.active and app.builder.kind not in QUICK)
 	app.panel(all, Color("344441" if hover or active else "1f3438"), app.GOLD if hover or active else app.LINE, 4, false)
-	app.center(all.get_center().x, all.get_center().y + 6 * ratio, L.t("plan.all") % INFO.size(), 18 * ratio, app.GOLD, app.bold, end - 8.)
+	app.center(all.get_center().x, all.get_center().y + 6 * ratio, L.t("plan.fold") if opened else L.t("plan.more") % (INFO.size() - QUICK.size()), 18 * ratio, app.GOLD, app.bold, end - 8.)
 
 
 func _info(app, k: int, b: Rect2, ratio: float):
@@ -156,7 +149,8 @@ func help(app):
 	if app.pressed or app.drag or app.net.comms.opened or app.hidden_hud:
 		return
 	var hovered: String = app.hit(app.pointer)
-	for k in QUICK:
+	var opened: bool = app.popup == "plans"
+	for k in range(INFO.size()) if opened else QUICK:
 		var button := key(k)
 		if not app.hotkeys.focused(button) and button != hovered:
 			continue
@@ -168,7 +162,9 @@ func help(app):
 				center = entry[0].get_center().x
 				break
 		var top := rect(app).position.y
-		if app.selected >= 0:
+		if opened:
+			top = expanded(app).position.y
+		elif app.selected >= 0:
 			top = app.inspector.top(app)
 		elif app.builder.active or app.builder.picked >= 0:
 			top -= 112 * ratio
@@ -179,26 +175,26 @@ func help(app):
 		return
 
 
+# Open upward from the same button. No second copy of the quick tools,
+# and the active blueprint and its position survive toggling the extra rows.
+func expanded(app) -> Rect2:
+	var shelf_rect := rect(app)
+	var row := clampf(45. / _scale(app), 69., 102.)
+	var height := row * MORE.size() + 10.
+	return Rect2(shelf_rect.position - Vector2(0, height + 6.), Vector2(shelf_rect.size.x, height))
+
+
 func catalogue(app):
-	var box: Rect2 = _panel.side(app, L.t("plan.catalogue"), 552., 626.)
-	var current: int = app.builder.kind if app.builder.active else -1
-	var left := box.position.x + 16.
-	var top := box.position.y
-	var ratio: float = _panel.scale
-	for group in GROUPS.size():
-		var y := top + 78. + group * 151.
-		_panel.text_at(left + 6, y, L.t(HEADINGS[group]), 18, app.GOLD, app.bold)
-		for slot in GROUPS[group].size():
-			var x: float = left + (slot % 2) * 261.
-			var line := 61. if slot >= 2 else 0.
-			var tile := Rect2(x, y + 7. + line, 258., 59.)
-			var k: int = GROUPS[group][slot]
-			if _tile(app, k, _panel.box(tile), ratio, true):
-				current = k
-	var footer := Rect2(left, top + 521., box.size.x - 32., 101.)
-	_panel.draw_line(footer.position, Vector2(footer.end.x, footer.position.y), app.LINE)
-	if current >= 0:
-		_info(app, current, _panel.box(footer), ratio)
-	else:
-		var mid := footer.get_center()
-		_panel.center(mid.x, mid.y + 6, L.t("plan.choices"), 18, app.LOW, app.body, footer.size.x)
+	var menu := expanded(app)
+	var ratio := clampf(.72 / _scale(app), 1., 1.54)
+	var row := (menu.size.y - 10.) / MORE.size()
+	app.panel(menu, Color("10232afc"), app.LINE, 7)
+	app.target(menu, "block")
+	for n in MORE.size():
+		var step: float = (menu.size.x - 10.) / MORE[n].size()
+		var y := menu.position.y + 5. + row * n
+		for slot in MORE[n].size():
+			var tile := Rect2(menu.position.x + 5. + step * slot, y, step, row)
+			_tile(app, MORE[n][slot], tile, ratio, true)
+	shelf(app)
+	help(app)

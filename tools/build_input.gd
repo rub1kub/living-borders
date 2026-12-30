@@ -63,6 +63,9 @@ func _shelf_input():
 		controls_fit("Полка %s" % preset[2])
 		await hover_tool("plan_tool_4")
 		await capture_frame("shelf_" + preset[2])
+		var hand := control("cards")
+		var toggle := control("plan_page")
+		var town_button := control("construct")
 		await button("plan_page")
 		check(app.popup == "plans", "Каталог открывается одним нажатием")
 		for tool in Works.NAMES.size():
@@ -75,8 +78,16 @@ func _shelf_input():
 			)
 		controls_fit("Каталог %s" % preset[2])
 		await hover_tool("plan_tool_" + str(Works.MINE))
-		check(control("close").end.x < app.size.x * .49, "Map stays open next to the catalogue")
+		var panel: Rect2 = app.builder.menu.expanded(app)
+		check(hand == control("cards") and toggle == control("plan_page") and town_button == control("construct"),
+			"The toggle and quick tools stay exactly where they were")
+		check(panel.end.y == app.builder.menu.rect(app).position.y - 6.
+			and panel.position.x < toggle.position.x and panel.end.x >= toggle.end.x,
+			"The extra buildings open directly above the shelf")
 		await capture_frame("catalogue_" + preset[2])
+		await click(toggle.get_center())
+		check(not app.popup and not app.builder.active, "Same click closes the extra options")
+		await click(toggle.get_center())
 		await key(KEY_ESCAPE)
 		check(not app.popup and not app.builder.active, "Закрытие каталога без смены инструмента")
 		for slot in 5:
@@ -825,13 +836,7 @@ func _overview_plan():
 
 
 func run():
-	# The renderer opens its shader cache at startup. Keep its original path
-	# when the caller has already supplied a clean temporary profile.
-	var temp := OS.get_environment("TEMP").replace("\\", "/").trim_suffix("/")
-	var prefs := ProjectSettings.globalize_path("user://interface.cfg")
-	if not temp.is_empty() and prefs.begins_with(temp + "/") and not FileAccess.file_exists(prefs):
-		profile = prefs.get_base_dir()
-	elif not isolate_profile():
+	if not isolate_profile():
 		quit(1)
 		return
 	if DisplayServer.get_name() != "headless":
@@ -841,6 +846,9 @@ func run():
 	root.add_child(app)
 	await frame()
 	if DisplayServer.get_name() != "headless":
+		# Wait for the window manager to deliver its initial resize and focus events.
+		await RenderingServer.frame_post_draw
+		await frame()
 		check(root.size == Vector2i(960, 540), "Окно минимального размера")
 	if not await start_classic():
 		return finish()

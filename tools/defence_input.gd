@@ -866,13 +866,7 @@ func defeat():
 
 
 func run():
-	# When the runner has redirected user data to a clean temp folder, leave
-	# the project name intact so Godot can reuse its startup shader cache.
-	var temp := OS.get_environment("TEMP").replace("\\", "/").trim_suffix("/")
-	var prefs := ProjectSettings.globalize_path("user://interface.cfg")
-	if not temp.is_empty() and prefs.begins_with(temp + "/") and not FileAccess.file_exists(prefs):
-		profile = prefs.get_base_dir()
-	elif not isolate_profile():
+	if not isolate_profile():
 		quit(1)
 		return
 	root.size = Vector2i(1440, 840)

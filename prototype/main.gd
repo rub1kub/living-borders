@@ -125,6 +125,7 @@ const DEFAULTS = {
 	"effects": 65,
 	"ambience": 32,
 	"music": 25,
+	"spaced_music": true,
 	"mic": false,
 	"discord": true,
 	"voice": 70,
@@ -515,6 +516,7 @@ func _process(dt):
 			frac = minf(.99, frac + dt)
 	sea.sync_plots(game)
 	observe()
+	march.validate(self)
 	deliveries.update(self, dt)
 	builder.refresh(self)
 	if page == "watch" or (page == "" and game.s.winner < 0 and not net.comms.opened):
@@ -849,6 +851,8 @@ func _draw():
 		hud()
 		if march.source >= 0:
 			march.draw(self)
+		elif march.choosing:
+			march.choices(self)
 		elif popup == "plans":
 			builder.menu.catalogue(self)
 		elif popup == "layers":
@@ -899,7 +903,7 @@ func _draw():
 			hint(L.t("hud.hold_lmb_and_circle_land_along"))
 		if popup == "" and not spectating and march.source < 0:
 			warnings()
-			if not quote and not sketching and builder.source < 0:
+			if not quote and not sketching and not march.choosing and builder.source < 0:
 				builder.menu.help(self)
 		net.comms.draw(self)
 		mic.draw(self)
@@ -1062,32 +1066,30 @@ func hud():
 		if j == 2:
 			for v in [-6, 0, 6]:
 				draw_rect(Rect2(a.x - 10, a.y + v - 1, 20, 2), tint)
-	if popup == "plans":
-		return
 	var have = p.hand.size() > 0
 	var small_hand: bool = not have and options.compact
 	var cue_width := clampf((113. if small_hand else 129.) / maxf(.34, get_viewport_transform().get_scale().x), 184. if small_hand else 234., 285.)
-	var cb := Rect2(22, y - 76, cue_width, 53) if small_hand else Rect2(22, y - 87, cue_width, 64)
-	var oncard = false
-	if popup != "draft":
-		oncard = target(cb, "cards")
-		var fresh: bool = have and time - draw_time < 5.
-		var urgent: bool = have and s.next - s.t <= 7
-		if fresh:
-			var ring := minf(1., (time - draw_time) / 1.6)
-			stroke(cb.grow(1 + 6 * ring), Color(GOLD, .75 * (1. - ring)), 8., 2.)
-		panel(cb, Color("482e21") if urgent else Color("3f3521") if have else INK, RED if urgent else GOLD if have or oncard else LINE)
-		if small_hand:
-			icon("cards", 50, y - 50, 33)
-			text_at(76, y - 44, L.t("hud.next_draw") + fmt(s.next - s.t), 17, BONE, bold, 0, cb.size.x - 65)
-		else:
-			icon("cards", 57, y - 55, 42)
-			text_at(87, y - 57, L.t("deal.open") if fresh else L.t("hud.pick_a_card") if have else L.t("hud.cards"),
-				18, GOLD if have else BONE, bold, 0, cb.size.x - 75)
-			text_at(87, y - 35, (L.t("hud.auto_pick") if have else L.t("hud.next_draw")) + fmt(s.next - s.t),
-				16, RED if urgent else BONE if have else LOW, body, 0, cb.size.x - 75)
-	if popup == "draft":
-		return
+	var shelf: Rect2 = builder.menu.rect(self)
+	var height := maxf(53. if small_hand else 64., shelf.size.y)
+	var cb := Rect2(22, y - height - 22, cue_width, height)
+	var center_y := cb.get_center().y
+	almanac.anchor = cb
+	var oncard = target(cb, "cards")
+	var fresh: bool = have and popup not in ["draft", "book"] and time - draw_time < 5.
+	var urgent: bool = have and s.next - s.t <= 7
+	if fresh:
+		var ring := minf(1., (time - draw_time) / 1.6)
+		stroke(cb.grow(1 + 6 * ring), Color(GOLD, .75 * (1. - ring)), 8., 2.)
+	panel(cb, Color("482e21") if urgent else Color("3f3521") if have else INK, RED if urgent else GOLD if have or oncard else LINE)
+	if small_hand:
+		icon("cards", 50, center_y, 33)
+		text_at(76, center_y + 6, L.t("hud.next_draw") + fmt(s.next - s.t), 17, BONE, bold, 0, cb.size.x - 65)
+	else:
+		icon("cards", 57, center_y, 42)
+		text_at(87, center_y - 2, L.t("deal.open") if fresh else L.t("hud.pick_a_card") if have else L.t("hud.cards"),
+			18, GOLD if have else BONE, bold, 0, cb.size.x - 75)
+		text_at(87, center_y + 20, (L.t("hud.auto_pick") if have else L.t("hud.next_draw")) + fmt(s.next - s.t),
+			16, RED if urgent else BONE if have else LOW, body, 0, cb.size.x - 75)
 	var r = Rect2(size.x - 307, y - 76, 284, 53)
 	target(r, "block")
 	panel(r)
@@ -1103,7 +1105,8 @@ func hud():
 			center(px, y - 43, indicator, 16, GOLD if over_btn else BONE, bold, 52)
 		else:
 			center(px, y - 42, "−" if j == 1 else "+", 28, GOLD if over_btn else BONE, bold)
-	if popup == "" and not quote and not sketching and not builder.active:
+	var room_for_shelf: bool = popup in ["draft", "book"] and shelf.position.x >= cb.end.x
+	if (not popup or room_for_shelf) and not quote and not sketching and not builder.active and builder.source < 0:
 		builder.menu.shelf(self)
 	if paused and (not notice or time >= until):
 		center(rx + 141, 106, L.t("hud.paused"), 22, GOLD, head, 261, 5)
@@ -1337,12 +1340,15 @@ func zoom_to(pos: Vector2):
 	sea.change()
 
 
-func look_at_site(i):
+func look_at_site(i, origin := -1):
 	march_origin = -1
+	if origin >= 0 and origin < game.positions.size() and game.s.who[origin] == me and origin != Game.BEACON \
+			and game.s.has("wars") and game.s.who[i] != me:
+		march_origin = origin
 	war_prompt = -1
 	inspector.reset()
 	builder.picked = -1
-	assault_extra = game.suggest_attack(me, i)
+	assault_extra = game.suggest_attack(me, i, 2, -1, march_origin)
 	combat.shown = PackedInt64Array()
 
 	selected = i
@@ -1436,8 +1442,8 @@ func tap(key, p):
 	var s = game.s
 	var player = s.f[me]
 	# Choosing a view does not spend or abandon an outstanding order.
-	if key == "layers" and popup in ["", "layers"]:
-		popup = "" if popup else "layers"
+	if key == "layers" and popup in ["", "layers", "draft", "book", "plans"]:
+		popup = "" if popup == "layers" else "layers"
 		return
 	if popup == "layers":
 		if key == "weather":
@@ -1470,6 +1476,8 @@ func tap(key, p):
 		war_prompt = -1
 		if key in ["war_back", "esc"]:
 			return
+	if march.handle(self, key, p):
+		return
 	if inspector.handle(self, key):
 		return
 	if builder.handle(self, key, p):
@@ -1652,7 +1660,7 @@ func tap(key, p):
 				elif site >= 0 and site == selected and not sea.overview:
 					selected = -1
 				elif site >= 0:
-					look_at_site(site)
+					look_at_site(site, selected)
 				elif selected >= 0:
 					close_panel()
 				else:
@@ -1661,6 +1669,9 @@ func tap(key, p):
 
 # Right drag pans. A tap on neutral ground never opens the system menu.
 func context_at(p: Vector2):
+	if march.choosing:
+		march.reset()
+		return
 	war_prompt = -1
 	if page != "" or hidden_hud or spectating:
 		return
@@ -1685,7 +1696,8 @@ func context_at(p: Vector2):
 
 
 func start_input(p, button = 0):
-	march.reset()
+	if not march.choosing:
+		march.reset()
 	if page == "profile" and profile.press(p, button):
 		pan_button = button
 		pressed = false
@@ -1717,6 +1729,7 @@ func move_input(p):
 				page == ""
 				and not hidden_hud
 				and pan_button == 0
+				and not march.choosing
 				and not builder.active
 				and moving < 0
 				and game.alive(me)

@@ -71,6 +71,10 @@ func run():
 	check(not app.options.floaters and persisted(), "Всплывающие доходы можно отключить")
 	await button("settings_audio")
 	controls_fit("Звук")
+	check(app.options.spaced_music, "Длинные паузы по умолчанию")
+	await button("toggle_spaced_music")
+	check(not app.options.spaced_music and persisted(), "Частота музыки сохраняется")
+	await capture_frame("spaced_music")
 	await button("toggle_sound")
 	check(not app.options.sound and persisted(), "Общее отключение звука")
 	for k in ["volume", "effects", "music", "ambience"]:

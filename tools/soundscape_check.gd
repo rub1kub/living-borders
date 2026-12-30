@@ -97,7 +97,8 @@ func title():
 	app._process(.1)
 	check(mix.music.playing, "Главная сцена запускает микшер")
 	step(.5)
-	await song("coast")
+	check(mix.last_track in ["night", "coast"], "В меню спокойная музыка")
+	await song(mix.last_track)
 	app.open_menu("watch")
 	step(.1)
 	check(mix.music.stream_paused, "Наблюдение приостанавливает музыку заголовка")
@@ -404,6 +405,49 @@ func alerts():
 	return true
 
 
+func pacing():
+	app.running = true
+	app.net.mode = app.net.SOLO
+	app.close_menu()
+	app.paused = false
+	app.last_attack = -1
+	app.battle_until = 0.
+	app.set_option("music", app.DEFAULTS.music)
+	# Get past any earlier scene irrespective of the randomly chosen intro.
+	step(mix.REST + 120.)
+	if not mix.music.playing:
+		step(mix.REST + 120.)
+	var heard: String = mix.last_track
+	check(mix.music.playing, "Карта получает музыку после паузы")
+	app.set_option("music", 0)
+	step(mix.REST + 60.)
+	check(mix.music.stream_paused and mix.last_track == heard, "Без звука композиция ждёт")
+	app.set_option("music", app.DEFAULTS.music)
+	step(.1)
+	check(not mix.music.stream_paused and mix.last_track == heard, "Возвращаемся к тому же фрагменту")
+	mix.music.stop()
+	step(.1)
+	app.running = false
+	app.open_menu("title")
+	step(2.)
+	check(not mix.music.playing, "Возврат в меню не начинает музыку заново")
+	app.running = true
+	app.close_menu()
+	app.paused = false
+	app.game.s.t = 90 if heard == "night" else 10
+	step(71.)
+	check(not mix.music.playing, "До 75 секунд звучит сам мир")
+	step(330.)
+	check(not mix.music.playing, "Раннего повтора нет и через 400 секунд")
+	app.set_option("spaced_music", false)
+	step(.1)
+	check(mix.music.playing, "Укороченные паузы применяются во время игры")
+	app.set_option("spaced_music", true)
+	mix.music.stop()
+	step(.1)
+	return true
+
+
 func matches():
 	# Recreate the local view of three matches without starting a transport.
 	for mode in [app.net.SOLO, app.net.HOST, app.net.CLIENT]:
@@ -416,9 +460,12 @@ func matches():
 		app.me = int(mode == app.net.CLIENT)
 		app.close_menu()
 		app.game.s.t = 90 if mode == app.net.HOST else 10
+		app.paused = false
+		app.last_attack = -1
+		app.battle_until = 0.
 		app.sea.detail = .17
 		step(.1)
-		step(21.)
+		step(mix.REST + 1.)
 		if mode == app.net.CLIENT:
 			app.set_option("effects", 0)
 			attack()
@@ -579,7 +626,7 @@ func run():
 	meter.buffer_length = 1.
 	var slot := AudioServer.get_bus_effect_count(0)
 	AudioServer.add_bus_effect(0, meter)
-	for probe in [title, camera, orders, volleys, arrivals, alerts, matches, overlap, silence]:
+	for probe in [title, camera, orders, volleys, arrivals, alerts, pacing, matches, overlap, silence]:
 		if not await probe.call():
 			check(false, "Не завершён сценарий " + str(probe))
 			break

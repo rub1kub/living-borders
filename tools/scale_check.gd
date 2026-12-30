@@ -52,11 +52,27 @@ class Sample extends "res://sea.gd":
 				parish.img(self, "villager0_0", p + Vector2(24, 0), side == 1)
 				sprite("person0", p + Vector2(48, 0), Color.WHITE, side == 1)
 				parish.img(self, "villager2_0", p + Vector2(72, 0), side == 1)
+			_mills()
 			return
 		var start := Time.get_ticks_usec() if measuring else 0
 		super._draw()
 		if measuring:
 			costs.append(Time.get_ticks_usec() - start)
+
+	func _mills():
+		var home: int = model.capital(0)
+		var town: int = model.adj[home][0]
+		structures._prepare(self)
+		for step in 2:
+			detail = .72 if step == 0 else 3.5
+			clock = float(step)
+			for column in 3:
+				# Same world origin keeps all three mills at the same phase.
+				draw_set_transform(Vector2(96 + 100 * column, 140 + 80 * step), 0, Vector2.ONE)
+				if column == 2:
+					structures._draw_work(self, Game.Works.MILL, Vector2.ZERO, 0, Vector2.INF, clock, 1., 0., false)
+				else:
+					building(home if column == 0 else town, 0, Vector2(-31 if column == 0 else -17, -2))
 
 
 func now() -> float:
@@ -111,6 +127,7 @@ func _run():
 		check(DirAccess.make_dir_recursive_absolute(folder) == OK, "Output directory")
 	var center: Vector2 = sea.sites[home]
 	await _shot("bay", center, 1.)
+	check(sea.structures._rotors.size() == sea.structures.ROTOR_STEPS, "Town mill uses the moving sails")
 	await _shot("capital", center, 3.6)
 	await _shot("deliveries", center - Vector2(40, -12), 3.3)
 	await _shot("meadow", Vector2(584, 156), 4.8)
@@ -292,11 +309,23 @@ func _pixels():
 	sea.visible_world = Rect2(0, 0, 240, 80)
 	sea._tiles = sea._tiles.duplicate()
 	sea._tiles.fill(1)
+	game.s.build[game.adj[game.capital(0)][0]] = Game.Works.MILL
 	sea.probe = true
 	sea.queue_redraw()
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var img := vp.get_texture().get_image()
+	# Outside the tower and above its shadow, the right-hand sweep must match one rotor.
+	# A fixed diagonal under the turning sails leaves pixels in the empty corners.
+	for step in 2:
+		var rotor: Image = sea.structures._rotors[step * sea.structures.ROTOR_STEPS / 2].get_image()
+		var right := Rect2i(22, 0, 5, 26)
+		var expected := rotor.get_region(right).get_data()
+		for column in 3:
+			var foot := Vector2i(96 + 100 * column, 140 + 80 * step)
+			var corner := foot - Vector2i(13, 30) + right.position
+			check(img.get_region(Rect2i(corner, right.size)).get_data() == expected,
+				"Single rotor on mill %d, step %d" % [column, step])
 	var src: Image = sea.sprites.cart.get_image()
 	for side in 2:
 		var foot := Vector2i(32 + 96 * side, 28)

@@ -3,6 +3,8 @@ extends RefCounted
 ## for border strokes. As with buttons, only the last displayed offer can be paid.
 const L = preload("res://i18n/catalog.gd")
 const Game = preload("res://game.gd")
+var choosing := false
+var _base := -1
 var source := -1
 var target := -1
 var _option := 0
@@ -12,9 +14,168 @@ var _owner := -1
 
 
 func reset():
+	choosing = false
+	_base = -1
 	source = -1
 	target = -1
 	_shown = PackedInt64Array()
+
+
+func _available(a, town: int) -> bool:
+	var g = a.game
+	return (
+		a.running and not a.page and not a.popup and not a.hidden_hud and not a.spectating
+		and not a.builder.active and not a.quote and g.alive(a.me) and g.s.winner < 0
+		and town >= 0 and town < g.positions.size() and town != Game.BEACON
+		and g.s.who[town] == a.me and g._network(a.me).linked[town]
+		and g.job_at(town).get("kind", -1) not in [Game.MOVE, Game.ATTACK]
+	)
+
+
+func validate(a):
+	if choosing and (a.selected != _base or not _available(a, _base) or a.game.positions[_base] != _origin):
+		reset()
+
+
+# Picking a destination is an inspection. Only the regular order button spends
+# supplies, and declaring war remains a separate, confirmed action.
+func _neighbours(a) -> PackedInt32Array:
+	var g = a.game
+	var result := PackedInt32Array()
+	for site in g.adj[_base]:
+		var owner: int = g.s.who[site]
+		if g.job_at(site) or (site == Game.BEACON and (not g.s.beacon or g.s.t < g.open_at)):
+			continue
+		if (owner >= 0 and not g.peace(a.me, owner)) or (owner < 0 and site == Game.BEACON):
+			result.append(site)
+	return result
+
+
+func _frame(a):
+	var sea = a.sea
+	var bounds := Rect2(_origin, Vector2.ZERO)
+	for site in _neighbours(a):
+		bounds = bounds.expand(a.game.positions[site])
+	var available: Vector2 = Vector2(a.size.x - 126., a.builder.shelf_top(a) - 270.)
+	var fit: float = minf(available.x / maxf(bounds.size.x, 1.), available.y / maxf(bounds.size.y, 1.))
+	var room := Rect2(Vector2(63., 128.), available)
+	if room.has_point(sea.screen(bounds.position)) and room.has_point(sea.screen(bounds.end)):
+		return
+	if fit < sea.factor:
+		sea.zoom = maxf(1., sea.zoom * fit / sea.factor)
+		sea.change()
+	sea.focus = bounds.get_center() + (a.size * .5 - room.get_center()) / sea.factor
+	sea.change()
+	a.selected = _base
+
+
+func handle(a, key: String, pos: Vector2) -> bool:
+	if key == "march_choose":
+		if a.popup == "army":
+			var rival: int = a.army._rival(a.game, a.me)
+			var start: int = a.army.march_base(a.game, a.me, rival)
+			if start < 0:
+				a.toast(L.t("battle.recheck"))
+				return true
+			a.builder.close()
+			a.look_at_site(start)
+		if _available(a, a.selected):
+			reset()
+			a.inspector.reset()
+			_base = a.selected
+			_origin = a.game.positions[_base]
+			choosing = true
+			_frame(a)
+		return true
+	if not choosing:
+		return false
+	validate(a)
+	if not choosing:
+		return true
+	if key in ["esc", "close", "march_back"]:
+		reset()
+		return true
+	if key in ["minus", "plus", "pause", "speed"]:
+		return false
+	if key == "march_find":
+		var goal: int = a.army._rival(a.game, a.me)
+		reset()
+		if goal >= 0:
+			a.look_at_site(goal)
+			if a.game.route(a.me, goal) < 0:
+				a.inspector.approach(a)
+		return true
+	if key:
+		reset()
+		return false
+	var site: int = a.site_at(pos)
+	var targets := _neighbours(a)
+	# Taps on the visible ring count even at overview scale.
+	if site not in targets and site != _base:
+		for other in targets:
+			if _marker(a, other).distance_to(pos) <= _radius(a, other) + 3.:
+				site = other
+				break
+	if site == _base:
+		reset()
+	elif site in targets:
+		var start := _base
+		reset()
+		a.look_at_site(site, start)
+	else:
+		a.toast(L.t("war.pick_neighbour" if site < 0 else "war.no_link"))
+	return true
+
+
+func _marker(a, town: int) -> Vector2:
+	return a.sea.screen(a.game.positions[town]) - Vector2(0, minf(8. * a.sea.factor, 22.))
+
+
+func _radius(a, town: int) -> float:
+	var r := clampf(24. * a.sea.factor, 19. * _ratio(a), 56. * _ratio(a))
+	return minf(r, _marker(a, _base).distance_to(_marker(a, town)) * .34)
+
+
+func _ratio(a) -> float:
+	return clampf(.72 / maxf(.38, a.get_viewport_transform().y.y), 1., 1.6)
+
+
+func choices(a):
+	var g = a.game
+	var targets := _neighbours(a)
+	var from := _marker(a, _base)
+	var ratio := _ratio(a)
+	for site in targets:
+		var to := _marker(a, site)
+		var tone: Color = a.GOLD if g.can_march(a.me, site) else a.BONE
+		var r := _radius(a, site)
+		var delta := from.direction_to(to)
+		var tip := to - delta * (r + 4. * ratio)
+		var start := from + delta * r
+		for pass_id in 2:
+			var ink: Color = a.DARK if not pass_id else tone
+			var weight := (4. if not pass_id else 2.) * ratio
+			a.draw_arc(to, r, 0., TAU, 44, ink, weight, true)
+			if tip.distance_to(start) > 15. * ratio:
+				a.draw_line(start, tip, ink, weight, true)
+				for side in [-1., 1.]:
+					var end: Vector2 = tip + (delta.orthogonal() * side * 5. - delta * 10.) * ratio
+					a.draw_line(tip, end, ink, weight, true)
+	var w := minf(a.size.x - 44., (648. if targets.is_empty() else 555.) * ratio)
+	var box := Rect2((a.size.x - w) * .5, a.builder.shelf_top(a) - 79. * ratio - 6., w, 79. * ratio)
+	a.target(box, "block")
+	a.panel(box, a.INK, a.LINE, 6)
+	var x := box.position.x + 18. * ratio
+	var y := box.position.y
+	var edge := box.end.x - 124. * ratio
+	a.btn(Rect2(edge, y + 17. * ratio, 111. * ratio, 45. * ratio), "march_back", L.t("envoy.cancel"), false, 17 * ratio)
+	if targets.is_empty() and a.army._rival(g, a.me) >= 0:
+		edge -= 152. * ratio
+		a.btn(Rect2(edge, y + 17. * ratio, 142. * ratio, 45. * ratio), "march_find", L.t("war.find_front"), true, 17 * ratio)
+	var units: String = L.t("war.from_town") % [g.title(_base), g.s.f[a.me].u]
+	a.text_at(x, y + 30. * ratio, units, 20 * ratio, a.GOLD, a.bold, 0, edge - x - 8.)
+	a.text_at(x, y + 58. * ratio, L.t("war.no_neighbour" if targets.is_empty() else "war.pick_neighbour"),
+		18 * ratio, a.BONE, a.body, 0, edge - x - 8.)
 
 
 func begin(app, pos: Vector2):
@@ -204,7 +365,4 @@ func release(a, pos: Vector2):
 		a.toast(L.t("battle.recheck"))
 	# With no declaration, a stale preview or a blocked route, open the
 	# actual town. This can never start a war or charge an unseen price.
-	a.look_at_site(site)
-	if start in g.adj[site] and g._network(a.me).linked[start] and g.s.has("wars"):
-		a.march_origin = start
-		a.assault_extra = g.suggest_attack(a.me, site, 2, -1, start)
+	a.look_at_site(site, start)
