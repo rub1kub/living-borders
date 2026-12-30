@@ -68,7 +68,7 @@
   "envoy.war": "Война",
   "envoy.attacked": "Война. Нас атакуют",
   "envoy.attacking": "Война. Мы наступаем",
-  "envoy.protected": "Война доступна с 00:50",
+  "envoy.protected": "Война доступна с %s",
   "envoy.declare": "Объявить войну",
   "envoy.war_question": "Объявить войну?",
   "envoy.war_effect": "Обе страны смогут нападать друг на друга.",

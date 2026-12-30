@@ -160,8 +160,14 @@ class Climate:
 class Pane:
 	var marks := []
 	var detail := 2.8
+	var overview := false
+	var classic := true
+	var world_size := Vector2(1440, 840)
 	var day := {"season_view": Climate.new(), "cloud": "cloud", "mist": "mist", "channels": [Vector2(95, 80)]}
 	var wild := {"ripples": [Vector2(178, 110)], "ponds": [[417, 97]]}
+
+	func _water(p: Vector2i) -> bool:
+		return p.x >= 100
 
 	func region_at(_point):
 		return 0
@@ -202,6 +208,46 @@ func pan():
 				var first := pane.sample(weather, a, common, t)
 				var second := pane.sample(weather, b, common, t)
 				check(first.size() > 25 and first == second, "pan continuity at %s" % t)
+
+
+func impacts():
+	var pane := Pane.new()
+	var weather := Weather.new()
+	var point := Vector2(142, 68)
+	var radius := 0.
+	for age in [.25, .7]:
+		pane.marks.clear()
+		weather._impact(pane, point, age, 1., 1.)
+		var footprint := Rect2(point, Vector2.ZERO)
+		for mark in pane.marks:
+			footprint = footprint.merge(mark[0])
+		check(footprint.size.x > radius and footprint.size.y == 3., "rain ring spreads on water")
+		radius = footprint.size.x
+	pane.marks.clear()
+	weather._impact(pane, point, 1., 1., 1.)
+	weather._impact(pane, Vector2(103, 68), .25, 1., 1.)
+	check(pane.marks.is_empty(), "spent ring and ring over beach culled")
+	weather._impact(pane, Vector2(54, 68), .25, 1., 1.)
+	check(pane.marks.size() == 2 and pane.marks[1][0].position.y < 68, "drop bounces on land")
+	pane.day.season_view.biome = 2
+	for t in [259., 270., 281.]:
+		pane.marks.clear()
+		weather._fall(pane, Rect2(0, 0, 540, 360), t, 700, 1., 1., Seasons.blend(t).w)
+		var settled := 0
+		var rings := 0
+		for mark in pane.marks:
+			var rect: Rect2 = mark[0]
+			# The smallest ring has a two-pixel arc, tinted blue.
+			if rect.size == Vector2(2, 1) and mark[1].r > .9:
+				check(rect.end.x <= 100., "snow only settles on land")
+				settled += 1
+			if rect.position.x >= 100 and rect.size.y == 1 and rect.size.x >= 3:
+				rings += 1
+		check((rings > 0) == (t < 281.) and (settled > 0) == (t > 259.), "seasonal landings at %s" % t)
+	pane.marks.clear()
+	pane.overview = true
+	weather.paint(pane, 270., Seasons.blend(270.), Vector3.ZERO, Vector3.ONE)
+	check(pane.marks.is_empty(), "no weather on overview")
 
 
 func woods():
@@ -262,6 +308,7 @@ func woods():
 func _initialize():
 	woods()
 	pan()
+	impacts()
 	behavior()
 	calendar()
 	var sea := Sea.new()

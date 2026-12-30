@@ -1,4 +1,5 @@
 {
+  "difficulty.schedule": "Мир до %s   ·   Карты каждые %s",
   "difficulty.label": "Сложность",
   "difficulty.easy": "Лёгкая",
   "difficulty.normal": "Обычная",

@@ -1,0 +1,12 @@
+{
+  "match.rules": "Правила",
+  "match.main": "К составу",
+  "match.custom": "Свои правила",
+  "match.draw": "Интервал раздач",
+  "match.draw_hint": "Первая карта в %s, следующая в %s.",
+  "match.peace": "Защита от войны в начале матча",
+  "match.peace_hint": "Объявлять войну можно с %s.",
+  "match.seconds": "%d с",
+  "match.bots": "Сложность ботов",
+  "match.reset": "Сбросить правила"
+}

@@ -68,7 +68,7 @@
   "envoy.war": "At war",
   "envoy.attacked": "At war. Under attack",
   "envoy.attacking": "At war. We are advancing",
-  "envoy.protected": "War available at 00:50",
+  "envoy.protected": "War available at %s",
   "envoy.declare": "Declare war",
   "envoy.war_question": "Declare war?",
   "envoy.war_effect": "Both countries will be free to attack each other.",

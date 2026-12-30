@@ -192,7 +192,7 @@ func act(g, f, i, opt):
 func leader(g) -> int:
 	if g.s.beacon and g.s.t >= g.open_at:
 		return g.s.who[g.BEACON]
-	if g.s.t < 50:
+	if g.s.t < g.peace_until:
 		return -1
 	if g.s.beacon and g.s.t >= g.open_at - 90:
 		var ports := {}

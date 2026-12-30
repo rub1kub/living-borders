@@ -88,6 +88,14 @@ func pure():
 	check(view.read(packet, 4, true) and view.matches(world), "real classic preview")
 	check(not view.read(packet, 3, true), "wrong seat count")
 	check(not view.read(packet, 4, false), "incomplete custom terrain")
+	var settings := {"draw": 150, "peace": 120, "easy": true}
+	check(view.read(packet.merged({"schedule": settings}), 4, true) and view.schedule == settings,
+		"Custom schedule reaches the guest")
+	for bad in [null, 0, [], {}, {"easy": true}, settings.merged({"draw": 75}, true),
+			settings.merged({"peace": 0}, true), settings.merged({"easy": 1}, true),
+			settings.merged({"draw": 150.}, true), settings.merged({"more": 0})]:
+		check(not view.read(packet.merged({"schedule": bad}), 4, true) and view.schedule == settings, "Invalid schedule ignored")
+	check(view.read(packet, 4, true) and view.schedule.is_empty(), "Standard lobby clears earlier rules")
 	packet.points[0] = Vector2.INF
 	check(not view.read(packet, 4, true), "invalid preview point")
 
@@ -146,6 +154,7 @@ func run():
 	first.options = {"color": 2, "flag": flag_pattern(1).hex_encode()}
 	second.options = {"color": 14, "flag": flag_pattern(2).hex_encode()}
 	check(host.game.set_teams(Game.COOP, 3), "co-op setup")
+	check(host.game.configure_match(150, 180, true), "Set a slower game before the host opens admission")
 	if not check(host.net.host(3, 1, LOOPBACK), "bind loopback"):
 		return finish()
 	check(not host.net.remove_guest(1), "host cannot remove self")
@@ -168,6 +177,7 @@ func run():
 		return finish()
 	for p in players:
 		check(p.net.member_flags == [flag_pattern(0), flag_pattern(1), flag_pattern(2)], "flags in lobby")
+		check(p.net.deployment.schedule == {"draw": 150, "peace": 180, "easy": true}, "Same custom timing before launch")
 	check(not second.net.color_available(2) and second.net.color_available(14), "only free or own colours")
 	check(not second.net.set_identity(2, flag_pattern(4)), "no stealing a human colour")
 	check(not host.net.set_identity(-2, flag_pattern(1)), "invalid colour")
@@ -197,6 +207,8 @@ func run():
 		return finish()
 	for p in [host, second]:
 		check(p.net.player_limit == 2 and p.net.bot_count == 2, "empty slot becomes bot")
+		check(p.game.draw_interval == 150 and p.game.peace_until == 180 and p.game.planner.gentle,
+			"Custom rules survive a kick and an early launch")
 		check(p.game.map_data.capitals == [0, 5, 10, 15], "same starting layout")
 		check(p.game.s.names == ["Север", "Юг", "", ""], "nicknames follow occupied seats")
 		check(p.game.s.colors == PackedInt32Array([3, 10, 2, 0]), "colours follow seats, not teams")
@@ -232,5 +244,7 @@ func run():
 		return finish()
 	for p in [host, second]:
 		check(p.game.s.colors == PackedInt32Array([2, 14, 0, 3]), "fast start keeps colours")
+		check(not p.net.deployment.schedule and not p.game.planner.gentle and p.game.draw_interval == 90 and p.game.peace_until == 50,
+			"No rule carryover when immediately starting a default room")
 		check(p.game.s.flags[1] == flag_pattern(2) and p.game.s.names[1] == "Юг", "fast start keeps flag and name")
 	finish()

@@ -474,7 +474,7 @@
   "rules.no_route_to_the_capital": "Нет пути. Подведи свой город ближе.",
   "rules.order_in_progress": "Приказ уже выполняется",
   "rules.outpost": "Застава",
-  "rules.peace_until_00_50": "Мир до 00:50",
+  "rules.peace_until": "Мир до %02d:%02d",
   "rules.siege_or_troops_needed": "Нужна осада или усиление",
   "rules.site_occupied": "Место занято",
   "rules.squads_needed": "Нужно дружин · %d",

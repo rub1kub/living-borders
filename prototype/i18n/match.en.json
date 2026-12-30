@@ -1,0 +1,12 @@
+{
+  "match.rules": "Rules",
+  "match.main": "Match setup",
+  "match.custom": "Custom rules",
+  "match.draw": "Time between hands",
+  "match.draw_hint": "First hand at %s, next hand at %s.",
+  "match.peace": "Opening peace period",
+  "match.peace_hint": "War can be declared from %s.",
+  "match.seconds": "%d s",
+  "match.bots": "Bot difficulty",
+  "match.reset": "Reset rules"
+}

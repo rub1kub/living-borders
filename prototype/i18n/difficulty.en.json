@@ -1,4 +1,5 @@
 {
+  "difficulty.schedule": "Peace until %s   ·   Cards every %s",
   "difficulty.label": "Difficulty",
   "difficulty.easy": "Easy",
   "difficulty.normal": "Normal",

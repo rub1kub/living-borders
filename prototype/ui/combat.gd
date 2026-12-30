@@ -420,7 +420,7 @@ func _declaration(a, d, i: int, f: int, left: float, x: float, top: float):
 			title = L.t("envoy.truce_end") % a.fmt(g.s.truce[id] - g.s.t)
 			hint = L.t("combat.truce_hint")
 		else:
-			title = L.t("rules.peace_until_00_50" if g.s.t < 50 else "rules.unavailable")
+			title = g.peace_notice() if g.s.t < g.peace_until else L.t("rules.unavailable")
 			hint = L.t("combat.truce_hint")
 	d.text_at(x, top + 36, d.fit_name(title, a.bold, 21, 444), 21, a.GOLD, a.bold, 0, 444)
 	d.text_at(x, top + 68, hint, 18, a.RED if prompt else a.BONE, a.body, 0, 476)

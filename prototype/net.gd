@@ -141,7 +141,11 @@ func host(players: int, bots: int, bind_ip: String = "*", relay: MultiplayerPeer
 	beacon = app.game.s.get("beacon", false)
 	team_mode = app.game.s.get("team_mode", 0)
 	_seats = {1: 0}
-	deployment.setup(world.sites, world.capitals, world.scale, world.tiles)
+	var g = app.game
+	var schedule := {}
+	if g.draw_interval != Rules.DEFAULT_INTERVAL or g.peace_until != Rules.DEFAULT_PEACE or g.planner.gentle:
+		schedule = {"draw": g.draw_interval, "peace": g.peace_until, "easy": g.planner.gentle}
+	deployment.setup(world.sites, world.capitals, world.scale, world.tiles, schedule)
 	member_names = PackedStringArray([_local_nick()])
 	var identity := Heraldry.preferences(app.get("options"))
 	member_colors = PackedInt32Array([maxi(0, identity.color)])
@@ -510,6 +514,9 @@ func _loaded(ticket: int, nickname: String):
 
 
 func _deploy():
+	var cfg: Dictionary = deployment.schedule
+	if cfg:
+		app.game.configure_match(cfg.draw, cfg.peace, cfg.easy)
 	Heraldry.apply(app.game, member_colors, member_flags)
 	player_limit = humans
 	bot_count = app.game.seats - humans
@@ -1188,8 +1195,7 @@ func _valid_works(works: Variant, sites: int) -> bool:
 	return true
 
 
-# Preceding protocol-7 hosts have no public battle aftermath.
-static func _valid_wars(wars: Variant, tick: int, seats: int) -> bool:
+static func _valid_wars(wars: Variant, tick: int, seats: int, peace := Rules.DEFAULT_PEACE) -> bool:
 	if not wars is Dictionary or wars.size() > seats * (seats - 1) / 2:
 		return false
 	for pair in wars:
@@ -1199,7 +1205,7 @@ static func _valid_wars(wars: Variant, tick: int, seats: int) -> bool:
 		for index in 2:
 			if not pact[index] is int or pact[index] < 0 or pact[index] >= seats:
 				return false
-		if not pact[2] is int or pact[2] < 50 or pact[2] > tick:
+		if not pact[2] is int or pact[2] < peace or pact[2] > tick:
 			return false
 		if not pair is int or pact[0] == pact[1] or pair != Game.World.edge(pact[0], pact[1]):
 			return false
@@ -1231,7 +1237,7 @@ func _restore_update(state: Dictionary) -> bool:
 		or not state.get("t") is int or state.t < 0
 		or not state.get("who") is Array
 		or state.who.size() != old.who.size()
-		or not _valid_wars(state.get("wars", {}), state.t, app.game.seats)
+		or not _valid_wars(state.get("wars", {}), state.t, app.game.seats, app.game.peace_until)
 		or not _valid_aftermath(state.get("aftermath", []), state.t, old.who.size(), app.game.seats)
 		or not state.get("f") is Array
 		or state.f.size() != app.game.seats

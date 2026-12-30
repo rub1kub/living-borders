@@ -260,7 +260,7 @@ func _overview(jobs: Array, pages: int):
 		_reserve(x, y)
 		y += extra
 	if jobs.is_empty():
-		var label := L.t("army.peace") % (50 - g.s.t) if g.s.t < 50 else L.t("army.quiet")
+		var label := L.t("army.peace") % (g.peace_until - g.s.t) if g.s.t < g.peace_until else L.t("army.quiet")
 		text_at(x + 6, y + 34, label, 18, app.LOW, app.body, 0, INNER - 12)
 	for i in mini(rows, jobs.size() - page * ROWS):
 		_order_row(x, y + i * 56, jobs[page * ROWS + i])

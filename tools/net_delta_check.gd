@@ -56,6 +56,8 @@ static func run(game):
 	assert(not receiver._restore_update(wrong_flag))
 	var war: int = game.edge(0, 1)
 	assert(Link._valid_wars({war: [0, 1, 50]}, 50, game.seats))
+	assert(not Link._valid_wars({war: [0, 1, 50]}, 121, game.seats, 120))
+	assert(Link._valid_wars({war: [0, 1, 120]}, 121, game.seats, 120))
 	for bad in [[0, 1, 51], [1, 1, 50], [0, 2, 50], [0, 1], ["0", 1, 50], [0, -1, 50]]:
 		var invalid := first.duplicate()
 		invalid.wars = {war: bad}

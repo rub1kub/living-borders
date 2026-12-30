@@ -87,6 +87,7 @@ func lobby_ok(amount: int) -> bool:
 			and net.bot_count == bots
 			and net.map_scale == 9
 			and net.map_kind == "wall"
+			and net.deployment.schedule == ({"draw": 150, "peace": 120, "easy": true} if bots else {})
 			and net.map_name == ""
 			and app.me == (0 if hosting else 1)
 			and has_button("begin") == hosting
@@ -138,6 +139,11 @@ func create_room() -> bool:
 	app.room.bind_ip = LOOPBACK
 	if bots > 0:
 		await button("team_2")
+		await button("match_rules")
+		await button("match_draw_150")
+		await button("match_peace_120")
+		await button("match_easy")
+		await capture_frame("timing_host")
 	await button("host")
 	if not await expect(func(): return app.page == "lobby", "Host opened a lobby"):
 		return false
@@ -282,6 +288,7 @@ func enter_lobby() -> bool:
 	if not await expect(func(): return app.net.humans == 2, "Connected to host"):
 		return false
 	controls_fit("guest lobby")
+	await capture_frame("timing_guest")
 	if not lobby_ok(2):
 		return false
 	if not check(not has_button("deploy_1") and not app.net.placement.active, "No guest pick before launch"):
@@ -408,6 +415,10 @@ func inspect_match() -> bool:
 	if hosting and not check(not chat._route(1, chat.ROOM, "Late"), "Reject delayed lobby message"):
 		return false
 	var game = app.game
+	if not check(game.draw_interval == (150 if bots else 90) and game.peace_until == (120 if bots else 50)
+			and game.planner.gentle == (bots > 0) and game.s.next == game.FIRST,
+			"Both players enter with the lobby's clock and first hand"):
+		return false
 	var capital: int = game.capital(app.me)
 	var home: Vector2 = game.map_data.sites[capital]
 	var position: Vector2 = app.sea.screen(home)

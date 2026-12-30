@@ -25,6 +25,10 @@ var bind_ip := "*"
 var players := 2
 var bots := 2
 var solo_bots := 7
+var rules_open := false
+var draw_interval: int = Rules.DEFAULT_INTERVAL
+var peace_until: int = Rules.DEFAULT_PEACE
+var easy_online := false
 var worker: Thread
 var _cancelled := false
 var _return_to := "title"
@@ -113,11 +117,41 @@ func _starts():
 
 func open(app, hosting: bool):
 	online = hosting
+	rules_open = false
 	_starts()
 	app.open_menu("network" if online else "setup")
 
 
+func custom_rules() -> bool:
+	return draw_interval != Rules.DEFAULT_INTERVAL or peace_until != Rules.DEFAULT_PEACE or (online and easy_online)
+
+
+func _rule_action(key: String):
+	if key.begins_with("match_draw_"):
+		var interval := int(key.trim_prefix("match_draw_"))
+		if interval in Rules.DRAW_INTERVALS:
+			draw_interval = interval
+	elif key.begins_with("match_peace_"):
+		var duration := int(key.trim_prefix("match_peace_"))
+		if duration in Rules.PEACE_TIMES:
+			peace_until = duration
+	elif online and key in ["match_easy", "match_normal"]:
+		easy_online = key == "match_easy"
+	elif key == "match_reset":
+		draw_interval = Rules.DEFAULT_INTERVAL
+		peace_until = Rules.DEFAULT_PEACE
+		if online:
+			easy_online = false
+
+
 func handle(app, key: String):
+	if key == "match_rules" or (rules_open and key == "esc"):
+		rules_open = not rules_open
+		return
+	if key.begins_with("match_"):
+		if rules_open:
+			_rule_action(key)
+		return
 	var maximum := Rules.capacity(size_scale)
 	if key in ["difficulty_easy", "difficulty_normal"]:
 		if not online:
@@ -271,6 +305,7 @@ func _start(app, world, ready_image):
 	_last_key = _draft_key
 	_last_world = weakref(world)
 	app.reset(ready_image)
+	app.game.configure_match(draw_interval, peace_until, easy_online if online else app.options.gentle_bots)
 	app.game.s.beacon = beacon
 	app.game.set_teams(team_mode(), humans())
 	if online:
@@ -282,9 +317,6 @@ func _start(app, world, ready_image):
 			app.open_menu("network")
 			app.toast(app.net.status)
 	else:
-		# A fresh planner belongs to this match. Never change the demo or
-		# put a private solo preference into a shared world or lobby.
-		app.game.planner.gentle = app.options.gentle_bots
 		app.running = true
 		app.close_menu()
 		if app.net.placement.enabled():
@@ -319,7 +351,10 @@ func draw(a):
 	var end := frame.end.x - 34
 	a.draw_rect(Rect2(Vector2.ZERO, a.size), Color("06141c9c"))
 	_ui.panel(frame, a.INK, a.LINE, 10)
-	_ui.text_at(x, y + 56, L.t("deployment.new" if online else "room.solo"), 35, a.BONE, a.head, 0, 322)
+	# The profile also draws a right-aligned caption up to 243 px wide.
+	_ui.text_at(x, y + 54, L.t("deployment.new" if online else "room.solo"), 31, a.BONE, a.head, 0, 190)
+	var tab := "match.main" if rules_open else "match.custom" if custom_rules() else "match.rules"
+	_choice(a, Rect2(x + 200, y + 19, 138, 46), "match_rules", L.t(tab), rules_open or custom_rules())
 	a.profile.draw(a, _ui.box(Rect2(end - 364, y + 19, 232, 46)), false, _ui.scale)
 	_ui.btn(Rect2(end - 114, y + 19, 114, 46), "esc", L.t("menu.back"), false, 18)
 	_ui.draw_line(Vector2(x, y + 84), Vector2(end, y + 84), a.LINE)
@@ -337,22 +372,57 @@ func draw(a):
 		var b := Rect2(x + j * 124, y + 497, 118, 44)
 		_choice(a, b, "world_size_" + str(value), L.t(Rules.NAMES[value]), size_scale == value)
 
+	if rules_open:
+		_rules(a, rx, y)
+	else:
+		_roster(a, rx, y, end)
+	_actions(a, x, rx, y, end)
+
+
+func _difficulty(a, x: float, y: float):
+	var easy: bool = easy_online if online else a.options.gentle_bots
+	var prefix := "match_" if online else "difficulty_"
+	var title := L.t("match.bots" if online else "difficulty.label")
+	_ui.text_at(x, y + 30, title, 19, a.BONE, a.bold, 0, 137)
+	_choice(a, Rect2(x + 144, y, 142, 43), prefix + "easy", L.t("difficulty.easy"), easy)
+	_choice(a, Rect2(x + 294, y, 142, 43), prefix + "normal", L.t("difficulty.normal"), not easy)
+	var detail := L.t("difficulty.normal_hint")
+	if easy:
+		detail = L.t("difficulty.easy_hint") % [
+			a.fmt(a.game.planner.GENTLE_OPENING), a.fmt(a.game.planner.GENTLE_SIEGE)
+		]
+	_ui.text_at(x, y + 68, detail, 17, a.LOW, a.body, 0, 436)
+
+
+func _timing(a, x: float, y: float, key: String, options: Array, selected: int, hint: String):
+	_ui.text_at(x, y + 20, L.t("match." + key), 19, a.BONE, a.bold, 0, 436)
+	var step := 444. / options.size()
+	for i in options.size():
+		var duration: int = options[i]
+		_choice(a, Rect2(x + i * step, y + 35, step - 8, 47), "match_" + key + "_" + str(duration),
+			L.t("match.seconds") % duration, selected == duration)
+	_ui.text_at(x, y + 108, hint, 17, a.LOW, a.body, 0, 436)
+
+
+func _rules(a, x: float, y: float):
+	var first: int = a.game.FIRST
+	_timing(a, x, y + (105 if online else 127), "draw", Rules.DRAW_INTERVALS, draw_interval,
+		L.t("match.draw_hint") % [a.fmt(first), a.fmt(first + draw_interval)])
+	_timing(a, x, y + (241 if online else 296), "peace", Rules.PEACE_TIMES, peace_until,
+		L.t("match.peace_hint") % a.fmt(peace_until))
+	if online:
+		_difficulty(a, x, y + 381)
+	_ui.btn(Rect2(x + 202, y + 494, 234, 47), "match_reset", L.t("match.reset"), false, 18, not custom_rules())
+
+
+func _roster(a, rx: float, y: float, end: float):
 	var limit := Rules.capacity(size_scale)
 	if online:
 		_stepper(a, rx, y + 105, "players", L.t("room.people"), players, 2, limit - bots)
 		_stepper(a, rx, y + 165, "bots", L.t("room.bots"), bots, 0, limit - players)
 	else:
 		_stepper(a, rx, y + 105, "bots", L.t("room.opponents"), solo_bots, 1, limit - 1)
-		var easy: bool = a.options.gentle_bots
-		_ui.text_at(rx, y + 191, L.t("difficulty.label"), 19, a.BONE, a.bold, 0, 137)
-		_choice(a, Rect2(rx + 144, y + 161, 142, 43), "difficulty_easy", L.t("difficulty.easy"), easy)
-		_choice(a, Rect2(rx + 294, y + 161, 142, 43), "difficulty_normal", L.t("difficulty.normal"), not easy)
-		var detail := L.t("difficulty.normal_hint")
-		if easy:
-			detail = L.t("difficulty.easy_hint") % [
-				a.fmt(a.game.planner.GENTLE_OPENING), a.fmt(a.game.planner.GENTLE_SIEGE)
-			]
-		_ui.text_at(rx, y + 229, detail, 17, a.LOW, a.body, 0, 436)
+		_difficulty(a, rx, y + 161)
 	var mode := team_mode()
 	var divider := y + (237 if online else 243)
 	_ui.draw_line(Vector2(rx, divider), Vector2(end, divider), a.LINE)
@@ -374,6 +444,8 @@ func draw(a):
 	var goal := "room.beacon_hint" if beacon else "teams.capital_hint" if mode else "room.capital_hint"
 	_ui.wrap_text(rx, y + 490, L.t(goal), 432, 18, a.LOW, 23)
 
+
+func _actions(a, x: float, rx: float, y: float, end: float):
 	_ui.draw_line(Vector2(x, y + 557), Vector2(end, y + 557), a.LINE)
 	if _failure:
 		_ui.wrap_text(x, y + 594, L.t(_failure), 490, 17, a.RED, 21)

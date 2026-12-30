@@ -246,7 +246,7 @@ func _feedback(a) -> Array:
 	var offer: Dictionary = g.rate(a.me, target, Game.ATTACK, _option, source)
 	if not g.can_march(a.me, target):
 		return [L.t("war.neutral") % g.country(owner) if g.can_declare(a.me, owner)
-			else L.t("rules.peace_until_00_50"), "", a.GOLD]
+			else g.peace_notice(), "", a.GOLD]
 	if offer.err:
 		return [offer.err, "", a.RED]
 	var prediction: Dictionary = g.forecast(target, offer.power, g.s.t + offer.time)

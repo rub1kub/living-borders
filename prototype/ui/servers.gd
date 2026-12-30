@@ -249,6 +249,13 @@ func draw_lobby(app):
 		_ui.btn(Rect2(x + 416, y + 494, 144, 44), "chat_close" if chat.opened else "chat_open", caption, unread > 0, 18)
 	if chat and chat.opened:
 		_ui.text_at(x, y + 523, L.t("chat.room_scope"), 17, app.LOW, app.body, 0, label_width)
+	elif net.deployment.schedule:
+		var cfg: Dictionary = net.deployment.schedule
+		var timing := L.t("difficulty.schedule") % [app.fmt(cfg.peace), app.fmt(cfg.draw)]
+		var bots := L.t("difficulty.label") + "   " + L.t("difficulty.easy" if cfg.easy else "difficulty.normal")
+		_ui.text_at(x, y + 508, timing, 17, app.GOLD, app.bold, 0, label_width)
+		_ui.text_at(x, y + 533, bots if net.bot_count or net.humans < net.player_limit else L.t("deployment.online_hint"),
+			17, app.LOW, app.body, 0, label_width)
 	elif net.map_kind in app.room.World.LANDFORMS:
 		_ui.text_at(x, y + 508, L.t("terrain." + net.map_kind).replace("\n", " "), 18, app.BONE, app.body, 0, label_width)
 		_ui.text_at(x, y + 533, L.t("deployment.online_hint"), 17, app.LOW, app.body, 0, label_width)

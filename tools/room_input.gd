@@ -18,6 +18,69 @@ func server_list() -> bool:
 	)
 
 
+func rules_controls(online: bool, label: String):
+	controls_fit(label)
+	var r = app.room
+	var tab := Rect2()
+	for row in app.buttons:
+		if row[1] == "match_rules":
+			tab = row[0]
+	var field: Rect2 = app.profile.field.get_rect()
+	check(tab.has_area() and tab.end.x <= field.position.x - 259 * r._ui.scale,
+		label + " Кнопка правил оставляет место подписи к нику")
+	check(active("host" if online else "play_solo") and active("atlas") and active("world_size_9")
+		and active("esc") and active("match_easy") == (online and r.rules_open)
+		and active("difficulty_normal") == (not online and not r.rules_open)
+		and active("team_0") != r.rules_open, label + " Карта, профиль и запуск остаются на своих местах")
+	if r.rules_open:
+		for value in r.Rules.DRAW_INTERVALS:
+			check(active("match_draw_" + str(value)), label + " Интервал " + str(value))
+		for value in r.Rules.PEACE_TIMES:
+			check(active("match_peace_" + str(value)), label + " Защита " + str(value))
+
+
+func host_rules():
+	var r = app.room
+	var starts: Array = r.capitals.duplicate()
+	check(not r.rules_open and not r.easy_online and not r.custom_rules(), "Сетевые боты по умолчанию обычные")
+	for choice in [["ru", 110], ["en", 65]]:
+		var label := "Host " + str(choice[0])
+		app.options.language = choice[0]
+		app.options.ui = choice[1]
+		app.options.text = 115
+		app.apply_options()
+		await frame()
+		rules_controls(true, label)
+		await button("match_rules")
+		await button("match_draw_150")
+		await button("match_peace_180")
+		await button("match_easy")
+		rules_controls(true, label)
+		check(r.draw_interval == 150 and r.peace_until == 180 and r.easy_online and not app.options.gentle_bots,
+			"Сетевые правила и лёгкие боты не меняют профиль соло")
+		await capture_frame("room_rules_host_" + str(choice[0]))
+		await key(KEY_ESCAPE)
+		check(app.page == "network" and not r.rules_open and r.custom_rules() and active("host"),
+			"Esc показывает состав комнаты, изменённые правила сохранены")
+		await button("match_rules")
+		await button("match_reset")
+		check(not r.custom_rules() and r.draw_interval == 90 and r.peace_until == 50 and not r.easy_online
+			and r.capitals == starts and app.net.mode == 0, "Сброс не заменяет карту и не создаёт комнату")
+		await button("match_easy")
+		await button("match_normal")
+		check(not r.easy_online and not r.custom_rules(), "Обычная сложность возвращает стандартные правила")
+		await button("match_rules")
+	# Leave a host-only preference to check that solo does not inherit it.
+	await button("match_rules")
+	await button("match_easy")
+	await button("match_rules")
+	app.options.language = "ru"
+	app.options.ui = 80
+	app.options.text = 100
+	app.apply_options()
+	await frame()
+
+
 func difficulty():
 	await button("solo")
 	check(app.options.gentle_bots and active("difficulty_easy") and active("difficulty_normal"),
@@ -28,7 +91,21 @@ func difficulty():
 		app.options.text = 115
 		app.apply_options()
 		await frame()
-		controls_fit("Solo difficulty " + choice[0])
+		rules_controls(false, "Solo difficulty " + choice[0])
+		await button("match_rules")
+		await button("match_draw_60")
+		await button("match_peace_120")
+		rules_controls(false, "Solo " + choice[0])
+		check(app.room.draw_interval == 60 and app.room.peace_until == 120 and app.room.custom_rules(),
+			"Интервал и защита независимы")
+		await capture_frame("room_rules_solo_" + str(choice[0]))
+		await button("match_rules")
+		check(not app.room.rules_open and app.room.custom_rules() and active("difficulty_easy"),
+			"Повторное нажатие возвращает к настройкам соло")
+		await button("match_rules")
+		await button("match_reset")
+		check(app.options.gentle_bots and not app.room.custom_rules(), "Сброс не меняет сложность соло")
+		await key(KEY_ESCAPE)
 	app.options.language = "ru"
 	app.options.ui = 80
 	app.options.text = 100
@@ -100,6 +177,7 @@ func change(id: String, count: int):
 func limits() -> bool:
 	if not await open_setup() or not roster(9, 2, 2):
 		return false
+	await host_rules()
 	await button("players_more")
 	for entry in app.buttons:
 		if entry[1] in ["players_less", "players_more", "bots_less", "bots_more"]:
@@ -279,7 +357,8 @@ func cancel_and_restart():
 		"Состав одиночной игры хранится отдельно, карта сохранена"
 	):
 		return
-	check(not app.options.gentle_bots, "Переход в сетевую комнату не меняет сложность соло")
+	check(not app.options.gentle_bots and app.room.easy_online and not app.room.custom_rules(),
+		"Сетевая сложность сохранена и не учитывается в соло")
 	await button("difficulty_easy")
 	check(app.options.gentle_bots and persisted(), "Лёгкая сложность сохранена")
 	await button("bots_more")
@@ -319,9 +398,14 @@ func _restart_from_title():
 	check(not active("deploy_7") and not active("deploy_auto"), "Место выбирают после запуска")
 	app.options.color = 6
 	app.options.flag = "0109".repeat(120)
+	await button("match_rules")
+	await button("match_draw_60")
+	await button("match_peace_120")
 	if not await launch_match("play_solo"):
 		return
 	var world = app.game.map_data
+	check(app.game.s.next == 45 and app.game.draw_interval == 60 and app.game.peace_until == 120,
+		"Запуск с вкладки правил сохраняет первый выбор в 00:45")
 	check(app.game.planner.gentle and not app.demo.match_game.planner.gentle,
 		"При отмене загрузки уровень соло сохранён, демо не изменилось")
 	check(app.game.s.colors[0] == 6 and app.game.s.colors[6] == 0, "Цвет игрока имеет приоритет перед ботом")
@@ -347,6 +431,7 @@ func _restart_from_title():
 		await button("solo")
 		check(app.game != original and app.game.map_data == world and app.game.planner.gentle,
 			"Новая игра на прежней карте сохранила лёгких ботов")
+		check(app.game.draw_interval == 60 and app.game.peace_until == 120, "Реванш сохраняет правила сессии")
 		await key(KEY_ESCAPE)
 		await button("leave")
 		await button("home")
@@ -354,8 +439,12 @@ func _restart_from_title():
 		await button("solo")
 		await button("difficulty_normal")
 		await button("world_size_1")
+		await button("match_rules")
+		await button("match_reset")
+		await key(KEY_ESCAPE)
 		if await launch_match("play_solo"):
-			check(not app.game.planner.gentle, "Обычный режим запускает исходный ИИ")
+			check(not app.game.planner.gentle and app.room.easy_online and app.game.draw_interval == 90
+				and app.game.peace_until == 50, "Обычный соло-матч сохраняет отдельный сетевой выбор")
 
 
 func run():

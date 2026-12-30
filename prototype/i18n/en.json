@@ -474,7 +474,7 @@
   "rules.no_route_to_the_capital": "No route. Found a town closer.",
   "rules.order_in_progress": "Order in progress",
   "rules.outpost": "Outpost",
-  "rules.peace_until_00_50": "Peace until 00:50",
+  "rules.peace_until": "Peace until %02d:%02d",
   "rules.siege_or_troops_needed": "Siege or troops needed",
   "rules.site_occupied": "Site occupied",
   "rules.squads_needed": "Squads needed · %d",

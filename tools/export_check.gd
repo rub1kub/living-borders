@@ -1,7 +1,7 @@
 extends Node
 ## Test-only autoload in a disposable copy of the release. See check_export.ps1.
 ## The template ignores --script. Keep the original main scene and embedded PCK.
-## -- --silent host|guest [--coop] [--placement] (two human seats, optionally against 14 bots).
+## -- --silent host|guest [--coop] [--placement] [--custom-rules] (two human seats, optionally against 14 bots).
 ## --relay uses the configured service and a private room. Set TIDE_ROOM_CODE
 ## for the guest only. Plain loopback explicitly disables directory lookups.
 const LOOPBACK := "127.0.0.1"
@@ -10,6 +10,7 @@ var app
 var host := false
 var coop := false
 var placement := false
+var custom_rules := false
 var relay := false
 var began := 0
 var states := PackedStringArray()
@@ -31,6 +32,7 @@ func _ready():
 	host = "host" in args
 	coop = "--coop" in args
 	placement = "--placement" in args
+	custom_rules = "--custom-rules" in args
 	relay = "--relay" in args
 	var version: String = ProjectSettings.get_setting("application/config/version", "")
 	states.append(version.get_slice(".", 0) + "." + version.get_slice(".", 1) if "--mixed-patch" in args else version)
@@ -241,6 +243,11 @@ func production() -> bool:
 		return false
 	if not await advance_to(105):
 		return false
+	if custom_rules:
+		if g.s.deal != 2 or g.s.next != 165 or g.s.f[1].hand.size() != 3 or g.can_declare(1, 0):
+			failed("expected the second hand before the opening peace expires")
+			return false
+		print("PASS custom rules at 105s")
 	var line: int = g.Muster.ARTILLERY
 	var gold: int = g.s.f[1].gold
 	var wood: int = g.s.f[1].w
@@ -298,6 +305,13 @@ func run():
 				return
 		if not await click_button("team_2" if coop else "team_0"):
 			return
+		if custom_rules:
+			var keys := ["match_rules", "match_draw_60", "match_peace_120"]
+			if coop:
+				keys.append("match_easy")
+			for key in keys:
+				if not await click_button(key):
+					return
 		app.room.beacon = false
 		if (not relay and app.room.bind_ip != LOOPBACK) or app.room.players != 2 or app.room.bots != bots:
 			return failed("loopback or player count")
@@ -329,8 +343,14 @@ func run():
 			return
 		if not await wait_for(func(): return app.page == "lobby"):
 			return failed("join")
-	# Advance the real host manually so neither window can miss a checkpoint.
+	# The guest can see the lobby shell before the first roster arrives.
+	# Freeze the game clock, but let the network finish the handshake.
 	app.set_process(false)
+	if custom_rules and not host and not await wait_for(func(): return link.player_limit > 0):
+		return failed("custom lobby handshake")
+	if custom_rules and link.deployment.schedule != {"draw": 60, "peace": 120, "easy": coop}:
+		return failed("custom schedule in lobby")
+	# Advance the real host manually so neither window can miss a checkpoint.
 	if host:
 		print("READY export", " " + app.directory.code if relay else "")
 		if not await wait_for(func(): return link.humans == 2):
@@ -348,6 +368,8 @@ func run():
 		or link.humans != 2 or link.bot_count != bots or app.me != (0 if host else 1)
 	):
 		return failed("world and teams")
+	if custom_rules and (g.peace_until != 120 or g.draw_interval != 60 or g.planner.gentle != coop):
+		return failed("custom schedule after placement")
 	if g.country(0) != "Мая" or g.country(1) != "River":
 		return failed("nicknames")
 	if host:

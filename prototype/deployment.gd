@@ -8,6 +8,7 @@ var points := PackedVector2Array()
 var tiles := PackedByteArray()
 var _texture: Texture2D
 var _wire := {}
+var schedule := {}
 
 
 static func _points(sites: Array, capitals: Array, scale: int) -> PackedVector2Array:
@@ -19,7 +20,8 @@ static func _points(sites: Array, capitals: Array, scale: int) -> PackedVector2A
 	return out
 
 
-func setup(sites: Array, capitals: Array, scale: int, source: PackedByteArray):
+func setup(sites: Array, capitals: Array, scale: int, source: PackedByteArray, settings := {}):
+	schedule = settings.duplicate()
 	points = _points(sites, capitals, scale)
 	if tiles != source:
 		tiles = source
@@ -37,12 +39,23 @@ func preview() -> Dictionary:
 	if _wire.is_empty():
 		var terrain := tiles.compress(FileAccess.COMPRESSION_ZSTD) if tiles.size() else PackedByteArray()
 		_wire = {"points": points, "terrain": terrain}
+		if schedule:
+			_wire.schedule = schedule.duplicate()
 	return _wire
 
 
+# Only custom lobbies need the extra field. Older hosts' ordinary two-key
+# previews still describe the standard match.
 func read(data: Dictionary, seats: int, classic: bool) -> bool:
+	var custom: bool = data.has("schedule")
+	if custom:
+		var cfg = data.schedule
+		if (not cfg is Dictionary or cfg.size() != 3 or not cfg.get("easy") is bool
+				or not cfg.get("draw") is int or not cfg.get("peace") is int
+				or not Rules.valid_timing(cfg.draw, cfg.peace)):
+			return false
 	if (
-		data.size() != 2 or not data.get("points") is PackedVector2Array
+		data.size() != (3 if custom else 2) or not data.get("points") is PackedVector2Array
 		or data.points.size() != seats + 1 or not data.get("terrain") is PackedByteArray
 		or data.terrain.is_empty() != classic or data.terrain.size() > 65536
 	):
@@ -61,6 +74,8 @@ func read(data: Dictionary, seats: int, classic: bool) -> bool:
 		for tile in terrain:
 			if tile >= Atlas.SWATCH.size():
 				return false
+	_wire.clear()
+	schedule = data.schedule.duplicate() if custom else {}
 	tiles = terrain
 	points = data.points
 	_texture = null

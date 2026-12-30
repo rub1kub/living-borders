@@ -40,6 +40,7 @@ param(
     [switch]$Relay,
     [switch]$MixedPatch,
     [switch]$Placement,
+    [switch]$CustomRules,
     [ValidateRange(1, 600)][int]$TimeoutSeconds = 110
 )
 
@@ -100,6 +101,7 @@ ExportCheck=$external
     $info.Arguments = '--headless --audio-driver Dummy --max-fps 60 --log-file "{0}" -- --silent {1}' -f $log, $Side
     if ($Coop) { $info.Arguments += ' --coop' }
     if ($Placement) { $info.Arguments += ' --placement' }
+    if ($CustomRules) { $info.Arguments += ' --custom-rules' }
     if ($MixedPatch) { $info.Arguments += ' --mixed-patch' }
     $info.EnvironmentVariables.Remove('TIDE_ROOM_CODE')
     if ($Relay) {
@@ -161,11 +163,12 @@ function Update-ExportPeer($Peer) {
         }
         return
     }
-    $lines -match '^(BOOT export|STATE |PASS declared|PASS placement|PASS export)' | ForEach-Object { Write-Host "[$side] $_" }
+    $lines -match '^(BOOT export|STATE |PASS declared|PASS placement|PASS custom|PASS export)' | ForEach-Object { Write-Host "[$side] $_" }
     $ticks = @($lines -match '^STATE ' | ForEach-Object { $_.Split(' ')[1] })
     if (
         $Peer.Process.ExitCode -ne 0 -or ($side -eq 'host' -and !$Peer.Ready) -or
         !($lines -match "^BOOT export (Windows|Linux) x86_64 .+ $scenario$") -or
+        ($CustomRules -and !($lines -match '^PASS custom rules at 105s$')) -or
         ($Placement -and !($lines -match '^PASS placement [0-9]+ capitals, two free picks at tick 0$')) -or
         (!$Coop -and !$MixedPatch -and ($lines -match '^BOOT export .+ 0\.(7\.[1-9]\d*|8\.\d+) ') -and
             !($lines -match '^PASS declared war without a land transfer$')) -or

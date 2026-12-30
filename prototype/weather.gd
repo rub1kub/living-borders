@@ -136,11 +136,53 @@ func _zone(sea, x: int, y: int, center: Vector2) -> int:
 	return _zones[key]
 
 
+# A drop at the waterline can glint there, but its full ring needs open water.
+func _open_water(sea, point: Vector2i) -> bool:
+	if not sea.classic:
+		var gap: int = sea.cell_size / 4
+		return sea._clear_patch(point, Vector2i(5 + gap, 1 + gap), false)
+	for y in range(-1, 2):
+		for x in range(-5, 6):
+			if not sea._water(point + Vector2i(x, y)):
+				return false
+	return true
+
+
+# Draw behind all buildings and units, on the same layer as wet ground.
+func _impact(sea, point: Vector2, age: float, power: float, side: float):
+	var alpha := power * (1. - smoothstep(.05, 1., age))
+	if alpha < .06:
+		return
+	if not sea._water(Vector2i(point)):
+		if age < .55:
+			alpha *= 1. - smoothstep(.25, .55, age)
+			sea.draw_rect(Rect2(point - Vector2(1, 0), Vector2(3, 1)), Color("31535b", .29 * alpha))
+			var spray := point + Vector2(side * roundf(3. * age), -roundf(sin(age * 5.7) * 1.5))
+			sea.draw_rect(Rect2(spray, Vector2.ONE), Color("d7f1e8", .53 * alpha))
+		return
+	if age < .18:
+		sea.draw_rect(Rect2(point, Vector2.ONE), Color("cdeee9", .66 * alpha))
+		return
+	if not _open_water(sea, Vector2i(point)):
+		return
+	var radius := 2 + floori(age * 4.)
+	var light := Color("b4e4e7", alpha * .45)
+	var shade := Color("78bacc", alpha * .37)
+	sea.draw_rect(Rect2(point - Vector2(radius, 0), Vector2.ONE), shade)
+	sea.draw_rect(Rect2(point + Vector2(radius, 0), Vector2.ONE), light)
+	sea.draw_rect(Rect2(point - Vector2(radius - 1, 1), Vector2(radius, 1)), shade)
+	sea.draw_rect(Rect2(point + Vector2(-1, 1), Vector2(radius + 1, 1)), light)
+
+
 func _fall(sea, view: Rect2, t: float, offset: int, side: float, strength: float, winter: float):
 	var grid := Vector2(51, 41)
-	var start := Vector2i(((view.position - Vector2(13, 8)) / grid).floor())
-	var end := Vector2i(((view.end + Vector2(13, 8)) / grid).floor())
+	# A landing can be 16 pixels below the cell; the top of the streak
+	# enters from above it. Include both ends even while panning.
+	var start := Vector2i(((view.position - Vector2(13, 20)) / grid).floor())
+	var end := Vector2i(((view.end + Vector2(13, 26)) / grid).floor())
 	var detail := smoothstep(1., 2.8, sea.detail)
+	var contact := smoothstep(1.4, 2.5, sea.detail)
+	var bounds := Rect2(Vector2.ZERO, sea.world_size).grow(96.)
 	for y in range(start.y, end.y + 1):
 		for x in range(start.x, end.x + 1):
 			var base := Vector2(x, y) * grid
@@ -156,16 +198,36 @@ func _fall(sea, view: Rect2, t: float, offset: int, side: float, strength: float
 				var alpha := strength * (detail if k >= 2 else 1.)
 				var local := posmod(829 * salt + 463 * k + 17 * k * k + 23 * k * salt, 10973)
 				var phase := fposmod(.637 * local, 1.)
-				var origin := base + Vector2(posmod(23 * local + 7 * k, 51), 0)
+				# Vary the landing on each pass. A given time and world cell
+				# always produce the same trajectory, even after a pause.
+				var x0 := 23 * local + 7 * k
+				var y0 := 31 * local + 13 * k
 				if snow < .99:
-					var v := fposmod(t * (1.60 + phase * .67) + .414 * local, 1.)
-					var p := origin + Vector2((v - .5) * 9. * side, grid.y * v)
-					var opacity := alpha * (1. - snow) * (.24 + phase * .17) * sin(v * PI)
-					if opacity > .025:
-						var delta := Vector2(side, 3. + phase * 2.)
-						sea.line(p.round(), (p + delta).round(), Color("c3e9ec", opacity))
+					var cycle := t * (1.14 + phase * .47) + .414 * local
+					var turn := floori(cycle)
+					var fall := (cycle - turn) / .66
+					var drop := alpha * (1. - snow)
+					var hit := base + Vector2(posmod(x0 + turn * 19, 51), 16 + posmod(y0 + turn * 23, 41))
+					if fall < 1.:
+						var opacity := drop * (.24 + phase * .17) * smoothstep(0., .31, fall)
+						if opacity > .025:
+							var tip := hit - Vector2(side * 7., 28. + 9. * phase) * (1. - fall)
+							var tail := tip - Vector2(side, 2. + phase * 2.)
+							sea.line(tail.round(), tip.round(), Color("c3e9ec", opacity))
+					elif contact * drop > .06 and bounds.has_point(hit):
+						_impact(sea, hit, (fall - 1.) * (.66 / .34), contact * drop, side)
 				if snow > .01:
-					var v := fposmod(t * (.25 + phase * .18) + .414 * local, 1.)
-					var p := origin + Vector2(5. * sin(t * 1.3 + local) + side * 6. * v, grid.y * v)
-					var opacity := alpha * snow * (.49 + .3 * phase) * sin(v * PI)
-					sea.draw_rect(Rect2(p.round(), Vector2.ONE), Color("eff8ff", opacity))
+					var cycle := t * (.25 + phase * .18) + .414 * local
+					var turn := floori(cycle)
+					var v := cycle - turn
+					var hit := base + Vector2(posmod(x0 + turn * 17, 51), 16 + posmod(y0 + turn * 29, 41))
+					var fall := minf(1., v / .86)
+					var sway := 5. * sin(t * 1.3 + local) * sin(PI * fall)
+					var p := hit - Vector2(side * 6., 36.) * (1. - fall) + Vector2(sway, 0.)
+					var opacity := alpha * snow * (.49 + .3 * phase) * smoothstep(0., .32, v)
+					opacity *= 1. - smoothstep(.73, 1., v)
+					var settle: bool = (
+						fall == 1. and contact > .5 and bounds.has_point(hit)
+						and not sea._water(Vector2i(hit)) and not sea._water(Vector2i(hit) + Vector2i.RIGHT)
+					)
+					sea.draw_rect(Rect2(p.round(), Vector2(2 if settle else 1, 1)), Color("eff8ff", opacity))

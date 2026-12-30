@@ -51,7 +51,10 @@ const CUMULATIVE = OPEN + 120
 var open_at: int
 var cumulative_at: int
 const FIRST = 45
-const INTERVAL = 90
+const Rules = preload("res://match_rules.gd")
+const INTERVAL := Rules.DEFAULT_INTERVAL
+var draw_interval := INTERVAL
+var peace_until := Rules.DEFAULT_PEACE
 const NAMES = [
 	"places.linden_bay",
 	"places.spruce_point",
@@ -249,6 +252,21 @@ func capital(f: int) -> int:
 func alive(f):
 	var home := capital(f)
 	return home >= 0 and s.who[home] == f
+
+
+# Match settings are fixed before placement. A later draw changes only the
+# deadline of the following hand. The first offer always arrives at 00:45.
+func configure_match(interval: int, peace: int, easy: bool) -> bool:
+	if s.t != 0 or not Rules.valid_timing(interval, peace):
+		return false
+	draw_interval = interval
+	peace_until = peace
+	planner.gentle = easy
+	return true
+
+
+func peace_notice() -> String:
+	return L.t("rules.peace_until") % [peace_until / 60, peace_until % 60]
 
 
 func set_teams(mode: int, players: int) -> bool:
@@ -738,7 +756,7 @@ func at_war(f: int, other: int) -> bool:
 
 func can_declare(f: int, other: int) -> bool:
 	return (
-		s.t >= 50 and s.winner < 0 and alive(f) and alive(other) and s.has("wars")
+		s.t >= peace_until and s.winner < 0 and alive(f) and alive(other) and s.has("wars")
 		and not peace(f, other) and not s.wars.has(edge(f, other))
 	)
 
@@ -825,8 +843,8 @@ func rate(f, i, kind, opt = 0, source := -1):
 			res.err = L.t("rules.beacon_still_closed")
 		if owner >= 0 and peace(f, owner):
 			res.err = L.t("teams.ally") if allied(f, owner) else L.t("rules.truce_in_effect")
-		if i != BEACON and s.t < 50:
-			res.err = L.t("rules.peace_until_00_50")
+		if i != BEACON and s.t < peace_until:
+			res.err = peace_notice()
 		var extra: int = perk(f, "attack") + family(f, 2)
 		if cross(a, i):
 			extra += p.cards[2] + family(f, 0)
@@ -1310,7 +1328,7 @@ func tick(bots):
 	Hearth.tick(self)
 	if s.t == s.next:
 		s.deal += 1
-		s.next += INTERVAL
+		s.next += draw_interval
 		for f in seats:
 			if not alive(f):
 				continue

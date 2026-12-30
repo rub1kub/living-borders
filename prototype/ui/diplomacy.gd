@@ -237,7 +237,7 @@ func _neutral() -> bool:
 
 func _declare(rect: Rect2):
 	if not app.game.can_declare(app.me, _partner):
-		btn(rect, "block", L.t("envoy.protected"), false, 17, true)
+		btn(rect, "block", L.t("envoy.protected") % app.fmt(app.game.peace_until), false, 17, true)
 		return
 	var hover := target(rect, "declare_" + str(_partner))
 	panel(rect, Color("603a35") if hover else Color("392a2b"), app.RED if hover else Color("975f4c"), 4, false)
