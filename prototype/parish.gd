@@ -15,6 +15,7 @@ const LAYOUT = [
 	Vector2(-23, 10)
 ]
 const WIDTHS = [8, 6, 6, 9, 4, 4, 5]
+const WING_POSTS := [Vector2(-23, -27), Vector2(27, -17), Vector2(31, -20)]
 # A broad market square, a long wharf and stepped lanes on the hillside.
 # Each pattern keeps a dry fallback if a freely chosen plot is too narrow.
 const YARDS := [
@@ -47,8 +48,10 @@ var _blocks := []
 var _routes := {}
 var _revision := -1
 var _works := 0
-var _bay: Image
-var _dry_bay := BitMap.new()
+static var _dry_bay := BitMap.new()
+var _ridges: BitMap
+var _standards := {}
+var _session_id := 0
 var actors = []
 var _foreground := []
 var tick := 0.
@@ -93,12 +96,27 @@ func setup(sea):
 		for key in ["person0", "person1"]:
 			sea.sprites[key] = Units.guard(sea.sprites[key])
 	spots.resize(sea.sites.size())
+	_standards.clear()
+	_session_id = 0
 	_routes.clear()
 	_revision = -1
 	_works = 0
-	if sea.classic and not _bay:
-		_bay = sea.terrain.get_image()
+	_ridges = sea.terrain.get_meta(sea.Landscape.Ridges.TAG) if sea.terrain.has_meta(sea.Landscape.Ridges.TAG) else null
+	if sea.classic and not _dry_bay.get_size().x:
+		var bay: Image = sea.terrain.get_image()
 		_dry_bay.create_from_image_alpha(sea._coast, 0.)
+		# This hand-painted map predates terrain tiles. Grey and white
+		# mountain faces must be excluded at the eaves, not just the door.
+		var margin: Vector2i = sea.Landscape.MARGIN
+		for y in range(margin.y, bay.get_height() - margin.y):
+			for x in range(margin.x, bay.get_width() - margin.x):
+				if _dry_bay.get_bit(x, y):
+					var c := bay.get_pixel(x, y)
+					# Firs and fence shadows are also blue, but greener and
+					# much darker than the basalt, shale and snow swatches.
+					if (c.r8 >= 45 and c.b8 >= 63 and c.b8 >= c.g8 - 7 and absi(c.r8 - c.g8) <= 14
+							or c.r8 >= 185 and c.b8 >= 155 and c.b > c.g * .78):
+						_dry_bay.set_bit(x, y, false)
 	if _offsets.is_empty():
 		for a in range(-16, 17, 4):
 			for b in range(-16, 17, 4):
@@ -126,14 +144,22 @@ func setup(sea):
 
 # A freely placed village can straddle several of the original map regions.
 func solid(sea, _i, p: Vector2) -> bool:
-	return (
-		p.is_finite()
-		and p.x >= 0
-		and p.y >= 0
-		and p.x < sea.world_size.x
-		and p.y < sea.world_size.y
-		and not sea._water(Vector2i(p))
-	)
+	return (p.is_finite() and p.x >= 0 and p.y >= 0
+		and p.x < sea.world_size.x and p.y < sea.world_size.y and not sea._water(Vector2i(p)))
+
+
+func _walkable(sea, i, p: Vector2) -> bool:
+	var idx: int = sea.model.frontier.grid.index_of(p)
+	var f: int = sea.model.s.who[i]
+	if idx < 0 or f < 0 or sea.model.s.land[idx] != f + 1:
+		return false
+	var q := Vector2i(p)
+	if sea.classic:
+		return _dry_bay.get_bitv(q + sea.Landscape.MARGIN)
+	if _ridges and _ridges.get_bitv((q + sea.Landscape.MARGIN) / 3):
+		return false
+	var tile: int = sea._tiles[q.y / sea.cell_size * sea.GRID.x + q.x / sea.cell_size]
+	return tile != sea.Landscape.WATER and tile != sea.Landscape.ROCK
 
 
 # Keep both neighbours on their own side of the bisector, even when the other
@@ -149,12 +175,26 @@ func _room(q: Vector2, half: Vector2, borders: Array) -> bool:
 
 
 func _dry(sea, q: Vector2, half: Vector2i) -> bool:
-	if not sea.classic:
-		return sea._clear_patch(Vector2i(q), half, true)
 	var a := Vector2i(q) - half
 	var b := Vector2i(q) + half
 	if a.x < 0 or a.y < 0 or b.x >= sea.world_size.x or b.y >= sea.world_size.y:
 		return false
+	if not sea.classic:
+		if _ridges:
+			var lo: Vector2i = (a + sea.Landscape.MARGIN) / 3
+			var hi: Vector2i = (b + sea.Landscape.MARGIN) / 3
+			for y in range(lo.y, hi.y + 1):
+				for x in range(lo.x, hi.x + 1):
+					if _ridges.get_bit(x, y):
+						return false
+		a /= sea.cell_size
+		b /= sea.cell_size
+		for y in range(a.y, b.y + 1):
+			for x in range(a.x, b.x + 1):
+				var tile: int = sea._tiles[y * sea.GRID.x + x]
+				if not tile or tile == sea.Landscape.ROCK:
+					return false
+		return true
 	a += sea.Landscape.MARGIN
 	b += sea.Landscape.MARGIN
 	for y in range(a.y, b.y + 1):
@@ -164,9 +204,42 @@ func _dry(sea, q: Vector2, half: Vector2i) -> bool:
 	return true
 
 
+# The owner grid is finer than the terrain. A single missing corner invalidates
+# a lot, even on a narrow spit with dry ground under all four corners.
+func _owned(sea, i: int, q: Vector2, half: Vector2i) -> bool:
+	var grid = sea.model.frontier.grid
+	var f: int = sea.model.s.who[i] + 1
+	var land: PackedByteArray = sea.model.s.land
+	var start: int = grid.index_of(q - Vector2(half))
+	var stop: int = grid.index_of(q + Vector2(half))
+	if not f or start < 0 or stop < 0 or land[start] != f or land[stop] != f:
+		return false
+	var width: int = 1 + stop % grid.W - start % grid.W
+	for row in range(start, stop + 1, grid.W):
+		for idx in range(row, row + width):
+			if land[idx] != f:
+				return false
+	return _dry(sea, q, half)
+
+
+# A distant conquest can change land_rev on a 540-town map.
+# Copy only the rows under this neighbourhood, once per revision in view.
+func _neighbourhood(sea, p: Vector2) -> PackedByteArray:
+	var grid = sea.model.frontier.grid
+	var land: PackedByteArray = sea.model.s.land
+	var lo := (Vector2i(p) - Vector2i(SIDE, SIDE)).max(Vector2i.ZERO)
+	var hi := (Vector2i(p) + Vector2i(SIDE, SIDE)).min(Vector2i(sea.world_size) - Vector2i.ONE)
+	lo /= grid.STEP
+	hi /= grid.STEP
+	var sample := PackedByteArray()
+	for y in range(lo.y, hi.y + 1):
+		sample.append_array(land.slice(y * grid.W + lo.x, y * grid.W + hi.x + 1))
+	return sample
+
+
 # Cache the walked path together with the building. The bend joins the lane
 # in front of the doors. Test the whole lane, including concave shorelines.
-func _lane(sea, i, start: Vector2, stop: Vector2, outer: bool) -> PackedVector2Array:
+func _lane(sea, i, start: Vector2, stop: Vector2, outer: bool, local := false) -> PackedVector2Array:
 	var bend := start.lerp(stop, .5)
 	if outer:
 		bend = Vector2(stop.x, start.y + 9)
@@ -180,7 +253,8 @@ func _lane(sea, i, start: Vector2, stop: Vector2, outer: bool) -> PackedVector2A
 			var b := route[k + 1]
 			var steps := maxi(1, ceili(a.distance_to(b)))
 			for j in range(1, steps + 1):
-				if not solid(sea, i, a.lerp(b, float(j) / steps).round()):
+				var step := a.lerp(b, float(j) / steps).round()
+				if not (_walkable(sea, i, step) if local else solid(sea, i, step)):
 					dry = false
 					break
 			if not dry:
@@ -267,21 +341,10 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 			if mask.get_bitv(index):
 				continue
 			var q: Vector2 = p + Vector2(center + shift)
-			if not _room(q, Vector2(LOT), borders) or not _dry(sea, q, LOT):
-				continue
-			if sea.classic:
-				# Painted rock faces are grey or snow-white, unlike grass and sand.
-				var c := _bay.get_pixelv(Vector2i(q) + sea.Landscape.MARGIN)
-				if c.b > c.g * .8 or (c.r > c.g and c.b > c.g * .73):
-					continue
-			elif (
-				sea._tiles[int(q.y) / sea.cell_size * sea.GRID.x + int(q.x) / sea.cell_size]
-				== sea.Landscape.ROCK
-			):
+			# Include the flowerbed, doorstep and its short shadow.
+			if not _room(q, Vector2(LOT), borders) or not _owned(sea, i, q + Vector2.DOWN, LOT + Vector2i.DOWN):
 				continue
 			var door := q + Vector2(0, LOT.y + 1)
-			if not solid(sea, i, door):
-				continue
 			var next := p + Vector2.DOWN * 4
 			for point in homes:
 				if door.distance_squared_to(point) < door.distance_squared_to(next):
@@ -291,7 +354,7 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 				lane = next
 				var length := ceili(door.distance_to(next))
 				for n in range(length + 1):
-					if not solid(sea, i, door.lerp(next, float(n) / maxi(1, length)).round()):
+					if not _walkable(sea, i, door.lerp(next, float(n) / maxi(1, length)).round()):
 						lane = door
 						break
 			paths.append(lane)
@@ -306,12 +369,11 @@ func _lots(sea, i, p: Vector2, plan, occupied, borders):
 	# Leave the skyline around the capital free for its standard and name.
 	if i in sea.map_data.capitals:
 		occupied.append(Rect2(p - Vector2(38, 71), Vector2(76, 35)))
-	plan.pennants = _pennants(homes, occupied, side, p)
+	plan.pennants = _pennants(sea, i, homes, occupied, side, p)
 
 
-# Retain only the lots, never their owner's colours. A newly captured town
-# changes flags on the same frame as the keep, without rebuilding the street.
-func _pennants(homes: PackedVector2Array, occupied: Array, side: float, origin: Vector2) -> PackedInt32Array:
+# Retain only lot indices, never the old owner's colours.
+func _pennants(sea, i, homes: PackedVector2Array, occupied: Array, side: float, origin: Vector2) -> PackedInt32Array:
 	var chosen := PackedInt32Array()
 	var frame := Rect2(origin - Vector2(SIDE, SIDE), Vector2(AREA.size))
 	for lot in mini(LIMIT, homes.size()):
@@ -319,7 +381,7 @@ func _pennants(homes: PackedVector2Array, occupied: Array, side: float, origin: 
 			continue
 		var door := homes[lot]
 		var air := Rect2(door + Vector2(-11 if side < 0 else -1, -23), Vector2(12, 12))
-		if not frame.encloses(air):
+		if not frame.encloses(air) or not _owned(sea, i, air.get_center(), Vector2i(6, 6)):
 			continue
 		var free := true
 		for box in occupied:
@@ -364,11 +426,12 @@ func _borders(sea, i, p: Vector2) -> Array:
 	return borders
 
 
-func _place(sea, i):
+func _place(sea, i, sample := PackedByteArray()):
 	var p: Vector2 = sea.sites[i].round()
 	if not solid(sea, i, p):
 		p = sea.sites[i].floor()
-	var home: bool = i in sea.map_data.capitals
+	var f: int = sea.model.s.who[i]
+	var home: bool = f >= 0 and i == sea.model.capital(f)
 	var biome: int = sea.model.biome(i)
 	var style := biome
 	var salt: int = hash(Vector3i(roundi(p.x), roundi(p.y), sea.map_data.seed))
@@ -383,7 +446,7 @@ func _place(sea, i):
 		style = 1 if sea.model.is_crop(i) else 4
 	var borders := _borders(sea, i, p)
 	var gate := p + Vector2.DOWN * (6 if home else 4)
-	while gate.y > p.y and not solid(sea, i, gate):
+	while gate.y > p.y and not _walkable(sea, i, gate):
 		gate.y -= 1
 	var marks := PackedVector2Array()
 	var roads := []
@@ -411,7 +474,7 @@ func _place(sea, i):
 			var d := q - p
 			if d.y < (12 if home else 8) and absf(d.x) < (52 if home else 40):
 				continue
-			if not solid(sea, i, q) or not _room(q - Vector2(0, 3), Vector2(width, 9), borders):
+			if not _walkable(sea, i, q) or not _room(q - Vector2(0, 3), Vector2(width, 9), borders):
 				continue
 			var box := Rect2(q - Vector2(width, height), Vector2(width * 2, height + (9 if j == 0 else 1)))
 			var free := true
@@ -421,20 +484,19 @@ func _place(sea, i):
 					break
 			if not free:
 				continue
-			var ground := q + Vector2.DOWN * (3 if j == 0 else 0)
-			if not _dry(sea, ground, Vector2i(width, 6 if j == 0 else 3)):
+			if not _owned(sea, i, box.get_center().floor(), Vector2i(width, ceili(box.size.y * .5))):
 				continue
 			if j < 6:
 				var start := gate + Vector2(signf(d.x) * (9 if j in [0, 1, 5] else 3), 0)
-				if not solid(sea, i, start) or not _room(start, Vector2(3, 3), borders):
+				if not _walkable(sea, i, start) or not _room(start, Vector2(3, 3), borders):
 					start = gate
 				var stop := q + Vector2(-signf(d.x) * (6 if j in [1, 2, 5] else 0), 4)
 				if j == 4:
 					start = q
 					stop = q + Vector2(0, 11)
-				if not _room(stop, Vector2(4, 4), borders) or not solid(sea, i, stop):
+				if not _room(stop, Vector2(4, 4), borders) or not _walkable(sea, i, stop):
 					continue
-				road = _lane(sea, i, start, stop, j == 5 or d.y <= 0)
+				road = _lane(sea, i, start, stop, j == 5 or d.y <= 0, true)
 				if road.is_empty():
 					continue
 			placed = q
@@ -450,7 +512,7 @@ func _place(sea, i):
 					var end := gate + Vector2(sign_x * (7 + j), 2 + j)
 					if not _room(end, Vector2(4, 4), borders):
 						continue
-					road = _lane(sea, i, gate, end, false)
+					road = _lane(sea, i, gate, end, false, true)
 					if not road.is_empty():
 						break
 			roads.append(road)
@@ -458,13 +520,15 @@ func _place(sea, i):
 			if not road.is_empty() and placed.is_finite():
 				var mid := (road[1] + road[2]) * .5
 				var half := Vector2i(((road[1] - road[2]) * .5).abs().ceil()) + Vector2i(7, 5)
-				roomy = _room(mid, Vector2(half), borders) and _dry(sea, mid.round(), half)
+				roomy = _room(mid, Vector2(half), borders) and _owned(sea, i, mid.round(), half)
 			space.append(roomy)
 	order.sort_custom(func(a, b): return marks[a].y < marks[b].y)
 	var plan := {
 		"pattern": pattern, "style": style,
+		"owner": f, "revision": sea.model.s.land_rev,
+		"land": _neighbourhood(sea, p) if sample.is_empty() else sample,
 		"biome": biome, "crop": trades.harvest(sea, marks[0], biome, salt),
-		"square": _dry(sea, p + Vector2(0, 7), Vector2i(16, 7)),
+		"square": _owned(sea, i, p + Vector2(0, 7), Vector2i(16, 7)),
 		"marks": marks, "roads": roads, "order": order, "space": space, "target": -1, "built": 0, "since": 0.
 	}
 	occupied.append(
@@ -472,7 +536,86 @@ func _place(sea, i):
 	)
 	occupied.append(Rect2(p - Vector2(9, 54 if home else 35), Vector2(20, 25)))
 	_lots(sea, i, p, plan, occupied, borders)
+	plan.wings = 0
+	plan.flags = 0
+	# The keep marks an exact player-selected point. Support the exposed
+	# edge of its footing with masonry and piles, never move the town.
+	var piers := PackedInt32Array()
+	var span := 18 if home else 9
+	for x in range(-span, span + 1, 6):
+		if not sea.classic and not sea._clear_patch(Vector2i(p) + Vector2i(x, 0), Vector2i(3, 5), true):
+			piers.append(x)
+		elif sea.classic:
+			for dy in range(-4, 6):
+				if not solid(sea, i, p + Vector2(x, dy)):
+					piers.append(x)
+					break
+	plan.piers = piers
+	if home:
+		var houses: Array = sea.card_style.HOUSES
+		var size: Vector2i = Vector2i(sea.sprites.house0.get_size()) / 2
+		for j in houses.size():
+			if _owned(sea, i, p + Vector2(houses[j]) - Vector2(0, size.y), size):
+				plan.wings |= 1 << j
+		for j in WING_POSTS.size():
+			if _owned(sea, i, p + WING_POSTS[j] + Vector2(-5 if sea._side < 0 else 5, -5), Vector2i(6, 6)):
+				plan.flags |= 1 << j
+	plan.hall_site = _owned(sea, i, p + (Vector2(-23, -18) if home else Vector2(-13, -10)), Vector2i(8, 12))
 	spots[i] = plan
+
+
+func annexes(sea, i: int, p: Vector2, f: int, home: bool, key: String, annex: int):
+	var plan = spots[i]
+	if not plan:
+		return
+	if not plan.piers.is_empty():
+		trades.quay(sea, p, plan.piers)
+	if plan.hall_site and plan.get("hall"):
+		var at := p + (Vector2(-30, -6) if home else Vector2(-20, 2))
+		sea.draw_texture(plan.hall, (at - Vector2(0, plan.hall.get_height())).round())
+	if not home:
+		return
+	for j in sea.card_style.HOUSES.size():
+		if plan.wings & (1 << j):
+			sea.sprite("house" + key, p + Vector2(sea.card_style.HOUSES[j]))
+	if sea.detail >= 1.2 and standard(sea, i, home).long:
+		var post := 0 if sea._side < 0 else 2 if annex == 3 else 1
+		var base: bool = plan.hall_site if post == 0 else (plan.wings & 1) and annex != sea.Game.Works.MILL
+		if base and plan.flags & (1 << post):
+			sea.roof_flag(p + WING_POSTS[post], f)
+
+
+# Keep the national colours on the tallest safe tower. A coastal castle
+# sometimes needs a shorter mast on its parapet or a banner over the gate.
+# Picking and painting must use exactly the same position.
+func standard(sea, i: int, home: bool) -> Dictionary:
+	var s = sea.model.s
+	var entry: Dictionary = _standards.get(i, {})
+	if not entry.is_empty() and entry.rev == s.land_rev and entry.f == s.who[i] and entry.home == home:
+		return entry
+	var p: Vector2 = sea.sites[i].round()
+	entry = {"rev": s.land_rev, "f": s.who[i], "home": home, "box": Rect2(), "foot": Vector2.INF, "long": false}
+	_standards[i] = entry
+	var high := Vector2(-3, -38) if home else Vector2(-7, -22)
+	for offset in [high, Vector2(-16 * sea._side, -15) if home else Vector2(-6 * sea._side, -12),
+			Vector2(-6 * sea._side, -19 if home else -12),
+			Vector2(10 * sea._side, -14 if home else -7), Vector2(-5 * sea._side, -4)]:
+		var large: bool = home and offset == high
+		var width := 12 if large else 8
+		var half := Vector2i(width, 10 if large else 8)
+		var center: Vector2 = p + offset + Vector2((width - 1) * sea._side, -half.y + 1)
+		if _owned(sea, i, center, half):
+			entry.box = Rect2(center - Vector2(half), Vector2(half * 2))
+			entry.foot = p + offset
+			entry.long = large
+			break
+	return entry
+
+
+func banner(sea, i: int, f: int, home: bool):
+	var mast := standard(sea, i, home)
+	if mast.foot.is_finite():
+		sea.flag(mast.foot, f, mast.long)
 
 
 func img(sea, key, pt, flip = false, tint = Color.WHITE):
@@ -487,9 +630,16 @@ func img(sea, key, pt, flip = false, tint = Color.WHITE):
 func begin(sea):
 	actors.clear()
 	_foreground.clear()
+	var session: int = sea.model.get_instance_id()
+	if _session_id and _session_id != session:
+		# Restarting the same map can reuse its textures, never its lots.
+		setup(sea)
+	_session_id = session
 	if spots.size() != sea.sites.size():
 		spots.resize(sea.sites.size())
 	var works: Array = sea.model.s.get("works", [])
+	if _works > works.size():
+		spots.fill(null)
 	if _works != works.size():
 		for k in range(_works, works.size()):
 			for i in spots.size():
@@ -590,7 +740,7 @@ func raise_frame(sea, tex: Texture2D, rect: Rect2, progress: float):
 	sea.draw_rect(Rect2(load - Vector2(3, 0), Vector2(6, 1)), Color("e1ab66"))
 
 
-func _garden(sea, plan, back: bool, origin: Vector2, owner: int):
+func _garden(sea, plan, back: bool, origin: Vector2):
 	if not (plan.sets & 3) or sea.detail < .72:
 		return
 	# Grow in actual vacant lots. When a family moves in, the garden gives
@@ -600,9 +750,6 @@ func _garden(sea, plan, back: bool, origin: Vector2, owner: int):
 			continue
 		var p: Vector2 = plan.homes[lot] - Vector2(0, 3)
 		if (p.y < origin.y) != back:
-			continue
-		var cell: int = sea.model.frontier.grid.index_of(p)
-		if cell < 0 or sea.model.s.land[cell] not in [0, owner + 1]:
 			continue
 		var tex: Texture2D = sea.card_style.tree(sea, plan.sets, lot % 4 < 2)
 		sea.line(p - Vector2(3, 0), p + Vector2(4, 0), Color("2a382f69"), 2)
@@ -631,7 +778,7 @@ func _houses(sea, i, plan, stage, back, elapsed):
 	var f: int = sea.model.s.who[i]
 	var owner: Texture2D = sea.sprites["house" + str(sea.color_order[f])]
 	var quiet: bool = sea.model.s.villages[i].alert < 0
-	_garden(sea, plan, back, sea.sites[i], f)
+	_garden(sea, plan, back, sea.sites[i])
 	if back:
 		for lot in plan.target:
 			if lot >= plan.built and elapsed - plan.since < (lot - plan.built) * 1.45:
@@ -676,6 +823,8 @@ func _houses(sea, i, plan, stage, back, elapsed):
 		if sea.detail >= 1.2 and lot in plan.pennants:
 			sea.roof_flag(q - Vector2(0, 12 if kind == 4 else 10), f)
 		sea.draw_texture(tex, rect.position)
+		if quiet and sea.app.options.life and sea.detail >= 1.65:
+			trades.porch(sea, q, lot + i, plan.crop, tick, dusk)
 		if dusk > 0. and plan.lit > 0. and lot % 4 != 2:
 			var glow := smoothstep(.04, .72, dusk - fposmod(lot * .33 + i * .17, .34)) * float(plan.lit)
 			if glow > 0.:
@@ -691,6 +840,16 @@ func yard(sea, i, back):
 	var stage := H.stage(v)
 	if spots[i] == null:
 		_place(sea, i)
+	elif back:
+		var old: Dictionary = spots[i]
+		if old.owner != sea.model.s.who[i]:
+			_place(sea, i)
+		elif old.revision != sea.model.s.land_rev:
+			var sample := _neighbourhood(sea, sea.sites[i].round())
+			if old.land != sample:
+				_place(sea, i, sample)
+			else:
+				old.revision = sea.model.s.land_rev
 	var plan: Dictionary = spots[i]
 	var elapsed: float = (floorf(tick) if v.alert >= 0 else tick) - v.born - v.paused
 	if back:
@@ -792,7 +951,7 @@ func _residents(sea, i, plan, v):
 			if pt.distance_squared_to(other) < 14.:
 				free = false
 				break
-		if not free or not solid(sea, i, pt):
+		if not free or not _walkable(sea, i, pt):
 			continue
 		visible.append(pt)
 		var face_left := (end.x < road[k].x) != inward

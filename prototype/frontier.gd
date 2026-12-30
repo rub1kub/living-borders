@@ -6,6 +6,11 @@ const Grid = preload("res://land_grid.gd")
 var grid
 var sites: Array
 var centres := {}
+# Only nearby towns matter when brushing land. Store site IDs by coarse
+# block, never a second ownership bitmap for the entire world.
+var _blocks := {}
+var _wards_for := []
+const BLOCK := 72.
 var yields := PackedByteArray()
 # Economic units use the original terrain tiles. Claims and ownership use
 # individual cells so partially occupied tiles contribute without rounding.
@@ -54,10 +59,48 @@ func setup(g):
 
 
 func index_centres():
+	_wards_for.clear()
 	centres.clear()
 	for i in sites.size():
 		if i != 20:
 			centres[grid.index_of(sites[i])] = i
+
+
+func _sync_wards(g):
+	if _wards_for == g.s.who:
+		return
+	_wards_for = g.s.who.duplicate()
+	_blocks.clear()
+	for i in sites.size():
+		var owner: int = _wards_for[i]
+		if owner < 0 or i == g.BEACON:
+			continue
+		var p: Vector2 = sites[i]
+		var r := 65. if i == g.capital(owner) else 50.
+		var lo := Vector2i((p - Vector2.ONE * r).max(Vector2.ZERO) / BLOCK)
+		var hi := Vector2i((p + Vector2.ONE * r) / BLOCK)
+		for x in range(lo.x, hi.x + 1):
+			for y in range(lo.y, hi.y + 1):
+				var block := Vector2i(x, y)
+				if not _blocks.has(block):
+					_blocks[block] = []
+				_blocks[block].append([i, r * r])
+
+
+func _garrison(cell: int, f: int) -> int:
+	var pos: Vector2 = grid.center(cell)
+	var key := Vector2i(pos / BLOCK)
+	if _blocks.has(key):
+		for ward in _blocks[key]:
+			var who: int = _wards_for[ward[0]]
+			if who != f and pos.distance_squared_to(sites[ward[0]]) <= ward[1]:
+				return who
+	return -1
+
+
+func guarded(g, f: int, cell: int) -> bool:
+	_sync_wards(g)
+	return _garrison(cell, f) >= 0
 
 
 func place(s, idx, f):
@@ -129,10 +172,10 @@ func preview(g, f, points):
 			occupied[grid.index_of(sites[job.b])] = true
 	# Patrols only occupy neutral ground. Foreign land is never transferred,
 	# even at war. Only a victorious army can take the city's district.
+	_sync_wards(g)
 	var possible = PackedInt32Array()
 	var rival := -1
 	var owned = true
-	var town = false
 	for idx in raw:
 		var owner = s.land[idx] - 1
 		if owner == f:
@@ -142,8 +185,10 @@ func preview(g, f, points):
 			q.foreign = true
 			rival = owner
 			continue
-		if centres.has(idx) and s.who[centres[idx]] >= 0:
-			town = true
+		var guard := _garrison(idx, f)
+		if guard >= 0:
+			rival = guard
+			q.foreign = true
 			continue
 		if not occupied.has(idx):
 			possible.append(idx)
@@ -168,8 +213,6 @@ func preview(g, f, points):
 				q.err = L.t("war.neutral_land")
 		elif owned:
 			q.err = L.t("borders.you_already_own_this_land")
-		elif town:
-			q.err = L.t("borders.garrison")
 		elif possible.is_empty():
 			q.err = L.t("rules.order_in_progress")
 		else:
@@ -253,6 +296,7 @@ func order(g, f, points, agreed := PackedInt64Array(), budget := -1):
 
 
 func step(g):
+	_sync_wards(g)
 	var s = g.s
 	for progress in s.claims.duplicate():
 		var f = progress.f
@@ -266,7 +310,15 @@ func step(g):
 			var old = s.land[idx] - 1
 			if old >= 0:
 				continue
-			if centres.has(idx) and s.who[centres[idx]] >= 0 and s.who[centres[idx]] != f:
+			if _garrison(idx, f) >= 0:
+				continue
+			# If a new town or a lost border has cut off this patrol,
+			# never resume painting on the far side of the obstacle.
+			var w: int = grid.W
+			if not ((idx % w and s.land[idx - 1] == f + 1)
+				or (idx % w < w - 1 and s.land[idx + 1] == f + 1)
+				or (idx >= w and s.land[idx - w] == f + 1)
+				or (idx < grid.COUNT - w and s.land[idx + w] == f + 1)):
 				continue
 			place(s, idx, f)
 		progress.next = to
@@ -284,6 +336,7 @@ func built(g, b: Dictionary):
 	var seed: int = grid.index_of(b.pos)
 	if b.f < 0 or seed < 0 or s.land[seed] != b.f + 1 or not g.Works.supplied(g, b, b.f):
 		return
+	_sync_wards(g)
 	var area: PackedInt32Array = grid.disc(b.pos, (9. if b.kind == g.Works.FORT else 6.) * tile_step)
 	var free := PackedInt32Array()
 	var blocked := {}
@@ -295,7 +348,7 @@ func built(g, b: Dictionary):
 		if task.f != b.f and task.kind in [g.SETTLE, g.MOVE]:
 			blocked[grid.index_of(sites[task.b])] = true
 	for idx in area:
-		if s.land[idx] in [0, b.f + 1] and not blocked.has(idx):
+		if s.land[idx] in [0, b.f + 1] and not blocked.has(idx) and _garrison(idx, b.f) < 0:
 			free.append(idx)
 	var before: int = s.area[b.f][0] + s.area[b.f][1]
 	_claim(s, grid.touching(free, s.land, b.f, seed), b.f, true)
@@ -325,12 +378,15 @@ func _district(g, i: int, f: int, captured: bool, previous: int) -> PackedInt32A
 			continue
 		if center.distance_squared_to(sites[k]) < radius * radius * 4:
 			neighbours.append(sites[k])
+	_sync_wards(g)
 	var area: PackedInt32Array = grid.disc(center, radius)
 	var seed: int = grid.index_of(center)
 	var cells := PackedInt32Array([seed])
 	for idx in area:
 		var holder: int = s.land[idx] - 1
 		if idx == seed or (holder >= 0 and (not captured or holder != previous)):
+			continue
+		if not captured and _garrison(idx, f) >= 0:
 			continue
 		if neighbours.is_empty():
 			cells.append(idx)
@@ -359,7 +415,7 @@ func _claim(s, cells: PackedInt32Array, f: int, corridor: bool):
 			if not corridor:
 				place(s, idx, f)
 			continue
-		if corridor and centres.has(idx) and s.who[centres[idx]] >= 0:
+		if corridor and _garrison(idx, f) >= 0:
 			continue
 		land[idx] = f + 1
 		timber += yields[idx]
@@ -375,7 +431,10 @@ func settled(g, j, previous: int = -1):
 	if i == g.BEACON:
 		return
 	var center: Vector2 = sites[i]
-	var connected := _district(g, i, f, j.kind == g.ATTACK and previous >= 0, previous)
+	var captured: bool = j.kind == g.ATTACK and previous >= 0
+	if captured:
+		_claim(s, g.front_access.approach(g, f, j.a, i, previous), f, false)
+	var connected := _district(g, i, f, captured, previous)
 	_claim(s, connected, f, false)
 	if j.a != g.BEACON and not g.cross(j.a, i):
 		var a: Vector2 = sites[j.a]

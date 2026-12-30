@@ -7,6 +7,7 @@ const BIN := 18
 const FOREST := 2
 const ROCK := 3
 const SNOW := 5
+const TAG := &"ridge_cells"
 # Eight skylines in a 64 x 36 reference frame. Each pair contains the
 # horizontal positions and the corresponding heights along one crest.
 # The short shelves alternate with long shoulders and broken cirque walls.
@@ -81,6 +82,7 @@ var _shapes := {}
 var _placed := {}
 var _tree_line := {}
 var _spans := {}
+var mask := BitMap.new()
 var _seed: int
 var _factory: Callable
 var _rng := RandomNumberGenerator.new()
@@ -425,6 +427,15 @@ func plant(
 		if not _placed.has(zone):
 			_placed[zone] = []
 		_placed[zone].append(Vector3i(i, j, slot))
+		# A painted ridge can overhang a non-rock tile. Reuse the exact
+		# clearance spans, one bit per 3x3 block, for subsequent town plans.
+		if not mask.get_size().x:
+			mask.create(img.get_size() / 3)
+		var top := corner / 3
+		for span in rows:
+			if span.y > span.x:
+				mask.set_bit_rect(Rect2i(top.x + span.x, top.y, span.y - span.x, 1), true)
+			top.y += 1
 		# Blend a small patch so the soft shadow follows the colour of the
 		# terrain. The full map remains RGB8, including on the 540-town map.
 		var chunk := img.get_region(Rect2i(corner, size))

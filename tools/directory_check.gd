@@ -196,8 +196,8 @@ func test_room(host, guest, private_session: bool):
 
 
 func run():
-	check(Directory.PROTOCOL == 8 and Directory.compatible({"v": 8.}), "protocol 8 reply")
-	for reply in [{}, {"v": 6.}, {"v": 7.}, {"v": 8.5}, {"v": "8"}, {"v": true}]:
+	check(Directory.PROTOCOL == 9 and Directory.compatible({"v": 9.}), "protocol 9 reply")
+	for reply in [{}, {"v": 6.}, {"v": 7.}, {"v": 8.}, {"v": 9.5}, {"v": "9"}, {"v": true}]:
 		check(not Directory.compatible(reply), "incompatible room acknowledgement")
 	var host = create_app("Мая")
 	var guest = create_app("River")

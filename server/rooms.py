@@ -1,4 +1,4 @@
-"""In-memory room directory and opaque WebSocket relay for protocols 6, 7 and 8."""
+"""In-memory room directory and opaque WebSocket relay for protocols 6, 7, 8 and 9."""
 
 import argparse
 import asyncio
@@ -16,7 +16,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 
-PROTOCOLS = frozenset((6, 7, 8))
+PROTOCOLS = frozenset((6, 7, 8, 9))
 MAX_ROOMS = 8
 MAX_CONNECTIONS = 64
 CAPACITY = {1: 4, 3: 12, 6: 16, 9: 16}  # prototype/match_rules.gd

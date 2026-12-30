@@ -434,6 +434,12 @@ func _resolve(app, id: String) -> String:
 			return choice
 	if id == "army_plant":
 		return _target(app, "army_plant_", true)
+	if id == "defend" and _target(app, id):
+		return id
+	if id in ["defend", "rally"]:
+		var help := _target(app, "dispatch" if id == "defend" else "relief", true)
+		if help:
+			return help
 	if id in ["alert", "record", "rally"]:
 		return _target(app, "record_" if id == "record" else id, true)
 	if id in ["muster_add", "muster_auto", "muster_cancel", "muster_build"]:
@@ -698,6 +704,10 @@ func _hint_id(app, key: String) -> String:
 		return "confirm"
 	if key in ["watch_pause", "watch_speed", "watch_fit"]:
 		return {"watch_pause": "pause", "watch_speed": "speed", "watch_fit": "normal"}[key]
+	if key.begins_with("dispatch"):
+		return "defend"
+	if key.begins_with("relief"):
+		return "rally"
 	for prefix_id in ["talk", "alert", "rally", "record_"]:
 		if key.begins_with(prefix_id) and key.trim_prefix(prefix_id).is_valid_int():
 			return "diplomacy" if prefix_id == "talk" else prefix_id.trim_suffix("_")

@@ -2,11 +2,13 @@ extends RefCounted
 ## Local materials come from the site, not its ruler. A conquest preserves
 ## the street plan. The ruler's colours and card effects can change at once.
 const Style = preload("res://card_style.gd")
+const Trades = preload("res://trades.gd")
 const TIMBER := {
 	"#": Color("262a29"), "x": Color("453329"), "t": Color("724630"),
 	"r": Color("a2643e"), "a": Color("d39d60"), "p": Color("e8ca8a"),
 	"s": Color("b09b78"), "d": Color("716858"), "w": Color("f7e2ab"),
-	"*": Color("fac161"), "o": Color("ffdd89"), "v": Color("587d4e")
+	"*": Color("fac161"), "o": Color("ffdd89"), "v": Color("587d4e"),
+	"i": Color("8eb6ab"), "c": Color("326367"), "m": Color("a5b45a"), "f": Color("e5774b")
 }
 # Tile, bark, slate, fired clay, verdigris and pale mountain shale.
 const MATERIALS := [
@@ -136,6 +138,30 @@ const FRONTS := [
 		"..#parxartss#..",
 		"..#tssxartrs#..",
 		".##sssdppddd##."
+	], [
+		"..#xxxxtxxxx#..",
+		".#vprapxrtsp#..",
+		"..#m#ox#rtopv..",
+		"..vm#*x#rtomv#.",
+		".#mfvmx#raxfv#.",
+		"..#trtxxrttr#..",
+		".##xxxdaasxx##."
+	], [
+		"..#xtttttttx#..",
+		"..#ipppxccpi#..",
+		".#ci##p#ci#ic#.",
+		".#cio*pxcc#ic#.",
+		"..#cccipcisix..",
+		"..#sttsxcisx#..",
+		"..#t##saa##t#.."
+	], [
+		"..#dddsdsddd#..",
+		".#pwpwpwpwpsd#.",
+		"..#p##wxxxps#..",
+		"..#po*xrrtxd#..",
+		"..#pssxa*txd#..",
+		".#vvdtxrrtxsd#.",
+		".##ddsdaaddd##."
 	]
 ]
 const UPPER := [
@@ -211,7 +237,10 @@ func cottage(plan, lot: int) -> Texture2D:
 	elif motif == 2:
 		roof = [0, 3, 3, 0, 3, 1][plan.style]
 	if motif >= 2:
-		wall = (wall + 1 + lot % 3) % FRONTS.size()
+		wall = [4, 1, 6, 3, 5, 0][plan.style] if motif == 2 else (wall + 1 + lot % 3) % FRONTS.size()
+	if plan.get("crop", -1) == Trades.FISH and lot % 3 != 1:
+		wall = 5
+		roof = 3 if motif < 3 else 2
 	# Retain some neighbourhood roofs. A second path gets a household
 	# near the market even if the leading path has more complete sets.
 	var path: int = plan.theme

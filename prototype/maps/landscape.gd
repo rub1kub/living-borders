@@ -175,6 +175,8 @@ static func paint(
 		ready_image = bake(tiles, sites, seed_value, scale, edges)
 	var texture := ImageTexture.create_from_image(ready_image)
 	texture.set_meta(Forest.TAG, ready_image.get_meta(Forest.TAG, {}))
+	if ready_image.has_meta(Ridges.TAG):
+		texture.set_meta(Ridges.TAG, ready_image.get_meta(Ridges.TAG))
 	_last_input = key.duplicate(true)
 	_last_terrain = weakref(texture)
 	return texture
@@ -565,3 +567,5 @@ static func _plant(
 				img.blit_rect_mask(stamp[0], stamp[1], stamp[2], pos)
 				forest.strip.blit_rect_mask(stamp[3], stamp[1], stamp[2], pos - Vector2i(0, forest.top))
 	forest.finish(img)
+	if peaks.mask.get_size().x:
+		img.set_meta(Ridges.TAG, peaks.mask)

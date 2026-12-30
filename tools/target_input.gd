@@ -37,10 +37,12 @@ func empty_front():
 	check(visible_button("march_back") and visible_button("march_find") and not visible_button("confirm"),
 		"An isolated capital offers a route to the front instead of an attack")
 	await capture_frame("target_empty")
+	var rival: int = app.army._rival(g, app.me)
 	await button("march_find")
-	check(not app.march.choosing and app.builder.active and not app.builder.offer.err
+	check(not app.march.choosing and not app.builder.active and app.selected == rival
+			and not visible_button("bridgehead") and not visible_button("confirm")
 			and not g.s.wars and not g.s.jobs and funds(g.s.f[0]) == before,
-		"Finding a nearby site is a free preview")
+		"Front navigation inspects the rival without picking a town site")
 	await key(KEY_ESCAPE)
 
 
@@ -125,6 +127,10 @@ func regular_clicks():
 			and not visible_button("confirm") and visible_button("bridgehead")
 			and not g.s.jobs and funds(g.s.f[0]) == before,
 		"A distant tap never silently substitutes another staging town")
+	await key(KEY_Z)
+	check(app.selected == 19 and app.march_origin == -1 and visible_button("confirm")
+			and not app.builder.active and not g.s.jobs and funds(g.s.f[0]) == before,
+		"An alternate route can be previewed without founding a town")
 
 	g = await prepare(true)
 	before = funds(g.s.f[0])

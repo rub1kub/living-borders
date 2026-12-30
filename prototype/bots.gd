@@ -524,6 +524,9 @@ func _plan(g, f, style, m: Memory):
 	# next arrives. Mature empires can sustain multiple fronts after 15 min.
 	var cautious: bool = gentle and not (campaign and s.t >= 900)
 	var leading: bool = campaign and target >= 0 and net.size() > g.count(target)
+	# When a large country stalls, keep the flanks expanding even if the
+	# apparent shortcut to the capital is blocked by a real frontier.
+	var mature := _long_campaign(g, f)
 	var flanking = target >= 0 and not advantage and _flank(g, m, style, net, hops, remaining)
 	var landing = s.beacon and remaining == 1
 	# A contested road needs time for at least one detour or second attempt.
@@ -657,6 +660,8 @@ func _plan(g, f, style, m: Memory):
 				value += 22
 			elif owner < 0 and hops[i] <= remaining + 2:
 				value += 25
+			if mature and owner < 0:
+				value = maxf(value, 5. + _hinterland(g, f, i))
 		elif flanking and owner < 0 and i != g.BEACON:
 			var away: float = g.positions[m.front].distance_to(g.positions[i])
 			value += 140 - mini(115, hops[i] * 5) + minf(32, away / (5 * g.map_data.scale))
@@ -705,7 +710,10 @@ func _plan(g, f, style, m: Memory):
 		if campaign and kind == g.ATTACK and hops[i] <= remaining + 1:
 			var ferry: bool = g.cross(price.a, i)
 			var pace := CROSSING_SPEED if ferry else ROAD_SPEED
-			reinforce = (ferry and duel and not s.beacon) or g.perk(f, "speed") >= pace
+			# A large force with the economic lead can afford to hold a
+			# bridgehead even if the defender calls up the local militia.
+			reinforce = ((mature and leading) or (ferry and duel and not s.beacon)
+				or g.perk(f, "speed") >= pace)
 		# On Easy, try an ordinary first march against a capital. A failed
 		# attempt gives the commander a reason to send a larger force.
 		var probe: bool = cautious and owner >= 0 and i == g.capital(owner) and not setback
@@ -765,7 +773,9 @@ func _plan(g, f, style, m: Memory):
 			m.raids[site] = {"enemy": s.who[site], "end": job.end, "origin": job.a}
 			if cautious and site != g.BEACON:
 				m.regroup_until = job.end + [12, 20, 18, 15][style]
-			if leading and hops[site] < remaining:
+			# A secured flank opens routes too. Recheck it on arrival
+			# before a counterattack can strand the new garrison.
+			if (leading and mature) or ((leading or mature) and hops[site] < remaining):
 				m.raids[site].advance = job.end + 1
 			# A second force can open another front while the first order is in flight.
 			if holder >= 0 and not holding and landing and s.f[f].u >= 3:
@@ -1007,6 +1017,12 @@ func _defend(g, f, style, m: Memory):
 	for j in g.s.jobs:
 		if j.kind != g.ATTACK or g.s.who[j.b] != f or j.get("militia", false):
 			continue
+		# Support the new garrison across the strait before the road
+		# beyond it is cut. Only towns with enough travel time can lend.
+		if g.s.t == j.start + 2 and g.occupation(j.b, g.s.t) and _long_campaign(g, f):
+			var help: Dictionary = g.Relief.offer(g, f, j.b)
+			if help and g.act(f, g.RELIEF, j.b, 0, help.terms):
+				return true
 		# One reaction time and one willingness roll per raid. A shortage of
 		# squads may resolve before arrival, but waiting never rerolls the choice.
 		var draw := hash([_rng.seed, j.f, j.b, j.start])

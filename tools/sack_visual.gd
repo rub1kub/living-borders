@@ -63,13 +63,18 @@ func _run() -> void:
 
 func _raid(target: int, start: int, power: int) -> Dictionary:
 	var f := 1 if target == 0 else 0
-	var a := 1 if target == 0 else 0
+	var a := 3 if target == 0 else 0
 	var state: Dictionary = game.s
 	state.t = start
 	state.jobs.clear()
 	state.aftermath.clear()
+	state.who[8] = 1
 	state.who[a] = f
 	state.who[target] = 1 - f
+	for town in [3, 8]:
+		for cell in game.frontier.grid.disc(game.positions[town], 49.):
+			game.frontier.place(state, cell, state.who[town])
+	state.land_rev += 1
 	if not game.at_war(f, state.who[target]):
 		_check(game.act(f, Game.TREATY, state.who[target], game.treaties.WAR), "declare before raid")
 	var village: Dictionary = state.villages[target]
@@ -178,6 +183,7 @@ func _capture() -> void:
 	await _shot("night_far", 1., at + 3.88)
 	await _shot("night_bucket", 4.75, at + 4.86)
 	var report := _finish(job, true)
+	sea.parish._place(sea, 3)
 	var result: Dictionary = _events(report.time + 2.)[3]
 	_check(result.load and not result.has("duration"), "capture yields only cargo and repairs")
 	_check(not view._layout(sea, 3, 0).away.is_empty(), "cargo route")

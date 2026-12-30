@@ -2,7 +2,7 @@ extends Node
 const L = preload("res://i18n/catalog.gd")
 ## A single authoritative player host over a secure relay or a direct ENet link.
 const PORT := 28741
-const PROTOCOL := 8
+const PROTOCOL := 9
 const SOLO := 0
 const HOST := 1
 const CLIENT := 2
@@ -687,7 +687,10 @@ func _local_result(accepted: bool) -> bool:
 func play(kind: int, i: int, opt: int = 0, terms := PackedInt64Array()) -> bool:
 	if not _can_play() or not _valid_command(kind, i, opt):
 		return false
-	if kind == Game.ATTACK:
+	if kind == Game.RELIEF:
+		if terms.is_empty() or terms != Game.Relief.offer(app.game, app.me, i).get("terms", PackedInt64Array()):
+			return false
+	elif kind == Game.ATTACK:
 		var live: Dictionary = app.game.checked_march(app.me, i, opt, terms)
 		if not live:
 			return false
@@ -713,6 +716,8 @@ func _valid_command(kind: int, i: int, opt: int = 0, seat := -1) -> bool:
 		return i >= 0 and i < Game.CARDS.size()
 	if kind == Game.GUARD:
 		return i == 0 and opt in [0, 1]
+	if kind == Game.RELIEF:
+		return opt == 0 and i >= 0 and i < app.game.s.who.size()
 	if kind == Game.ATTACK and opt not in [0, 1, 2, Game.SIEGE]:
 		return false
 	# SETTLE and MOVE require a world position. Only the host chooses the site ID.
@@ -816,7 +821,7 @@ func _command(kind: int, i: int, opt: int, terms: PackedInt64Array):
 	if kind == Game.TREATY and terms != app.game.treaties.terms(app.game, _seats[id], i, opt):
 		_denied.rpc_id(id)
 		return
-	if kind == Game.ATTACK:
+	if kind in [Game.ATTACK, Game.RELIEF]:
 		if terms.is_empty() or not app.game.act(_seats[id], kind, i, opt, terms):
 			_denied.rpc_id(id, true)
 			return

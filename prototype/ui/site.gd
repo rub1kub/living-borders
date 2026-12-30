@@ -168,6 +168,12 @@ func _town(i: int, x: float, y: float, linked: bool, movable: bool):
 	if home:
 		stage = L.t("battle.capital") + "   ·   " + stage
 	text_at(x, y + 35, g.title(i), 28, app.C[app.me], app.head, 0, 248)
+	var watch: int = g.occupation(i, g.s.t)
+	var lent: int = Game.Relief.lent(g, i, g.s.t)
+	if lent:
+		stage = L.t("war.away") % lent
+	elif watch:
+		stage = L.t("war.occupied") % [watch, v.watch_until - g.s.t]
 	text_at(x, y + 60, stage, 17, app.BONE, app.bold, 0, 252)
 	icon("guard", x + 11, y + 86, 23)
 	text_at(x + 29, y + 92, L.t("hud.defense") + str(g.defence(i)), 17, app.BONE, app.bold, 0, 111)
@@ -287,57 +293,10 @@ func _options(i: int, x: float, y: float, auto: int):
 	text_at(x + 482, y + 147, _price(offer), 17, app.GOLD, app.bold, 2, 204)
 
 
-# Search only on request. A suggestion uses the actual legal founding quote,
-# including claimed land, crossings, and the adjacency of hand-placed towns.
-func next_site(g, f: int, target_site: int) -> Vector2:
-	var near := {}
-	for i in g.reach(f):
-		if g.s.who[i] < 0 and i != g.BEACON and i not in g.map_data.capitals:
-			near[i] = true
-	if near.is_empty():
-		return Vector2.INF
-	var seen := {target_site: true}
-	var pending := [target_site]
-	var cursor := 0
-	var fallback := Vector2.INF
-	while cursor < pending.size():
-		var i: int = pending[cursor]
-		cursor += 1
-		if near.has(i):
-			var offer: Dictionary = g.plot(f, g.positions[i])
-			if offer.a >= 0 and offer.b == i:
-				if not offer.err:
-					return offer.pos
-				if not fallback.is_finite():
-					fallback = offer.pos
-		for id in g.adj[i]:
-			if seen.has(id) or id == g.BEACON or g.s.who[id] >= 0 or id in g.map_data.capitals:
-				continue
-			seen[id] = true
-			pending.append(id)
-	return fallback
-
-
 func approach(owner):
 	var g = owner.game
 	var i: int = owner.selected
 	if i < 0 or i >= g.positions.size() or g.s.who[i] == owner.me or g.job_at(i):
 		return
-	if g.route(owner.me, i) >= 0:
+	if owner.march_origin >= 0 and g.route(owner.me, i) >= 0:
 		owner.look_at_site(i)
-		return
-	var candidate := next_site(g, owner.me, i)
-	if candidate.is_finite():
-		owner.zoom_to(candidate)
-		owner.builder.begin(owner, candidate)
-		return
-	# A wall of other countries might block all neutral routes. Show the
-	# nearest supplied town and the front, never issue an order on its behalf.
-	var base: int = g.capital(owner.me)
-	for id in g._network(owner.me).towns:
-		if g.positions[id].distance_squared_to(g.positions[i]) < g.positions[base].distance_squared_to(g.positions[i]):
-			base = id
-	owner.close_panel()
-	owner.layers.mode = owner.layers.FRONTS
-	owner.zoom_to(g.positions[base])
-	owner.toast(L.t("combat.blocked"))

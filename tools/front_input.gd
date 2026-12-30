@@ -12,15 +12,18 @@ func route_preview():
 	await button("army")
 	await button("alert" + str(rival))
 	await capture_frame("distant")
-	if not check(app.selected == rival and visible_button("bridgehead"), "No false attack on a distant town"):
+	if not check(app.selected == rival and not visible_button("bridgehead") and not visible_button("confirm"),
+			"No automatic founding or attack on a distant town"):
 		return
-	await button("bridgehead")
-	await capture_frame("bridgehead")
-	check(app.builder.active and app.builder.point.is_finite() and not app.builder.offer.err,
-		"Show a supplied place on the way to the rival")
-	check(not g.s.jobs and funds == [g.s.f[me].g, g.s.f[me].w], "Preview only, no spending")
+	await key(KEY_Z)
+	check(app.selected == rival and not app.builder.active, "No hidden search shortcut")
+	await button("construct")
+	check(app.builder.active and app.builder.kind == 0 and not app.builder.point.is_finite()
+		and not visible_button("plan_ok") and not visible_button("plan_locate"),
+		"The ordinary town tool waits for a manual selection")
+	check(not g.s.jobs and funds == [g.s.f[me].g, g.s.f[me].w], "No orders or spending")
 	await key(KEY_ESCAPE)
-	check(not app.builder.active and not app.popup and app.selected < 0, "Cancel the suggested route")
+	check(not app.builder.active and not app.popup and app.selected < 0, "Cancel manual placement")
 
 
 func run():

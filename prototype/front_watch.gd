@@ -6,6 +6,163 @@ var _lines := {}
 var _revision := []
 
 
+# A rescue road need not share a single tile with the attacking road.
+func on_screen(sea, job: Dictionary, now: float) -> bool:
+	for troop in job.get("relief", []):
+		if now < troop.start or now > troop.arrival:
+			continue
+		var path: PackedInt32Array = troop.path
+		for n in range(1, path.size()):
+			var road: Dictionary = sea.paths.get(sea.path_id(path[n - 1], path[n]), {})
+			if road and sea.visible_world.intersects(road.bounds):
+				return true
+	return false
+
+
+func _impulse(age: float) -> float:
+	return smoothstep(.0, .30, age) * (1. - smoothstep(.32, .96, age))
+
+
+func surge(job: Dictionary, now: float) -> float:
+	var swing := 0.
+	for troop in job.get("relief", []):
+		swing -= _impulse(now - troop.arrival) * (3. + troop.strength)
+	if job.has("counter") and job.counter.get("joined", false):
+		swing += _impulse(now - job.counter.arrival) * (3. + job.counter.strength)
+	return clampf(swing, -5., 5.)
+
+
+# Weight each leg like the host, normalising to its committed arrival time
+# even when an ice bridge melts in transit. Follow the actual curved paths.
+func _road(sea, troop: Dictionary, now: float) -> Dictionary:
+	var g = sea.model
+	var path: PackedInt32Array = troop.path
+	var costs := PackedInt32Array()
+	var total := 0
+	for n in range(1, path.size()):
+		var a := path[n - 1]
+		var b := path[n]
+		var delay := 2 + ceili(g.positions[a].distance_to(g.positions[b]) / 105.)
+		if g.cross(a, b) and not g.iced(a, b):
+			delay += 2
+		total += delay
+		costs.append(total)
+	var elapsed := total * clampf((now - troop.start) / maxf(1., troop.arrival - troop.start), 0., 1.)
+	var before := 0
+	for n in costs.size():
+		if elapsed <= costs[n]:
+			var a := path[n]
+			var b := path[n + 1]
+			var lane: Dictionary = sea.paths.get(sea.path_id(a, b), {})
+			if not lane:
+				return {}
+			var u := (elapsed - before) / (costs[n] - before)
+			var last := n == costs.size() - 1
+			var pos: Vector2 = sea.point_on(lane, a, u)
+			var back: Vector2 = sea.point_on(lane, a, maxf(.0, u - .065))
+			var next: Vector2 = sea.point_on(lane, a, minf(1., u + .065))
+			return {"pos": pos, "axis": back.direction_to(next), "ice": g.iced(a, b), "last": last}
+		before = costs[n]
+	return {}
+
+
+func reinforcements(sea, battle, job: Dictionary, frame, stage: Dictionary, progress: float, push: float):
+	var index := 0
+	for troop in job.get("relief", []):
+		_column(sea, battle, job, troop, frame, stage, progress, push, index)
+		index += 1
+	if job.has("counter"):
+		_column(sea, battle, job, job.counter, frame, stage, progress, push, -1)
+
+
+# Join the rear from a flank. During a long approach, early-arriving
+# defenders wait at their own gate and the second wave follows the first.
+func _column(sea, battle, job: Dictionary, troop: Dictionary, frame, stage: Dictionary,
+		progress: float, push: float, index: int):
+	var now: float = frame.clock
+	if now < troop.start:
+		return
+	var guard := index >= 0
+	var team: int = troop.f if guard else job.f
+	var age: float = now - troop.arrival
+	var t: float = frame.t
+	var scale: float = frame.unit
+	var face: Vector2 = stage.axis * (-1. if guard else 1.)
+	var flank := -1. if index == 1 else 1.
+	var depth := 28. if index == 2 else 19.
+	var offset := Vector2(0, (9. if index == 2 else 20.) * flank)
+	var engage := smoothstep(frame.deploy, .5, t) if guard else smoothstep(-.25, .87, t)
+	var rear: Vector2 = frame.gate if guard else frame.rear
+	var lost := maxf(.0, push if guard else -push) * smoothstep(4.56, 5.95, t)
+	var won := maxf(.0, -push if guard else push) * smoothstep(4.52, 5.84, t)
+	var attack: Vector3 = battle._motion(t - .08, int(flank), guard)
+	var distance := depth - 6. * attack.y - 12. * won + 3. * attack.z
+	var rank: Vector2 = frame.contact + (offset - face * distance) * scale
+	var dest := (rear + (offset * .5 - face * 9.) * scale).lerp(rank, engage)
+	dest = dest.lerp(rear, lost)
+	var axis := face
+	var pos := dest
+	var ice: bool = frame.ice
+	var join := 1.
+	if age < 0.:
+		if guard:
+			var sample := _road(sea, troop, now)
+			if not sample:
+				return
+			pos = sample.pos
+			axis = sample.axis
+			ice = sample.ice
+			join = smoothstep(-1.18, .0, age) if sample.last else 0.
+		else:
+			var lane = sea.paths[sea.path_id(job.a, job.b)]
+			var u := progress * clampf((now - troop.start) / maxf(1., troop.arrival - troop.start), 0., 1.)
+			pos = battle._column(sea, job, stage, lane, u)
+			var forward: Vector2 = battle._column(sea, job, stage, lane, minf(1., u + .05))
+			axis = pos.direction_to(forward)
+			join = smoothstep(-1.03, .0, age)
+		pos = pos.lerp(dest, join)
+		# A guard arriving from behind passes the town's yard, not the roof.
+		if guard and axis.dot(face) > .0:
+			pos.y += 17. * sin(PI * join) * minf(1.4, scale)
+		axis = axis.lerp(face, join).normalized()
+	if not sea.visible_world.grow(30. * scale).has_point(pos):
+		return
+	var facing := -1. if axis.x < 0. else 1.
+	var wet: bool = not ice and sea._water(Vector2i(pos.round()))
+	var opacity := smoothstep(0., .16, now - troop.start) * (1. - .95 * lost)
+	if opacity < .02:
+		return
+	var count: int = troop.strength + 1
+	var marching := age < 0. or engage < .96 or lost > .05 or won > .05
+	if wet:
+		pos.y += sin(now * 3.5 + index) * .78 * scale
+		# The ferry can be miles from the battlefield. Its wake must not
+		# turn a land engagement's dust into spray or suppress side clashes.
+		frame.units.append([pos + Vector2(0, .25)])
+	for n in count:
+		var gait := now * 3.1 + n * .37 + index
+		var stagger := Vector2(-(n * 7.), 4. if n == 1 else -3. if n else 0.)
+		if ice and age < 0.:
+			# The frozen lane is only a few pixels wide. Keep single file
+			# until the guard steps ashore and fans out to meet the ranks.
+			stagger.y *= join
+		var foot := pos + (axis * stagger.x + axis.orthogonal() * stagger.y) * scale
+		if wet:
+			foot = pos + Vector2((n - (count - 1.) * .5) * 6., 0.) * scale
+		elif not ice:
+			foot = battle._footing(sea, foot, pos.round(), false, scale)
+		if not wet:
+			sea.draw_rect(Rect2(foot - Vector2(4, 1) * scale, Vector2(8, 2) * scale), Color("1d292d", .64 * opacity))
+			if marching:
+				foot.y -= maxf(0., sin(gait * TAU)) * scale
+		var pose := floori(gait * 2.) % 2 if marching else 2 if attack.y > .4 else 3 if attack.z > .45 else 0
+		if n == count - 1 and age < .28 and lost < .1:
+			var fold := smoothstep(-.20, .28, age)
+			frame.flags.append([foot, team, facing, fold, guard, .58])
+			pose = 4
+		frame.units.append([foot, team, pose, false, (facing < 0.) != (lost > .5), guard, opacity])
+
+
 func contact(sea, lane, origin: int, defender: int) -> Vector2:
 	if defender < 0 or lane.water:
 		return Vector2.INF

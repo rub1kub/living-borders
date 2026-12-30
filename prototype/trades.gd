@@ -29,6 +29,22 @@ const SKIFF := [
 ]
 const BASKET := ["....ttt....", "...r...t...", "..yp.pypk..", "tlrrrrrrrlt", ".trllrlrrt.", "..ttttttt.."]
 const CAT := [".r.r....", ".rrrlrrt", ".gtrlrrt", "flrrlrrt", "..r.r..t"]
+const LINEN := [
+	["lrrrrrrl", ".ss.cii.", ".cs.cic.", ".cc.ic.."],
+	["lrrrrrrl", ".ss.cii.", ".csscci.", "..cc.ic."]
+]
+const BASKETS := [
+	[".y.y...", "kyk...l", "rll..rr", "ttt.rlt"],
+	["..c.i..", ".cici..", "rlllllr", ".rtrtr."]
+]
+const HOUND := [
+	[".....l.", ".l..l#t", "trrrr..", ".t..t.."],
+	[".......", "....l..", ".rrrl#t", "trrrrt."]
+]
+const QUAY := [
+	"tttttt", "issisc", "ccicci", "iitiii", "tttttt", ".lrtt.",
+	".tr.t.", ".tt...", ".tt...", "ciccc."
+]
 const BIRD := [["...##.", "gg#is#", ".#cii.", ".i##..", "..t.t."], ["....##", "...#si", ".#cci.", ".i###.", ".gt.t."]]
 const PARCEL := [Color("eec156"), Color("ef6737"), Color("eb9427"), Color("955c99"),
 	Color("c9633b"), Color("aedcda"), Color("dca895")]
@@ -60,6 +76,11 @@ func _stamp(sea, key: String, rows: Array, foot: Vector2):
 		tex = ImageTexture.create_from_image(img)
 		_art[key] = tex
 	sea.draw_texture(tex, foot.round() - Vector2(tex.get_width() / 2, tex.get_height()))
+
+
+func quay(sea, p: Vector2, piers: PackedInt32Array):
+	for x in piers:
+		_stamp(sea, "quay", QUAY, p + Vector2(x, 4))
 
 
 # A marsh is not necessarily on a coast. Sample rays from the actual farm,
@@ -142,6 +163,27 @@ func visitor(sea, q: Vector2, plan: Dictionary, tick: float, dusk: float):
 		sea.draw_rect(Rect2(p, Vector2(1, 2)), Color("763f2b"))
 		for dx in [-1, 1]:
 			sea.draw_rect(Rect2(p + Vector2(dx, roundf(sin(t * 13.))), Vector2(1, 2)), Color("fcbb57"))
+
+
+# Keep domestic details inside the same checked 17-pixel lot as the house.
+# Textures are shared across villages, wind and daylight are local.
+func porch(sea, q: Vector2, lot: int, crop: int, tick: float, dusk: float):
+	var t := tick + q.x * .09 + q.y * .18
+	match lot % 7:
+		0:
+			var nap := int(dusk > .32 or fposmod(t, 13.) < 9.)
+			_stamp(sea, "hound" + str(nap), HOUND[nap], q + Vector2(-4, 2))
+			if not nap:
+				sea.draw_rect(Rect2(q + Vector2(-7, -1 + roundf(sin(t * 9.))), Vector2.ONE), Style.PALETTE.l)
+		2:
+			var catch := int(crop == FISH)
+			_stamp(sea, "porch" + str(catch), BASKETS[catch], q + Vector2(5, 1))
+		4:
+			if dusk >= .35:
+				return
+			var wind: float = absf(sea.Wind.wind(tick, sea.map_data.seed, q))
+			var raised := int(wind + .22 * sin(t * 3.) > .65)
+			_stamp(sea, "linen" + str(raised), LINEN[raised], q + Vector2(-4, -1))
 
 
 func stall(sea, plan: Dictionary, q: Vector2, tick: float):

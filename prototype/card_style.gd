@@ -75,7 +75,8 @@ func crown(sea, i: int, f: int, p: Vector2) -> void:
 	if not look.active:
 		return
 	var home: bool = i == sea.model.capital(f)
-	var frame := _frame(sea, look, home)
+	var wings: int = sea.parish.spots[i].wings if home and sea.detail >= .62 and sea.parish.spots[i] else 0
+	var frame := _frame(sea, look, home, wings)
 	var b: int = sea.model.s.build[i] if sea.detail >= .62 else 0
 	var order = sea.model.job_at(i)
 	if order and order.kind == sea.Game.BUILD and sea.detail >= .62:
@@ -243,14 +244,14 @@ func tree(sea, sets: int, wide: bool) -> Texture2D:
 	return _trees[key]
 
 
-func _frame(sea, look: Dictionary, home: bool) -> Dictionary:
+func _frame(sea, look: Dictionary, home: bool, wings := 7) -> Dictionary:
 	var detailed: bool = sea.detail >= .62
-	var key := int(home) * 2 + int(detailed)
+	var key := int(home) * 2 + int(detailed) + (wings * 4 if home and detailed else 0)
 	if not look.frames.has(key):
 		var surface := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 		_skyline(surface, look, home, detailed)
 		var back := ImageTexture.create_from_image(surface) if not surface.is_invisible() else null
-		look.frames[key] = {"back": back, "face": _facade(sea, look, home, detailed), "front": {}}
+		look.frames[key] = {"back": back, "face": _facade(sea, look, home, detailed, wings), "front": {}}
 	return look.frames[key]
 
 
@@ -289,17 +290,18 @@ func _place(img: Image, src: Image, foot: Vector2i) -> void:
 	img.blit_rect_mask(src, src, Rect2i(Vector2i.ZERO, src.get_size()), corner)
 
 
-func _roofs(sea, home: bool, detailed: bool) -> Array:
+func _roofs(sea, home: bool, detailed: bool, wings: int) -> Array:
 	# Sample the six original shingle shades once, in the same occlusion order
 	# as Sea.building. A window or chimney in front always cuts out the tile.
-	var key := int(home) * 2 + int(detailed)
+	var key := int(home) * 2 + int(detailed) + (wings * 4 if home and detailed else 0)
 	if _tiles.has(key):
 		return _tiles[key]
 	var img := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 	if detailed and home:
 		# Local halls on the left carry their own crown and card colours.
-		for foot in HOUSES:
-			_place(img, _source(sea, "house0"), foot)
+		for j in HOUSES.size():
+			if wings & (1 << j):
+				_place(img, _source(sea, "house0"), HOUSES[j])
 	_place(img, _source(sea, "keep0" if home else "town0"), Vector2i.ZERO)
 	var tiles := []
 	for x in range(-32, 33):
@@ -315,7 +317,7 @@ func _roofs(sea, home: bool, detailed: bool) -> Array:
 	return tiles
 
 
-func _facade(sea, look: Dictionary, home: bool, detailed: bool) -> Image:
+func _facade(sea, look: Dictionary, home: bool, detailed: bool, wings: int) -> Image:
 	var img := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 	var n: PackedInt32Array = look.n
 	var snow := n[TRAIL] + n[SHORE]
@@ -324,7 +326,7 @@ func _facade(sea, look: Dictionary, home: bool, detailed: bool) -> Image:
 	var regional: bool = look.theme >= 3
 	var rimed: bool = look.theme == 0 and not look.winter
 	if snow or leaves or gold or regional or rimed or look.support >= 0:
-		for tile: Vector4i in _roofs(sea, home, detailed):
+		for tile: Vector4i in _roofs(sea, home, detailed, wings):
 			var shade := tile.z
 			var capped: bool = tile.w <= n[TRAIL] or shade >= 4 or n[SHORE]
 			var color: Color

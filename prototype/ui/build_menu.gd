@@ -183,6 +183,9 @@ func help(app):
 		var button := key(k)
 		if not app.hotkeys.focused(button) and button != hovered:
 			continue
+		# The active plan already shows its cost, effect and placement rule.
+		if not opened and app.builder.active and app.builder.kind == k:
+			continue
 		var ratio := maxf(1., .72 / _scale(app))
 		var dims := Vector2(574, 102) * ratio
 		var center := rect(app).get_center().x

@@ -46,7 +46,7 @@ func _neighbours(a) -> PackedInt32Array:
 		var owner: int = g.s.who[site]
 		if g.job_at(site) or (site == Game.BEACON and (not g.s.beacon or g.s.t < g.open_at)):
 			continue
-		if (owner >= 0 and not g.peace(a.me, owner)) or (owner < 0 and site == Game.BEACON):
+		if (owner >= 0 and not g.peace(a.me, owner) and g.front_access.allows(g, a.me, _base, site)) or (owner < 0 and site == Game.BEACON):
 			result.append(site)
 	return result
 
@@ -102,8 +102,6 @@ func handle(a, key: String, pos: Vector2) -> bool:
 		reset()
 		if goal >= 0:
 			a.look_at_site(goal)
-			if a.game.route(a.me, goal) < 0:
-				a.inspector.approach(a)
 		return true
 	if key:
 		reset()
@@ -238,6 +236,8 @@ func _feedback(a) -> Array:
 		return [L.t("war.ally"), "", a.LOW]
 	if owner >= 0 and g.peace(a.me, owner):
 		return [L.t("war.truce"), "", a.LOW]
+	if source in g.adj[target] and not g.front_access.allows(g, a.me, source, target):
+		return [g.blocked_route(a.me, target, source), "", a.RED]
 	if source not in g.adj[target]:
 		return [L.t("war.no_link"), "", a.RED]
 	if not g.s.has("wars") and g.route(a.me, target) != source:

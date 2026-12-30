@@ -162,7 +162,8 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
         current = await self.dial()
         newest = (await request(current, HOST | {"v": 8}))["code"]
         browser = await self.dial()
-        versions = {6: old_code, 7: new_code, 8: newest}
+        relief = await self.dial()
+        versions = {6: old_code, 7: new_code, 8: newest, 9: (await request(relief, HOST | {"v": 9}))["code"]}
         for version, visible in versions.items():
             result = await request(browser, {"op": "list", "v": version})
             self.assertEqual(result["op"], "rooms")
@@ -215,7 +216,7 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_versions(self):
         ws = await self.dial()
         for command in ({"op": "list"}, HOST | {"v": 5}, {"op": "join", "v": 6.0},
-                        LIST | {"v": 9}, LIST | {"v": True}, LIST | {"v": "7"}, LIST | {"v": []}):
+                        LIST | {"v": 10}, LIST | {"v": True}, LIST | {"v": "7"}, LIST | {"v": []}):
             self.assertEqual(await request(ws, command), {"op": "error", "reason": "version"})
 
     async def test_metadata(self):

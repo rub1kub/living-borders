@@ -556,6 +556,10 @@ func marker_flag(p: Vector2) -> Rect2:
 # Let the city under the cursor, if there is one, win before trying the cloth.
 func flag_at(p: Vector2) -> int:
 	var g = app.game
+	# Input can arrive after changing maps but before the first draw.
+	# Never read the previous world's cached banner from the new slot.
+	if g != model or g.map_data != map_data or sites.size() != g.positions.size():
+		return -1
 	var q: Vector2 = world(p)
 	for f in g.seats:
 		var i: int = g.capital(f)
@@ -566,8 +570,7 @@ func flag_at(p: Vector2) -> int:
 			if marker_flag(screen(center)).has_point(p):
 				return i
 		else:
-			var mast := (center - Vector2(3, 53)).round()
-			if Rect2(mast + Vector2(-22 if _side < 0 else -1, -3), Vector2(23, 19)).has_point(q):
+			if parish.standard(self, i, true).box.has_point(q):
 				return i
 	return -1
 
@@ -654,37 +657,26 @@ func building(i, f, p):
 	shade(p, 20 if home else 13)
 	if detail < .62:
 		sprite(("keep" if home else "town") + key, p)
-		flag(p - (Vector2(3, 38) if home else Vector2(7, 22)), f, home)
+		parish.banner(self, i, f, home)
 		return
 	var quiet: bool = model.s.villages[i].alert < 0
 	var b = model.s.build[i]
 	var job = model.job_at(i)
 	var plan = parish.spots[i]
-	var hall: Texture2D = plan.get("hall") if plan else null
+	var annex: int = job.opt if job and job.kind == Game.BUILD else b
+	parish.annexes(self, i, p, f, home, key, annex)
 	if home:
-		if hall:
-			draw_texture(hall, (p + Vector2(-30, -6 - hall.get_height())).round())
-		for pos in [Vector2(24, -5), Vector2(-17, 4), Vector2(17, 5)]:
-			sprite("house" + key, p + pos)
-		if detail >= 1.2:
-			var annex: int = job.opt if job and job.kind == Game.BUILD else b
-			if _side < 0:
-				roof_flag(p + Vector2(-23, -27), f)
-			elif annex != Game.Works.MILL:  # Keep the right wing clear of rotating sails.
-				roof_flag(p + (Vector2(31, -20) if annex == 3 else Vector2(27, -17)), f)
 		sprite("keep" + key, p)
-		flag(p - Vector2(3, 38), f, true)
-		if quiet:
-			smoke(p + Vector2(22, -19))
-			if model.s.f[f].era % 8 == 5:
+		if quiet and plan:
+			if plan.wings & 1:
+				smoke(p + Vector2(22, -19))
+			if plan.hall_site and model.s.f[f].era % 8 == 5:
 				smoke(p + Vector2(-19, -27))
 	else:
-		if hall:
-			draw_texture(hall, (p + Vector2(-20, 2 - hall.get_height())).round())
 		sprite("town" + key, p)
-		flag(p - Vector2(7, 22), f, false)
 		if quiet:
 			smoke(p + Vector2(6, -17))
+	parish.banner(self, i, f, home)
 	var site: Vector2 = p + Vector2(31 if home else 17, 2)
 	if job and job.kind == Game.BUILD and parish.solid(self, i, site):
 		var tex: Texture2D = (

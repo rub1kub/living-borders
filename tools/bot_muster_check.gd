@@ -149,7 +149,7 @@ func support():
 	check(g.fleet.extra_count(g, 0) == 1, "one paid hull launched")
 
 
-func mixed_seats():
+func mixed_seats(squads: int, expected: int):
 	var a = camp()
 	var b = camp()
 	b.s.f[1].u = 0
@@ -160,15 +160,17 @@ func mixed_seats():
 		g.s.who[3] = 0
 		g.s.who[8] = 0
 		g.s.build[5] = 3
-		g.s.f[0].u = 5
+		g.s.f[0].u = squads
 		g.planner.styles[0] = AI.PIONEER
 		g.timers[0] = 300
 		for i in 6:
 			g.tick([0])
 		for f in [1, 2, 3]:
 			check(g.s.f[f].production == M.create(), "do not order for a human seat")
-	check(a.s.f[0].production[M.ARTILLERY].quantity == 1 and a.s.f[0] == b.s.f[0],
-		"identical orders despite different private enemy stocks")
+	# A patrol leaves on tick 200 before the production decision at 204.
+	check(a.s.claims.size() == 1 and a.s.f[0].u == squads - 1, "Account for the patrol in the field")
+	check(a.s.f[0].production[expected].quantity == 1, "Replenish four squads or prepare a siege with five")
+	check(a.s.f[0] == b.s.f[0], "identical orders despite different private enemy stocks")
 
 
 func simulate(world, seed_value: int, beacon: bool, enabled: bool):
@@ -204,7 +206,8 @@ func _initialize():
 	reserves()
 	sieges()
 	support()
-	mixed_seats()
+	mixed_seats(5, M.SQUAD)
+	mixed_seats(6, M.ARTILLERY)
 	var args := OS.get_cmdline_user_args()
 	if "--matches" in args:
 		var total := Vector3i.ZERO

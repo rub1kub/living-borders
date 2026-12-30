@@ -34,6 +34,7 @@ func run():
 		check(painter._fields[j.b].raised < 0., "no invented militia")
 		await continuity()
 		await siege()
+		await reinforcement()
 		await volleys()
 		await meeting()
 		await colours()
@@ -80,8 +81,13 @@ func routes():
 
 
 func districts():
-	for pair in [[0, 3, 1], [1, 0, 0]]:
+	for pair in [[0, 3, 1], [3, 0, 0]]:
 		var j := battle(pair[0], pair[1], pair[2])
+		# Town 3 is supplied by 5 via 8. An isolated attacker at 1 would
+		# correctly be cancelled by the host before capturing the capital.
+		if j.a == 3:
+			game.s.who[8] = 1
+		check(game.route(j.f, j.b) == j.a, "district has a supplied approach")
 		var a := {"me": j.f, "page": "", "spectating": false, "hidden_hud": false,
 			"builder": {"active": false}, "popup": "", "quote": {}, "sketching": false,
 			"claim_preview": PackedInt32Array()}
@@ -97,6 +103,7 @@ func districts():
 		a.popup = "army"
 		check(painter.preview(context).is_empty(), "no outline behind menus")
 		a.popup = ""
+		game.s.t = j.end
 		game.finish(j)
 		var captured := true
 		for id in cells:
@@ -148,6 +155,99 @@ func continuity():
 	j.power = game.defence(j.b) + 1
 	await frame(5.8)
 	check(painter._fields[j.b].lead > 0., "stronger attack beats actual militia")
+
+
+func reinforcement():
+	var j := battle(3, 0, 0)
+	game.s.who[8] = 1
+	game.s.who[1] = 0
+	game.s.t = j.clash - 1
+	var plan: Dictionary = Game.Relief.offer(game, 0, j.b)
+	if not check_order(plan, j.b, 0):
+		return
+	var squad: Dictionary = j.relief[0]
+	check(squad.source == 1 and squad.arrival == j.clash + 2, "guard's actual path and ETA")
+	var troops: Array = j.relief
+	for scale in [.17, .7, 2.4]:
+		camera(scale)
+		backdrop = false
+		var original := await frame(.7)
+		j.erase("relief")
+		var missing := await frame(.7)
+		check(original.get_data() != missing.get_data(), "visible column at zoom " + str(scale))
+		j.relief = troops
+		backdrop = true
+		await frame(.88, "help_approach_" + str(roundi(100 * scale)))
+	game.s.t = j.clash
+	check(not game.forecast(j.b, j.power, j.end).wins and painter._balance(game, j).wins,
+		"an order in transit changes the forecast, not the front")
+	if not check_order(Game.Relief.offer(game, 1, j.b), j.b, 1):
+		return
+	camera(3.45)
+	backdrop = true
+	await frame(.43, "help_contact")
+	check(painter._fields[j.b].lead > 0., "attacker advances before help")
+	game.s.t = squad.arrival
+	Game.Relief.advance(game, j)
+	await frame(.36, "help_defend")
+	check(painter._fields[j.b].lead < 0. and painter._watch.surge(j, tick) < 0.,
+		"guard turns the front on arrival")
+	backdrop = false
+	var snapshot: Dictionary = game.s.duplicate(true)
+	var pause := await frame(.51)
+	sea.clock += 41.
+	check(pause.get_data() == (await frame(.51)).get_data() and snapshot == game.s,
+		"paused columns do not move or mutate the orders")
+	game.s.t = j.counter.arrival
+	Game.Relief.advance(game, j)
+	backdrop = true
+	await frame(.34, "help_counter")
+	check(painter._fields[j.b].lead > 0. and painter._watch.surge(j, tick) > 0.,
+		"counter turns the front back exactly when joined")
+	# A two-leg journey has a slower strait before the dry, shorter road.
+	var road := {"path": PackedInt32Array([8, 3, 0]), "start": 298, "arrival": 308,
+		"strength": 2, "f": 0, "source": 8}
+	var watch = painter._watch
+	var first: Dictionary = watch._road(sea, road, 301.)
+	check(first.pos == sea.point_on(sea.paths[sea.path_id(8, 3)], 8, .5)
+		and not first.last and sea._water(Vector2i(first.pos)), "boat follows the first crossing")
+	check(watch._road(sea, road, 304.).pos == sea.sites[3]
+		and watch._road(sea, road, 308.).pos == sea.sites[0], "turn at the intermediate town")
+	j = battle(1, 0, 0)
+	j.start = 284
+	j.clash = 303
+	j.end = 309
+	j.relief = [road]
+	game.s.who[3] = 0
+	game.s.who[8] = 0
+	camera(4.)
+	sea.focus = first.pos
+	sea.visible_world = Rect2(sea.focus - size * .125, size * .25)
+	backdrop = false
+	check(not sea.visible_world.intersects(sea.paths[sea.path_id(1, 0)].bounds),
+		"the main battle is out of frame")
+	var boat := await frame(1., "help_boat")
+	j.erase("relief")
+	var ocean := await frame(1.)
+	check(boat.get_data() != ocean.get_data(), "visible boat when the town is off screen")
+	j.relief = [road]
+	backdrop = true
+	await frame(1., "help_strait")
+	game.freeze(8, 3, 15)
+	var crossing: Dictionary = watch._road(sea, road, 300.5)
+	check(crossing.ice and crossing.pos == first.pos, "the same crossing can be walked on ice")
+	backdrop = false
+	var frozen := await frame(.5)
+	check(frozen.get_data() != ocean.get_data() and frozen.get_data() != boat.get_data(),
+		"walkers visible on ice without a ferry")
+	backdrop = true
+	await frame(.5, "help_ice")
+
+
+func check_order(plan: Dictionary, town: int, side: int) -> bool:
+	var ok: bool = not plan.is_empty() and game.act(side, Game.RELIEF, town, 0, plan.terms)
+	check(ok, "host accepted support order from %d" % side)
+	return ok
 
 
 func siege():

@@ -1,4 +1,5 @@
 {
+  "war.front_first": "Take the border town of %s first",
   "war.secure": "Take land",
   "war.quick": "Attack %d vs %d",
   "event.war": "{0} declares war on {1}",
@@ -7,7 +8,7 @@
   "war.choose": "Send troops",
   "war.compare": "Power %d   Defence %d   %ds",
   "war.declared": "%s declares war on you",
-  "war.find_front": "Show route",
+  "war.find_front": "Show border",
   "war.from_town": "%s   ·   Reserve %d",
   "war.how": "Capture a town",
   "war.legacy": "The host chooses the starting town",
@@ -21,5 +22,16 @@
   "war.steps": "Tap a foreign city and declare war. During a war, tap a city to send troops. Win to take its district.",
   "war.supply": "This town is cut off from your capital",
   "war.survey": "Troops will occupy only unclaimed land",
-  "war.truce": "A truce is in force"
+  "war.truce": "A truce is in force",
+  "war.gather": "Rally guards +%d",
+  "war.dispatch": "Rally +%d defence in %ds",
+  "war.loan": "%s defence until the battle ends",
+  "war.help_due": "Guards in %ds",
+  "war.extra_due": "Attacker support in %ds",
+  "war.counter": "Reinforce attack +%d",
+  "war.counter_hint": "Spend %d from reserves. They join in %ds.",
+  "war.arrived": "Relief +%d",
+  "war.occupied": "Garrison +%d for %ds",
+  "war.away": "Guards away   −%d",
+  "war.counter_delay": "Garrison +%d for %ds. March takes %ds longer."
 }

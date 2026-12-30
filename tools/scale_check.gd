@@ -121,6 +121,7 @@ func _run():
 	vp.add_child(light)
 	_dimensions()
 	_architecture()
+	await _boundaries(home, "bay")
 	_layout(home)
 	if DisplayServer.get_name() == "headless":
 		folder = ""
@@ -134,11 +135,13 @@ func _run():
 	await _shot("meadow", Vector2(584, 156), 4.8)
 	await _shot("coast", Vector2(165, 246), 4.6)
 	await _shot("grove", Vector2(231, 162), 4.8)
+	await _inlet(home)
 	var map = Game.World.new()
 	var tiles = Game.World.make_tiles("wall", 700, 55)
 	check(map.configure("wall", 700, "", tiles, [], 3, 12), "Generated map")
 	home = _world(map)
 	center = sea.sites[home]
+	await _boundaries(home, "wall")
 	for kind in [Game.Works.MILL, Game.Works.STORE, Game.Works.FORT]:
 		var pos := center + Vector2((kind - 2) * 50, 66)
 		if sea.parish._dry(sea, pos, Vector2i(16, 10)):
@@ -325,6 +328,65 @@ func _architecture():
 	check(variants.size() == Game.Works.NAMES.size() - 1, "Every civic specialization has a distinct building")
 
 
+func _inlet(home: int):
+	var p := Vector2(188, 222)
+	game.s.plots[home] = [p, home]
+	game.apply_plots()
+	sea.sync_plots(game)
+	game.s.build[home] = 0
+	for idx in game.frontier.grid.disc(p, 74.):
+		game.frontier.place(game.s, idx, 0)
+	game.s.land_rev += 1
+	await _shot("inlet", p, 4.)
+	var parish = sea.parish
+	var plan: Dictionary = parish.spots[home]
+	check(not plan.homes.is_empty() and plan.crop == parish.trades.FISH, "Shore town keeps a fishing quarter")
+	for door in plan.homes:
+		for y in range(-17, 2):
+			for x in range(-8, 9):
+				var pixel: Vector2 = door + Vector2(x, y)
+				check(not sea._water(Vector2i(pixel)) and game.s.land[game.frontier.grid.index_of(pixel)] == 1,
+					"Owned and dry from eaves to doorstep")
+	for lot in plan.pennants:
+		var center: Vector2 = plan.homes[lot] + Vector2(5 * sea._side, -17)
+		check(parish._owned(sea, home, center, Vector2i(6, 6)), "Pennant stays inland")
+	await _shot("inlet_far", p, 1.35)
+
+
+func _boundaries(home: int, scene: String):
+	var parish = sea.parish
+	var s = game.s
+	var frontier = game.frontier
+	var p: Vector2 = sea.sites[home]
+	var zoom: float = 3.8 * game.map_data.scale
+	await _shot(scene + "_start", p, zoom)
+	var plan: Dictionary = parish.spots[home]
+	var mast: Dictionary = parish.standard(sea, home, true)
+	check(mast.foot.is_finite(), "Capital flag fits in original territory")
+	# Mature cities need actual land. Expand, recede and restore without
+	# resetting the camera or moving a single pre-existing map point.
+	for idx in frontier.grid.disc(p, 113.):
+		if s.land[idx] == 0:
+			frontier.place(s, idx, 0)
+	s.land_rev += 1
+	await _shot(scene + "_broad", p, zoom)
+	check(not is_same(plan, parish.spots[home]), "New land refreshes visible streets")
+	plan = parish.spots[home]
+	s.land_rev += 1
+	await _shot(scene + "_elsewhere", p, zoom)
+	check(is_same(plan, parish.spots[home]), "Remote borders preserve the same street plan")
+	if plan.homes.is_empty():
+		check(false, "Expected a home on annexed land")
+		return
+	var door: Vector2 = plan.homes[0]
+	var idx: int = frontier.grid.index_of(door - Vector2(7, 15))
+	for f in [-1, 1, 0]:
+		frontier.place(s, idx, f)
+		s.land_rev += 1
+		await _shot(scene + "_claim_" + str(f), p, zoom)
+		check((door in parish.spots[home].homes) == (f == 0), "A single lost cell clears the entire house")
+
+
 func _layout(home: int):
 	var parish = sea.parish
 	parish.begin(sea)
@@ -336,6 +398,7 @@ func _layout(home: int):
 		var center: Vector2 = door - Vector2(0, Units.LOT.y + 1)
 		var box := Rect2(center - Vector2(Units.LOT), Vector2(Units.LOT * 2))
 		check(parish._dry(sea, center, Units.LOT) and parish.solid(sea, home, door), "Dry foundation")
+		check(parish._owned(sea, home, center + Vector2.DOWN, Units.LOT + Vector2i.DOWN), "Entire house belongs to its town")
 		check(Rect2(origin - Vector2(85, 85), Vector2(170, 170)).encloses(box), "Camera margin")
 		for other in lots:
 			check(not box.intersects(other), "Distinct homes")

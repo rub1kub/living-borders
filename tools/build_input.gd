@@ -90,6 +90,15 @@ func _shelf_input():
 		await click(toggle.get_center())
 		await key(KEY_ESCAPE)
 		check(not app.popup and not app.builder.active, "Закрытие каталога без смены инструмента")
+		await button("plan_tool_4")
+		await key(KEY_F)
+		check(app.builder.active and not app.builder.point.is_finite()
+			and not control("plan_locate").has_area() and not control("plan_ok").has_area()
+			and app.builder._guidance(app, false) == app.L.t("plan.site_shipyard"),
+			"Верфь ждёт выбора берега вручную, F не выбирает за игрока")
+		controls_fit("Выбор берега %s" % preset[2])
+		await capture_frame("yard_manual_" + preset[2])
+		await button("plan_cancel")
 		for slot in 5:
 			check(app.builder.shortcut(slot) == slot, "Быстрый доступ не переставил здания")
 	app.options = original
@@ -333,25 +342,24 @@ func build(kind: int, pos: Vector2, home: int) -> bool:
 		await rejected(INLAND, "works.shore")
 		check(app.builder._reason(app) == app.L.t("works.shore"), "The marker explains that a shipyard needs water")
 		await capture_frame("yard_inland")
-		var camera: Vector2 = app.sea.focus
-		var zoom: float = app.sea.zoom
+		var inland: Vector2 = app.builder.point
 		await key(KEY_F)
-		check(app.builder.offer.get("site_ok", false) and app.builder.point.is_finite()
-				and wallet() == budget and s.works.size() == count,
-				"Find shore pins a legal site without payment")
-		await key(KEY_N)
-		var pinned: Vector2 = app.builder.point
-		await key(KEY_N)
-		check(not app.popup and app.builder.active and app.builder.point == pinned, "The catalogue preserves the preview")
-		await capture_frame("yard_coast")
-		app.sea.zoom = zoom
-		app.sea.focus = camera
-		app.sea.change()
-		await frame()
+		check(not control("plan_locate").has_area() and not control("plan_ok").has_area()
+			and app.builder.point == inland and wallet() == budget and s.works.size() == count,
+			"The player must pick a new site after an invalid placement")
 	if kind == Works.FORT:
 		await touch(app.sea.screen(pos))
 	else:
 		await click(app.sea.screen(pos))
+	if kind == Works.SHIPYARD:
+		var pinned: Vector2 = app.builder.point
+		await key(KEY_N)
+		await key(KEY_N)
+		check(not app.popup and app.builder.active and app.builder.point == pinned
+			and pinned.distance_to(pos) < 1. and not control("plan_locate").has_area()
+			and app.builder.offer.get("site_ok", false) and wallet() == budget and s.works.size() == count,
+			"The catalogue preserves the manually selected coast without spending")
+		await capture_frame("yard_coast")
 	var offer: Dictionary = app.builder.offer.duplicate()
 	if not check(
 		(
@@ -803,6 +811,11 @@ func _overview_plan():
 		and control("plan_locate").has_area() and not g.s.works and wallet() == budget,
 		"Обзор оставляет метку и не принимает Enter"
 	)
+	await key(KEY_F)
+	check(not app.sea.overview and plan.point == spot and control("plan_ok").has_area()
+		and not control("plan_locate").has_area() and not g.s.works and wallet() == budget,
+		"F возвращает камеру к выбранному игроком участку")
+	await key(KEY_0)
 	await touch(app.sea.screen(spot) + Vector2(16, 0))
 	await create_timer(.55).timeout
 	check(

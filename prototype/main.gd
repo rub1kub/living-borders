@@ -381,6 +381,8 @@ func reset(ready_image: Image = null):
 	last_attack = -1
 	combat.shown = PackedInt64Array()
 	combat.pressed = PackedInt64Array()
+	combat.support_terms.clear()
+	combat.held_support = PackedInt64Array()
 	last_battle = {}
 	battle_until = 0.
 
@@ -1419,6 +1421,14 @@ func tap(key, p):
 			return
 		if key not in ["", "close", "esc", "minus", "plus", "normal", "pause", "speed"]:
 			return
+	if running and (key.begins_with("relief") or key.begins_with("dispatch")):
+		var site := int(key.trim_prefix("relief").trim_prefix("dispatch"))
+		var order: PackedInt64Array = combat.held_support if pressed and pressed_id == key else combat.support_terms.get(key, PackedInt64Array())
+		if not net.play(Game.RELIEF, site, 0, order):
+			toast(L.t("battle.recheck"))
+		else:
+			play_fx("march")
+		return
 	if running and (key.begins_with("alert") or key.begins_with("rally")):
 		var site := int(key.substr(5))
 		if site < 0 or site >= game.positions.size():
@@ -1732,6 +1742,7 @@ func start_input(p, button = 0, outline := false):
 	down = p
 	pointer = p
 	pressed_id = hit(p) if button == 0 else ""
+	combat.held_support = combat.support_terms.get(pressed_id, PackedInt64Array())
 	_pressed_draft = game.s.f[me].draft if pressed_id.begins_with("take") else -1
 	_pressed_claim = game.frontier.terms(quote) if pressed_id == "claim_ok" else PackedInt64Array()
 	if not button and not pressed_id and not outline:

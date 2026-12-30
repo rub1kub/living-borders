@@ -5,6 +5,31 @@ const L = preload("res://i18n/catalog.gd")
 const Game = preload("res://game.gd")
 var shown := PackedInt64Array()
 var pressed := PackedInt64Array()
+var support_terms := {}
+var held_support := PackedInt64Array()
+
+
+func _help(a, j: Dictionary, key: String) -> Dictionary:
+	var plan := Game.Relief.offer(a.game, a.me, j.b)
+	if plan:
+		support_terms[key] = plan.terms
+	return plan
+
+
+func _journey(j: Dictionary, now: int) -> String:
+	var eta := Game.Relief.in_transit(j, now)
+	if eta > 0:
+		return L.t("war.help_due") % eta
+	if j.has("counter") and j.counter.arrival > now:
+		return L.t("war.extra_due") % (j.counter.arrival - now)
+	return ""
+
+
+func _donors(g, plan: Dictionary) -> String:
+	var towns := PackedStringArray()
+	for troop in plan.troops:
+		towns.append(g.title(troop.source) + " −" + str(troop.strength))
+	return L.t("war.loan") % ", ".join(towns)
 
 
 func danger(app) -> Dictionary:
@@ -42,11 +67,17 @@ func warning(app, j: Dictionary):
 	var clash: bool = g.s.t >= j.clash
 	var label := L.t("battle.danger" if clash else "battle.approach") % [place, (j.end if clash else j.clash) - g.s.t]
 	app.text_at(x - 230 * factor, 53, label, 20 * factor, app.BONE if over else tone, app.bold, 0, 264 * factor)
-	if manual:
+	var key := "relief" + str(j.b)
+	var plan := _help(app, j, key) if state.wins and not automatic and not manual else {}
+	if plan:
+		app.btn(Rect2(x + 42 * factor, 23, 192 * factor, 47), key,
+			L.t("war.gather") % plan.strength, true, 17 * factor)
+	elif manual:
 		app.btn(Rect2(x + 42 * factor, 23, 192 * factor, 47), "rally" + str(j.b), L.t("battle.rally"), true, 17 * factor)
 	else:
 		var status := "battle.auto" if automatic else "combat.at_risk" if state.wins else "battle.holding"
-		app.text_at(x + 228 * factor, 53, L.t(status), 18 * factor, tone, app.bold, 2, 186 * factor)
+		var journey := _journey(j, g.s.t)
+		app.text_at(x + 228 * factor, 53, journey if journey else L.t(status), 18 * factor, tone, app.bold, 2, 186 * factor)
 
 
 func receipt(a, line: String, record: Dictionary):
@@ -83,7 +114,7 @@ func marker(app, j: Dictionary, center: Vector2):
 	app.draw_line(mast, mast + Vector2(0, 16), app.BONE, 2.)
 	app.draw_colored_polygon(PackedVector2Array([mast, mast + Vector2(13, 0),
 		mast + Vector2(9, 4), mast + Vector2(13, 9), mast + Vector2(0, 9)]), app.C[j.f])
-	app.center(center.x - 46, center.y + 6, str(j.power), 16, app.BONE, app.bold, 26)
+	app.center(center.x - 46, center.y + 6, str(state.power), 16, app.BONE, app.bold, 26)
 	app.icon("guard", center.x - 20, center.y, 18)
 	app.center(center.x + 3, center.y + 6, str(state.defence), 16, app.BONE, app.bold, 25)
 	var clash: bool = g.s.t >= j.clash
@@ -144,7 +175,7 @@ func _outlook(a, state: Dictionary) -> Array:
 	return [L.t("combat.lead"), a.MINT]
 
 
-func _declaration(a, d, i: int, f: int, left: float, x: float, top: float):
+func _declaration(a, d, i: int, f: int, x: float, top: float):
 	var g = a.game
 	var can: bool = g.can_declare(a.me, f)
 	var prompt: bool = can and a.war_prompt == f
@@ -182,8 +213,6 @@ func _declaration(a, d, i: int, f: int, left: float, x: float, top: float):
 		d.btn(first, key, L.t("envoy.declare"), can, 18, not can)
 		if g.countries() > 2:
 			d.btn(second, "talk" + str(f), L.t("hud.diplomacy"), false, 18)
-		if remote:
-			d.btn(Rect2(left, top + 110, 252, 46), "bridgehead", L.t("combat.next_site"), false, 17)
 
 
 func attack(a, d, i: int, left: float, x: float, top: float):
@@ -191,7 +220,7 @@ func attack(a, d, i: int, left: float, x: float, top: float):
 	var f: int = g.s.who[i]
 	if f >= 0 and not g.at_war(a.me, f):
 		shown = PackedInt64Array()
-		_declaration(a, d, i, f, left, x, top)
+		_declaration(a, d, i, f, x, top)
 		return
 	var r: Dictionary = g.rate(a.me, i, Game.ATTACK, a.assault_extra, a.march_origin)
 	shown = g.march_terms(i, r)
@@ -206,9 +235,9 @@ func attack(a, d, i: int, left: float, x: float, top: float):
 			d.btn(Rect2(x, top + 110, width, 46), "bridgehead", L.t("combat.change_origin"), true, 18)
 			return
 		d.text_at(x, top + 34, L.t("combat.too_far"), 21, a.GOLD, a.bold, 0, 444)
-		d.text_at(x, top + 64, L.t("combat.route_hint"), 18, a.BONE, a.body, 0, 477)
+		var road: String = r.err if r.err and r.err != L.t("rules.no_route_to_the_capital") else L.t("combat.route_hint")
+		d.text_at(x, top + 64, road, 18, a.BONE, a.body, 0, 477)
 		d.text_at(x, top + 90, L.t("combat.route_link"), 18, a.BONE, a.body, 0, 477)
-		d.btn(Rect2(x, top + 110, width, 46), "bridgehead", L.t("combat.next_site"), true, 18)
 		return
 
 	var clock := L.t("combat.travel") % [maxi(0, r.time - Game.CLASH_SECONDS), Game.CLASH_SECONDS]
@@ -218,8 +247,10 @@ func attack(a, d, i: int, left: float, x: float, top: float):
 	var support := _support(r)
 	var blocked: bool = not r.err.is_empty()
 	var note: String = r.err if blocked else _stakes(g, i)
+	if not blocked and g.occupation(i, g.s.t):
+		note = L.t("war.counter_delay") % [g.occupation(i, g.s.t), g.s.villages[i].watch_until - g.s.t, Game.RETURN_DELAY]
 	var tone: Color = a.RED if blocked else a.BONE
-	if not blocked and support and (not state.wins or state.militia):
+	if not blocked and support and not g.occupation(i, g.s.t) and (not state.wins or state.militia):
 		note = outlook[0]
 		tone = outlook[1]
 	d.text_at(x, top + 32, L.t("battle.incoming") % [r.power, state.defence], 20, a.BONE, a.bold, 0, 211)
@@ -269,19 +300,39 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 	_origin(a, d, j.a, left, top, clock, a.GOLD)
 	var support := _support(j)
 	var who: String = L.t("combat.your_army") if j.f == a.me else g.country(j.f)
-	d.text_at(x, top + 34, L.t("battle.incoming") % [j.power, state.defence], 21, a.BONE, a.bold, 0, 225)
+	d.text_at(x, top + 34, L.t("battle.incoming") % [state.power, state.defence], 21, a.BONE, a.bold, 0, 225)
 	d.text_at(x + 447, top + 34, d.fit_name(who, a.bold, 18, 205), 18, a.C[j.f], a.bold, 2, 205)
-	if support:
+	var key := "dispatch" + str(i)
+	var plan := _help(a, j, key) if a.me == j.f or a.me == g.s.who[i] else {}
+	var journey := _journey(j, g.s.t)
+	if j.f == a.me and plan:
+		d.text_at(x, top + 68, L.t("war.counter_hint") % [plan.strength, plan.eta], 17, a.GOLD, a.body, 0, 475)
+		d.btn(Rect2(x, top + 94, 480, 50), key, L.t("war.counter") % plan.strength, true, 18)
+		return
+	if journey and not plan:
+		d.text_at(x, top + 67, journey, 18, a.GOLD, a.bold, 0, 480)
+	elif support and not plan:
 		d.text_at(x, top + 67, _squads(j.units) + "   " + support, 18, a.BONE, a.body, 0, 480)
 	if g.s.who[i] != a.me:
 		var outlook := _outlook(a, state)
-		d.text_at(x, top + (102 if support else 83), outlook[0], 19, outlook[1] if j.f == a.me else a.BONE, a.bold, 0, 475)
+		d.text_at(x, top + (102 if support or journey else 83), outlook[0], 19, outlook[1] if j.f == a.me else a.BONE, a.bold, 0, 475)
 		d.text_at(x, top + 134, _stakes(g, i), 18, a.LOW, a.body, 0, 475)
 		return
 	var player: Dictionary = g.s.f[a.me]
 	var can_save: bool = state.militia and player.u >= 2
+	if plan and (not can_save or not player.guard or not g.guard_plan([], a.me).has(i)):
+		d.text_at(x, top + 67, _donors(g, plan), 17, a.GOLD, a.body, 0, 480)
+		var add_fort: bool = not can_save and i != g.BEACON and j.end - g.s.t > g.Works.TIME[g.Works.FORT] and g.Works.fort_bonus(g, i, j.end) == 0
+		var amount := L.t("war.dispatch") % [plan.strength, plan.eta]
+		d.btn(Rect2(x, top + 94, 282 if add_fort or can_save else 480, 48), key, amount, true, 17)
+		if can_save:
+			d.btn(Rect2(x + 292, top + 94, 188, 48), "defend", L.t("battle.rally"), false, 17)
+		elif add_fort:
+			var cost: int = g.Works.COST[g.Works.FORT]
+			d.btn(Rect2(x + 292, top + 94, 188, 48), "reinforce", L.t("battle.fort") % cost, player.w >= cost, 17, player.w < cost)
+		return
 	if can_save and not player.guard:
-		if not support:
+		if not support and not journey:
 			d.text_at(x, top + 70, L.t("combat.rally_hint"), 18, a.GOLD, a.body, 0, 475)
 		d.btn(Rect2(x, top + 94, 480, 50), "defend", L.t("hud.militia_2_squads_2_defense"), true, 18)
 		return
@@ -304,9 +355,9 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 		and g.Works.fort_bonus(g, i, j.end) == 0 and state.gap <= (4 if player.u >= 2 else 2)
 	)
 	var color: Color = a.MINT if not state.wins else a.GOLD if can_save else a.RED
-	d.text_at(x, top + (124 if support or build else 94), text, 18, color, a.bold, 0, 279 if build else 476)
+	d.text_at(x, top + (124 if support or build or journey else 94), text, 18, color, a.bold, 0, 279 if build else 476)
 	if build:
-		if not support:
+		if not support and not journey and not plan:
 			var hint := L.t("combat.build_both" if state.gap > 2 else "combat.build_fort")
 			d.text_at(x, top + 70, hint, 18, a.BONE, a.body, 0, 475)
 		var cost: int = g.Works.COST[g.Works.FORT]
@@ -340,6 +391,8 @@ func reason(a, record: Dictionary) -> String:
 	var line := L.t("battle.incoming") % [record.power, initial]
 	if initial != record.defence:
 		line += " → " + str(record.defence)
+	if record.get("relief", 0):
+		line += " · " + L.t("war.arrived") % record.relief
 	if record.militia:
 		line += " · " + L.t("battle.ready")
 	elif record.power == record.defence:

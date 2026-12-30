@@ -361,8 +361,6 @@ func handle(app, key: String, p: Vector2) -> bool:
 		if point.is_finite() and not _visible(app):
 			app.zoom_to(point)
 			refresh(app, true)
-		elif kind:
-			_find_site(app)
 	elif key == "":
 		var destination: Vector2 = app.sea.world(p)
 		# The first tap in the overview moves the camera, not a pinned site.
@@ -465,18 +463,6 @@ func shortcut(slot: int) -> int:
 	return Menu.QUICK[slot] if slot >= 0 and slot < Menu.QUICK.size() else -1
 
 
-func _find_site(app):
-	var origin: Vector2 = point if point.is_finite() else app.sea.focus
-	var candidate: Vector2 = preload("res://ui/site_finder.gd").find(app.game, app.me, kind, origin)
-	if not candidate.is_finite():
-		app.toast(L.t("plan.no_coast" if kind in [Works.HARBOR, Works.SHIPYARD] else "plan.missing"))
-		return
-	point = candidate
-	_shown_point = Vector2.INF
-	app.zoom_to(point)
-	refresh(app, true)
-
-
 func _reason(app) -> String:
 	var why: String = offer.err
 	if kind:
@@ -553,10 +539,9 @@ func draw(app):
 	var chosen := point.is_finite()
 	var locate := chosen and not _visible(app)
 	var valid: bool = chosen and not locate and not offer.is_empty() and not offer.err
-	var find: bool = kind > 0 and not valid and not locate
 	var x := b.position.x + 17 * ratio
 	var y := b.position.y
-	var right := b.end.x - (226. if chosen or find else 76.) * ratio
+	var right := b.end.x - (226. if valid or locate else 76.) * ratio
 	var label := Menu.title(kind, app.game, app.me)
 	if source >= 0:
 		label = L.t("plot.move_home" if home else "hud.relocate")
@@ -585,8 +570,8 @@ func draw(app):
 		app.text_at(x, y + 81 * ratio, msg, 17 * ratio, app.LOW, app.body, 0, right - x)
 	_shown_point = Vector2.INF
 	var ok := Rect2(b.end.x - 217 * ratio, y + 26 * ratio, 146 * ratio, 48 * ratio)
-	if locate or find:
-		app.btn(ok, "plan_locate", L.t("army.locate" if locate else "plan.find"), locate, 17 * ratio)
+	if locate:
+		app.btn(ok, "plan_locate", L.t("army.locate"), true, 17 * ratio)
 	elif valid:
 		var action := "plot.move_home" if home else "hud.relocate"
 		if source < 0:

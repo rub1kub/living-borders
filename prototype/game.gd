@@ -10,9 +10,12 @@ const Chronicle = preload("res://chronicle.gd")
 const TRAIN := 10
 const NAVAL := 11
 const MUSTER := 12
+const RELIEF := 13
+const Relief = preload("res://relief.gd")
 const Muster = preload("res://muster.gd")
 var _perks := {}
 var _outcomes := {}
+var _resolving := []
 const Economy = preload("res://economy.gd")
 const Hearth = preload("res://hearth.gd")
 const Plots = preload("res://plots.gd")
@@ -26,6 +29,7 @@ var new_roads: Array = []
 var new_ferries := {}
 var plot_revision := 0
 var frontier = preload("res://frontier.gd").new()
+var front_access = preload("res://front_access.gd").new()
 const FREE_FOR_ALL := 0
 const TWO_TEAMS := 1
 const COOP := 2
@@ -122,6 +126,8 @@ const START_GOLD := 8
 const RECOVERY_TIME := 90
 const AFTERMATH_TIME := 10
 const CLASH_SECONDS := 6
+const HOLD_GROUND := 30
+const RETURN_DELAY := 6
 var s: Dictionary
 var rng = RandomNumberGenerator.new()
 var adj = []
@@ -621,19 +627,35 @@ func _defence(i: int, fort: int, militia: bool) -> int:
 	return v + extra
 
 
+func occupation(i: int, when: int) -> int:
+	var town: Dictionary = s.villages[i]
+	return town.get("watch", 0) if town.get("watch_until", 0) > when and town.get("watch_owner", -1) == s.who[i] else 0
+
+
+func _guards(i: int, job: Dictionary, when: int) -> int:
+	if i == BEACON or s.who[i] < 0:
+		return 0
+	return occupation(i, when) + Relief.present(job, when) - Relief.lent(self, i, when)
+
+
 func defence(i: int) -> int:
-	return _defence(i, Works.fort_bonus(self, i), job_at(i).get("militia", false))
+	var job: Dictionary = job_at(i)
+	return _defence(i, Works.fort_bonus(self, i), job.get("militia", false)) + _guards(i, job, s.t)
 
 
 ## Public preview and final resolution. Only count reinforcements already
 ## ordered. The opponent's reserve and standing order are private in PvP.
 func forecast(i: int, power: int, end_at: int) -> Dictionary:
-	var raised: bool = job_at(i).get("militia", false)
+	var job: Dictionary = job_at(i)
+	var raised: bool = job.get("militia", false)
 	var fort := Works.fort_bonus(self, i, end_at)
-	var resistance := _defence(i, fort, raised)
+	var resistance := _defence(i, fort, raised) + _guards(i, job, end_at)
+	if job.has("counter") and s.t < job.counter.arrival and job.counter.arrival <= end_at:
+		power += job.counter.strength
 	var gap := power - resistance
 	return {
 		"defence": resistance,
+		"power": power,
 		"gap": gap,
 		"wins": gap > 0,
 		"militia": s.who[i] >= 0 and not raised and gap > 0 and gap <= 2,
@@ -648,12 +670,27 @@ func job_at(i):
 	return {}
 
 
+func blocked_route(f: int, i: int, source: int = -1) -> String:
+	var linked: PackedByteArray = _network(f).linked
+	var blocked := false
+	for a in adj[i]:
+		if not linked[a] or (source >= 0 and a != source):
+			continue
+		if front_access.allows(self, f, a, i):
+			return ""
+		blocked = true
+		var town: int = front_access.blocked_by(self, f, a, i)
+		if town >= 0 and s.who[town] == s.who[i]:
+			return L.t("war.front_first") % title(town)
+	return L.t("plot.blocked" if blocked else "rules.no_route_to_the_capital")
+
+
 func route(f, i):
 	var best = -1
 	var bestscore = -999
 	var linked: PackedByteArray = _network(f).linked
 	for a in adj[i]:
-		if not linked[a]:
+		if not linked[a] or not front_access.allows(self, f, a, i):
 			continue
 		var score = 10 if not cross(a, i) else 5 if iced(a, i) else 0
 		if score > bestscore:
@@ -689,7 +726,7 @@ func can_march(f: int, target: int) -> bool:
 func rate(f, i, kind, opt = 0, source := -1):
 	var a: int = -1
 	if source >= 0 and kind == ATTACK:
-		if source in adj[i] and s.who[source] == f and _network(f).linked[source]:
+		if source in adj[i] and s.who[source] == f and _network(f).linked[source] and front_access.allows(self, f, source, i):
 			a = source
 	elif kind in [SETTLE, ATTACK]:
 		a = route(f, i)
@@ -746,8 +783,10 @@ func rate(f, i, kind, opt = 0, source := -1):
 			res.err = L.t("rules.can_t_relocate")
 		else:
 			res.err = Plots.site_error(self, f, i)
+			if not res.err and not front_access.allows(self, f, opt, i):
+				res.err = L.t("plot.blocked")
 	elif a == -1:
-		res.err = L.t("rules.no_route_to_the_capital")
+		res.err = blocked_route(f, i, source)
 	elif kind == SETTLE and owner == -1 and i != BEACON:
 		# AI uses suggested sites, but no capital or colony may appear on
 		# a neighbour's claimed plot or displace a manually placed town.
@@ -836,6 +875,8 @@ func rate(f, i, kind, opt = 0, source := -1):
 		res.time += 3
 	if kind == ATTACK and res.time > 0:
 		res.time = maxi(7, ceili(res.time * 100. / (100. + perk(f, "speed"))))
+		if occupation(i, s.t):
+			res.time += RETURN_DELAY
 	if job_at(i):
 		res.err = L.t("rules.order_in_progress")
 	if res.err == "":
@@ -904,6 +945,8 @@ func act(f, kind, i, opt = 0, terms := PackedInt64Array()):
 	if not alive(f) or s.winner >= 0:
 		return false
 	var p = s.f[f]
+	if kind == RELIEF:
+		return opt == 0 and Relief.send(self, f, i, terms)
 	if kind == MUSTER:
 		return Muster.order(self, f, i, opt)
 	if kind == TRAIN:
@@ -999,7 +1042,10 @@ func cancel(j, truce := false):
 		if cause == "source":
 			note("event.lost_origin", [j.b, j.a])
 	var p = s.f[j.f]
-	p.u = maxi(p.u, mini(cap(j.f), p.u + j.units))
+	var returning: int = j.units
+	if j.has("counter") and not j.counter.get("joined", false):
+		returning += j.counter.strength
+	p.u = maxi(p.u, mini(cap(j.f), p.u + returning))
 	if j.kind == MOVE:
 		p.move += 1
 	s.jobs.erase(j)
@@ -1051,13 +1097,17 @@ func finish(j):
 	# builders arrive. Recheck before moving residents or painting its centre.
 	if j.kind in [SETTLE, MOVE]:
 		var cell: int = frontier.grid.index_of(positions[i])
-		if old >= 0 or s.land[cell] not in [0, f + 1]:
+		if (old >= 0 or s.land[cell] not in [0, f + 1] or (not s.land[cell] and frontier.guarded(self, f, cell))
+			or not front_access.allows(self, f, j.a, i)):
 			if j.kind == SETTLE:
 				p.g += j.paid.x
 				p.w += j.paid.y
 			p.plot_return = {"at": s.t, "moved": j.kind == MOVE}
 			cancel(j)
 			return
+	if j.kind == ATTACK and (not _network(f).linked[j.a] or not front_access.allows(self, f, j.a, i)):
+		cancel(j)
+		return
 	if j.kind == ATTACK and old >= 0 and not at_war(f, old):
 		cancel(j, true)
 		return
@@ -1081,6 +1131,7 @@ func finish(j):
 			"time": s.t, "target": i, "source": j.a, "attacker": f, "defender": old,
 			"won": outcome.wins, "power": j.power, "defence": outcome.defence,
 			"initial_defence": j.get("initial_defence", outcome.defence),
+			"relief": Relief.present(j, s.t), "counter": j.get("counter", {}).get("strength", 0),
 			"militia": j.get("militia", false), "extra": j.get("extra", 0),
 			"guns": j.get("guns", 0), "units": j.units, "siege": j.get("siege", 0)
 		}
@@ -1105,6 +1156,11 @@ func finish(j):
 			note("event.fallen", [i])
 			s.f[old].hand = []
 		else:
+			# A newly occupied town has a temporary watch. Its bonus
+			# expires on the match clock, including during a counterattack.
+			s.villages[i].watch = mini(j.units, 2)
+			s.villages[i].watch_owner = f
+			s.villages[i].watch_until = s.t + HOLD_GROUND
 			note("event.captured", [i, capital(f)])
 	s.who[i] = f
 	frontier.settled(self, j, old)
@@ -1184,10 +1240,16 @@ func tick(bots):
 			s.bridges.erase(h)
 	treaties.tick(self, bots)
 	if s.jobs:
+		for job in s.jobs:
+			if job.kind == ATTACK:
+				Relief.advance(self, job)
 		_reinforce(bots)
-	for j in s.jobs.duplicate():
+	# Keep departing guards committed through every simultaneous battle.
+	_resolving = s.jobs.duplicate()
+	for j in _resolving:
 		if j.end <= s.t:
 			finish(j)
+	_resolving.clear()
 	for j in s.jobs.duplicate():
 		if not alive(j.f) or s.who[j.a] != j.f:
 			cancel(j)

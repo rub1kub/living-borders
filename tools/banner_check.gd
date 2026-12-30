@@ -120,17 +120,26 @@ func close_view():
 	var g = app.game
 	var i: int = g.capital(0)
 	var center: Vector2 = g.positions[i]
+	# Full streets and a tall flag require actual claimed land. The smaller
+	# starting domain can only carry a short flag on the parapet.
+	for idx in g.frontier.grid.disc(center, 105.):
+		if g.s.land[idx] == 0:
+			g.frontier.place(g.s, idx, 0)
+	g.s.land_rev += 1
 	app.sea.focus = center - Vector2(0, 10)
 	app.sea.zoom = 2.2
 	app.sea.change()
 	await frame()
-	var fly: Vector2 = app.sea.screen(center + Vector2(-21, -50))
+	var mast: Dictionary = app.sea.parish.standard(app.sea, i, true)
+	var fly: Vector2 = app.sea.screen(mast.box.position + Vector2(4, 6))
 	await click(fly)
 	check(app.selected == i and app.popup == "", "Click on outer edge of home standard")
 	await key(KEY_ESCAPE)
 	await drag_from(fly)
 	await roof_pixels(i, false)
-	var source: int = g.adj[i][0]
+	# On the classic bay, 5–8–3 supplies the attack across the channel.
+	var source := 3
+	g.s.who[8] = 1
 	g.s.who[source] = 1
 	app.me = 1
 	g.s.t = maxi(50, g.s.t)

@@ -687,6 +687,20 @@ func _pressure(field: Dictionary, outlook: Dictionary, t: float) -> float:
 	return lerpf(field.previous, lead, turn)
 
 
+# The host's final forecast includes orders still on the road. The two
+# formations only give ground to troops that have actually reached them.
+func _balance(g, j: Dictionary) -> Dictionary:
+	var state: Dictionary = g.forecast(j.b, j.power, j.end)
+	var counter: Dictionary = j.get("counter", {})
+	if counter and not counter.get("joined", false):
+		state.power = j.power
+	if j.has("relief"):
+		state.defence -= g.Relief.present(j, j.end) - g.Relief.present(j, g.s.t)
+	state.gap = state.power - state.defence
+	state.wins = state.gap > 0
+	return state
+
+
 func _battlefield(sea, j, home: Vector2, owner: int, marching: bool) -> Dictionary:
 	var field: Dictionary = _incoming.get(j.b, {}) if marching else _fields.get(j.b, {})
 	if not _matches(field, sea, j):
@@ -710,15 +724,15 @@ func paint(sea, j) -> void:
 	var clash: float = j.get("clash", j.end - 6)
 	var marching := now < clash
 	var route = sea.paths[sea.path_id(j.a, j.b)]
-	if marching:
-		if not sea.visible_world.intersects(route.bounds):
-			return
-	elif not sea.visible_world.intersects(route.bounds):
+	# A column from the other side of town can be in view long before
+	# either the attackers or their destination enters the camera.
+	var incoming: bool = _watch.on_screen(sea, j, now)
+	if not incoming and not sea.visible_world.intersects(route.bounds):
 		return
 	var owner: int = sea.model.s.who[j.b]
 	var field := _battlefield(sea, j, home, owner, marching)
 	var stage := _stage(sea, j, field)
-	if not marching and not sea.visible_world.grow(48. * stage.unit).has_point(stage.center) and not sea.visible_world.has_point(home):
+	if not incoming and not marching and not sea.visible_world.grow(48. * stage.unit).has_point(stage.center) and not sea.visible_world.has_point(home):
 		return
 	var frame := Frame.new()
 	frame.unit = stage.unit
@@ -735,7 +749,7 @@ func paint(sea, j) -> void:
 	var column: Vector2 = stage.assembly
 	if marching:
 		column = _column(sea, j, stage, route, progress)
-		if not sea.visible_world.has_point(column) and not sea.visible_world.has_point(home):
+		if not incoming and not sea.visible_world.has_point(column) and not sea.visible_world.has_point(home):
 			return
 	frame.rear = column - field.axis * 11. * frame.unit
 	if marching:
@@ -754,14 +768,14 @@ func paint(sea, j) -> void:
 		field.raised = maxf(frame.deploy + 1.22, minf(0., t)) if field.lead == 0. else t
 	var push := 0.
 	if not marching:
-		var outlook: Dictionary = sea.model.forecast(j.b, j.power, j.end)
-		push = _pressure(field, outlook, t)
+		push = _pressure(field, _balance(sea.model, j), t)
 	frame.ice = sea.model.iced(j.a, j.b)
 	if frame.ice and t > -1. and frame.unit == 1.:
 		_floe(sea, field)
 	var pressure := smoothstep(1.1, 4.15, t) * (1. - smoothstep(4.65, 5.9, t))
 	var strength := lerpf(field.old_pressure, field.pressure, smoothstep(0., .72, t - field.change))
-	frame.contact = stage.center + field.axis * (pressure * push * strength * frame.unit)
+	var surge: float = _watch.surge(j, now) if not marching else 0.
+	frame.contact = stage.center + field.axis * ((pressure * push * strength + surge) * frame.unit)
 	frame.gate = stage.gate
 	frame.fallback = stage.back
 	var shore: Vector2 = (field.center + field.axis * 11.).round()
@@ -797,6 +811,8 @@ func paint(sea, j) -> void:
 			if not frame.ice and frame.unit > 1. and sea._water(Vector2i(anchor)):
 				anchor = _footing(sea, anchor, footing, false, frame.unit)
 			_rank(sea, frame, anchor, axis, start, team, win, loss, rally, guard)
+	if j.has("relief") or j.has("counter"):
+		_watch.reinforcements(sea, self, j, frame, stage, progress, push)
 	if j.get("siege", 0) > 0:
 		_train(sea, j, frame, stage, route, progress, push)
 	_draw_frame(sea, frame)

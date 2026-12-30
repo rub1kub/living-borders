@@ -4,6 +4,7 @@ extends SceneTree
 const MatchLink = preload("res://net.gd")
 const Game = preload("res://game.gd")
 const SEED := 987
+var defended_ground := PackedByteArray()
 const LOOPBACK := "127.0.0.1"
 const ROAD := [Vector2(320, 174), Vector2(486, 168), Vector2(540, 304)]
 
@@ -168,6 +169,10 @@ func respond(label: String) -> bool:
 			return net.play(Game.GUARD, 0, 1)
 		"disable guard":
 			return net.play(Game.GUARD, 0, 0)
+		"call guards":
+			var target: int = game.capital(me)
+			var order := Game.Relief.offer(game, me, target)
+			return order and net.play(Game.RELIEF, target, 0, order.terms)
 		"raise militia":
 			return net.play(Game.MILITIA, game.capital(me))
 		"victory":
@@ -240,7 +245,22 @@ func run_battle():
 		return
 	if not await compare("declaration"):
 		return
-	for wave in ["guard", "manual", "unopposed"]:
+	for wave in ["guard", "manual", "guards", "unopposed"]:
+		if wave == "guards":
+			defended_ground = game.s.land.duplicate()
+			var home: int = game.capital(1)
+			var sent := false
+			for next in game.adj[home]:
+				if not game.cross(home, next) and game.s.who[next] < 0 and game.act(1, Game.SETTLE, next):
+					sent = true
+					break
+			if not sent:
+				fail("failed to found the relief town")
+				return
+			advance(game.s.t + 30)
+			if game.count(1) != 2 or not await compare("town ready"):
+				fail("relief town did not open")
+				return
 		if not await assault(wave):
 			return
 	print("PASS seat ", me, " all battle snapshots match the guest")
@@ -314,6 +334,20 @@ func assault(wave: String) -> bool:
 	if not await march(wave, resistance):
 		return false
 	var job: Dictionary = game.job_at(home)
+	if wave == "guards":
+		if not await compare("call guards") or not job.has("relief"):
+			return fail("guest could not dispatch guards")
+		var donor: int = job.relief[0].source
+		if game.defence(home) != resistance or not await compare("guards marching"):
+			return fail("guards counted before their arrival")
+		advance(job.relief[0].arrival)
+		if game.defence(home) != resistance + 1 or not await compare("guards arrived"):
+			return fail("relief never arrived")
+		advance(job.end)
+		if game.defence(donor) < 2 or not game.alive(1) or not await compare("guards returned"):
+			return fail("guards did not return")
+		advance(job.start + 60)
+		return true
 	if not await clash(job, wave, resistance):
 		return false
 	advance(job.end - 1)
@@ -377,7 +411,9 @@ func victory(job: Dictionary, before: PackedByteArray, resistance: int) -> bool:
 	):
 		return fail("incorrect victory, defeat report or territory transfer")
 	for cell in before.size():
-		if before[cell] != 0 and s.land[cell] != 1:
+		# The later donor town is liberated when the capital falls.
+		# Preserve the old assertion for the entire original realm and roads.
+		if (before[cell] == 1 or defended_ground[cell] == 2) and s.land[cell] != 1:
 			return fail("former capital district or supply route lost a cell")
 	print(
 		"Capital taken at ",

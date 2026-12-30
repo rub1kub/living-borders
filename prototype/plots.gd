@@ -24,6 +24,8 @@ static func site_error(g, f: int, i: int) -> String:
 	var pos: Vector2 = g.positions[i]
 	var cell: int = g.frontier.grid.index_of(pos)
 	var s = g.s
+	if not s.land[cell] and g.frontier.guarded(g, f, cell):
+		return L.t("borders.garrison")
 	if s.land[cell] not in [0, f + 1]:
 		return L.t("plot.occupied")
 	for plan in s.claims:
@@ -54,6 +56,9 @@ static func quote(g, f: int, point: Vector2, from: int = -1) -> Dictionary:
 		return q
 	q.crop = g.frontier.yields[cell] == 0
 	var owner: int = s.land[cell] - 1
+	if owner == -1 and g.frontier.guarded(g, f, cell):
+		q.err = L.t("borders.garrison")
+		return q
 	if owner != -1 and owner != f:
 		q.err = L.t("plot.occupied")
 		return q
@@ -148,18 +153,11 @@ static func quote(g, f: int, point: Vector2, from: int = -1) -> Dictionary:
 		var landing: bool = q.b in g.adj[i] and nearest < (range_limit * .5) ** 2
 		if d > reach and not landing and (d > 2.6 * range_limit or (not g.family(f, 0) and not g.Works.active(g, i, g.Works.SHIPYARD))):
 			continue
-		var steps := ceili(d / grid.STEP)
-		var sea := false
-		var open := true
-		for n in range(1, steps):
-			var idx: int = grid.index_of(positions[i].lerp(point, float(n) / steps))
-			var country: int = s.land[idx] - 1
-			if country >= 0 and not g.allied(f, country):
-				blocked = true
-				open = false
-				break
-			if grid.site(idx) < 0:
-				sea = true
+		var road: int = g.front_access.open_ground(g, f, i, point)
+		var sea := road == 1
+		var open := road >= 0
+		if not open:
+			blocked = true
 		if open and (d <= reach or landing or sea):
 			q.a = i
 			q.sea = sea

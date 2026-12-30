@@ -48,7 +48,7 @@
 
 ## Города, границы и бои
 
-В [placement.gd](prototype/placement.gd) ведущий проверяет места для столиц. Геометрия атласа остаётся прежней. [map_orders.gd](prototype/ui/map_orders.gd) определяет цель нажатия и запоминает состав приказа до отпускания кнопки. [frontier.gd](prototype/frontier.gd) рассчитывает цену занятия свободной земли, численность патруля и границы после строительства или захвата. [front_watch.gd](prototype/front_watch.gd) показывает отряды на дорогах и выбирает точку встречи у границы.
+В [placement.gd](prototype/placement.gd) ведущий проверяет места для столиц. Геометрия атласа остаётся прежней. [map_orders.gd](prototype/ui/map_orders.gd) определяет цель нажатия и запоминает состав приказа до отпускания кнопки. [frontier.gd](prototype/frontier.gd) рассчитывает цену занятия свободной земли, численность патруля и границы после строительства или захвата. [front_access.gd](prototype/front_access.gd) проверяет путь по текущим границам при отправке и прибытии. [relief.gd](prototype/relief.gd) рассчитывает маршрут подкрепления, время подхода и временное ослабление соседей. [front_watch.gd](prototype/front_watch.gd) показывает отряды на дорогах и выбирает точку встречи у границы.
 
 [plots.gd](prototype/plots.gd) проверяет выбранную точку для города, а [works.gd](prototype/works.gd) отвечает за цену, размещение и радиусы построек. [walls.gd](prototype/walls.gd) рисует стены по тем же правилам сухопутной связи. Изменения стиля поселений от карточек находятся в [card_style.gd](prototype/card_style.gd) и [districts.gd](prototype/districts.gd).
 

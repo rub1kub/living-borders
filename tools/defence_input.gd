@@ -261,6 +261,61 @@ func border(g, target: int, owner: int):
 		)
 
 
+func rally_towns():
+	var g = await fixture()
+	g.s.f[0].u = 0
+	var home: int = g.capital(0)
+	var old: int = g.defence(home)
+	var local: int = g.defence(1)
+	if not check(g.act(3, Game.ATTACK, 1, 1), "Reinforced column enters from the south"):
+		return
+	var job: Dictionary = g.job_at(1)
+	await frame()
+	if not check(visible_button("relief1"), "With no reserve, call on neighbouring towns"):
+		return
+	await button("alert1")
+	check(app.selected == 1 and visible_button("dispatch1"), "Town names the donors and exposes the same order")
+	await capture_frame("city_support")
+	var plan := Game.Relief.offer(g, 0, 1)
+	if not check(plan and plan.strength == 2 and plan.troops[0].source == home, "Nearest relief can turn the battle"):
+		return
+	var edited: PackedInt64Array = plan.terms.duplicate()
+	edited[-3] += 1
+	check(not g.act(0, Game.RELIEF, 1, 0, edited) and not g.act(2, Game.RELIEF, 1, 0, plan.terms), "Refuse a different road or country")
+	await touch_warning("relief1")
+	if not check(job.has("relief"), "Touch the alert to dispatch real guards"):
+		return
+	check(g.defence(home) == old - 2 and g.defence(1) == local, "Travelling troops can't defend two towns")
+	check(not g.act(0, Game.RELIEF, 1, 0, plan.terms), "Do not double spend the garrison")
+	await capture_frame("support_march")
+	var due: int = job.relief[0].arrival
+	await advance(g, due - 1)
+	check(g.defence(1) == local and not g.forecast(1, job.power, job.end).wins, "Committed guards arrive in the forecast only")
+	await advance(g, due)
+	check(g.defence(1) == local + 2, "Guards enter the threatened town")
+	await advance(g, job.end)
+	check(g.s.who[1] == 0 and g.defence(home) == old and g.s.f[0].reports[0].relief == 2, "Help saved the town and went home")
+	check(not g.act(0, Game.RELIEF, 1, 0, plan.terms), "Ignore support for an expired raid")
+	# Let the touch-to-mouse suppression window expire before switching devices.
+	await create_timer(.55).timeout
+	g = await fixture()
+	if not check(g.act(1, Game.ATTACK, 2) and g.act(0, Game.MILITIA, 2), "Local militia reverses the initial odds"):
+		return
+	job = g.job_at(2)
+	var more := Game.Relief.offer(g, 1, 2)
+	if not check(not more.is_empty() and g.act(1, Game.RELIEF, 2, 0, more.terms), "Attacker can commit a reserve once"):
+		return
+	check(not g.act(1, Game.RELIEF, 2, 0, more.terms), "No second offensive wave")
+	await frame()
+	await button("alert2")
+	if not check(visible_button("dispatch2"), "The defender can respond from the town"):
+		return
+	await button("dispatch2")
+	await advance(g, job.end)
+	check(g.s.who[2] == 0 and g.s.f[0].reports[0].counter == 2, "A second wave can be stopped by nearby guards")
+	app.selected = -1
+
+
 func district_defence(automatic: bool):
 	var g = await fixture()
 	if automatic:
@@ -351,9 +406,9 @@ func declaration():
 	var treaty: int = g.edge(0, 1)
 	app.look_at_site(5)
 	await frame()
-	check(visible_button("bridgehead") and visible_button("declare_1")
+	check(not visible_button("bridgehead") and visible_button("declare_1")
 			and visible_button("talk1") and not visible_button("confirm") and app.combat.shown.is_empty(),
-		"Neutral capital has a peaceful approach, diplomacy and separate declaration")
+		"Neutral capital offers diplomacy and a separate declaration without founding a town")
 	app.look_at_site(3)
 	await frame()
 	check(not visible_button("bridgehead") and not visible_button("confirm")
@@ -888,6 +943,7 @@ func run():
 	if not await start_classic():
 		return finish()
 	await live_rally()
+	await rally_towns()
 	await simultaneous()
 	await overlay_rally()
 	await district_defence(false)
