@@ -146,10 +146,62 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
         await host.close()
         await self.closed(last)
 
-    async def test_metadata_and_version(self):
+    async def test_versions_share_a_port_but_never_a_room(self):
+        legacy, old_code = await self.host()
+        modern = await self.dial()
+        reply = await request(modern, HOST | {"v": 7})
+        new_code = reply["code"]
+        self.assertNotEqual(old_code, new_code)
+        self.assertEqual(reply, {"op": "ready", "id": 1, "code": new_code, "v": 7})
+        browser = await self.dial()
+        for version, visible, hidden in [(6, old_code, new_code), (7, new_code, old_code)]:
+            result = await request(browser, {"op": "list", "v": version})
+            self.assertEqual(result["op"], "rooms")
+            self.assertEqual([room["code"] for room in result["rooms"]], [visible])
+            self.assertEqual(result["rooms"][0]["players"], 1)
+            if version == 7:
+                self.assertEqual(result["v"], 7)
+            else:
+                self.assertNotIn("v", result)
+            self.assertEqual(await request(browser, {"op": "join", "v": version, "code": hidden}),
+                             {"op": "error", "reason": "version"})
+
+        # An incompatible join neither consumes a seat nor allocates an ID.
+        old_guest = await self.join(legacy, old_code, ws=browser)
+        new_guest = await self.dial()
+        result = await request(new_guest, {"op": "join", "v": 7, "code": new_code})
+        self.assertEqual(result, {"op": "ready", "id": 2, "code": new_code, "v": 7})
+        self.assertEqual(json.loads(await receive(modern)), {"op": "up", "id": 2})
+        await old_guest.send(packet(1, b"legacy"))
+        await new_guest.send(packet(1, b"modern"))
+        self.assertEqual(await receive(legacy), packet(2, b"legacy"))
+        self.assertEqual(await receive(modern), packet(2, b"modern"))
+
+        hidden = await self.dial()
+        code = (await request(hidden, HOST | {"v": 7, "public": False}))["code"]
+        direct = await self.dial()
+        self.assertEqual(await request(direct, {"op": "join", "code": code, "v": 6}),
+                         {"op": "error", "reason": "version"})
+        self.assertEqual((await request(direct, {"op": "join", "code": code, "v": 7}))["id"], 2)
+
+    async def test_protocols_share_the_capacity_limit(self):
+        for _ in range(4):
+            await self.host()
+            modern = await self.dial()
+            self.assertEqual((await request(modern, HOST | {"v": 7}))["op"], "ready")
+        browser = await self.dial()
+        for version in [6, 7]:
+            self.assertEqual(len((await request(browser, {"op": "list", "v": version}))["rooms"]), 4)
+            self.assertEqual(await request(browser, HOST | {"v": version}), {"op": "error", "reason": "busy"})
+
+    async def test_invalid_versions(self):
         ws = await self.dial()
-        for command in ({"op": "list"}, HOST | {"v": 5}, {"op": "join", "v": 6.0}):
+        for command in ({"op": "list"}, HOST | {"v": 5}, {"op": "join", "v": 6.0},
+                        LIST | {"v": 8}, LIST | {"v": True}, LIST | {"v": "7"}, LIST | {"v": []}):
             self.assertEqual(await request(ws, command), {"op": "error", "reason": "version"})
+
+    async def test_metadata(self):
+        ws = await self.dial()
         for change in (
             {"name": ""}, {"name": " "}, {"name": "a\nb"}, {"name": "a" * 17},
             {"map": "m" * 41}, {"map": []}, {"limit": 1}, {"limit": 17}, {"bots": -1},

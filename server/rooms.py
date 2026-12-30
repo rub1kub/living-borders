@@ -1,4 +1,4 @@
-"""In-memory room directory and opaque WebSocket relay for protocol 6."""
+"""In-memory room directory and opaque WebSocket relay for protocols 6 and 7."""
 
 import argparse
 import asyncio
@@ -16,7 +16,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 
-VERSION = 6
+PROTOCOLS = frozenset((6, 7))
 MAX_ROOMS = 8
 MAX_CONNECTIONS = 64
 CAPACITY = {1: 4, 3: 12, 6: 16, 9: 16}  # prototype/match_rules.gd
@@ -46,6 +46,13 @@ QUIET.disabled = True
 
 def text(op: str, **fields) -> str:
     return json.dumps({"op": op, **fields}, separators=(",", ":"))
+
+
+def confirmed(op: str, version: int, **fields) -> str:
+    """Protocol 6 has a fixed reply shape. New clients check the selected version."""
+    if version != 6:
+        fields["v"] = version
+    return text(op, **fields)
 
 
 def description(data: dict) -> dict | None:
@@ -94,6 +101,7 @@ class Room:
     code: str
     info: dict
     public: bool
+    version: int
     locked: bool = False
     next_id: int = 2
     members: dict[int, "Peer"] = field(default_factory=dict)
@@ -225,18 +233,20 @@ class Relay:
             self.manage(peer, op, data)
             return
         # Lobby errors leave the socket available for another list or join.
-        if type(data.get("v")) is not int or data["v"] != VERSION:
+        version = data.get("v")
+        if type(version) is not int or version not in PROTOCOLS:
             self.put(peer, text("error", reason="version"))
         elif op == "list":
             listing = [
                 dict(room.info, code=room.code, players=len(room.members))
-                for room in self.rooms.values() if room.public and not room.locked
+                for room in self.rooms.values()
+                if room.version == version and room.public and not room.locked
             ]
-            self.put(peer, text("rooms", rooms=listing))
+            self.put(peer, confirmed("rooms", version, rooms=listing))
         elif op == "host":
             self.host(peer, data)
         elif op == "join":
-            self.join(peer, data.get("code"))
+            self.join(peer, data.get("code"), version)
         else:
             self.put(peer, text("error", reason="invalid"))
 
@@ -252,7 +262,7 @@ class Relay:
             code = "".join(secrets.choice(ALPHABET) for _ in range(8))
             if code not in self.rooms:
                 break
-        room = Room(code, info, data["public"])
+        room = Room(code, info, data["public"], data["v"])
         self.rooms[code] = peer.room = room
         room.members[1] = peer
         peer.id = 1
@@ -262,15 +272,18 @@ class Relay:
         # Up to 16 speakers x 50 frames x 15 recipients, plus game messages.
         peer.messages = Budget(16_384)
         peer.traffic = Budget(64 * MIB, 16 * HOST_BYTES)
-        self.put(peer, text("ready", id=1, code=code))
+        self.put(peer, confirmed("ready", room.version, id=1, code=code))
 
-    def join(self, peer: Peer, code):
+    def join(self, peer: Peer, code, version: int):
         if not isinstance(code, str) or len(code) != 8 or any(c not in ALPHABET for c in code):
             self.put(peer, text("error", reason="invalid"))
             return
         room = self.rooms.get(code)
         if room is None or room.locked or room.next_id > MAX_ID:
             self.put(peer, text("error", reason="closed"))
+            return
+        if room.version != version:
+            self.put(peer, text("error", reason="version"))
             return
         if len(room.members) >= room.info["limit"]:
             self.put(peer, text("error", reason="full"))
@@ -279,7 +292,7 @@ class Relay:
         room.next_id += 1
         peer.room = room
         room.members[peer.id] = peer
-        self.put(peer, text("ready", id=peer.id, code=code))
+        self.put(peer, confirmed("ready", room.version, id=peer.id, code=code))
         if not peer.stopping:
             self.put(room.members[1], text("up", id=peer.id))
 
