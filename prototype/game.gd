@@ -1082,6 +1082,18 @@ func _remember(f: int, report: Dictionary):
 		history.pop_back()
 
 
+func committed_units(j: Dictionary) -> int:
+	var units: int = j.units
+	if j.has("counter") and not j.counter.get("joined", false):
+		units += j.counter.strength
+	return units
+
+
+func _return_squads(f: int, amount: int):
+	var p: Dictionary = s.f[f]
+	p.u = maxi(p.u, mini(cap(f), p.u + amount))
+
+
 func cancel(j, truce := false):
 	if j.kind == ATTACK and alive(j.f):
 		var cause := "truce" if truce else "source" if s.who[j.a] != j.f else "target"
@@ -1091,13 +1103,9 @@ func cancel(j, truce := false):
 		_remember(j.f, record)
 		if cause == "source":
 			note("event.lost_origin", [j.b, j.a])
-	var p = s.f[j.f]
-	var returning: int = j.units
-	if j.has("counter") and not j.counter.get("joined", false):
-		returning += j.counter.strength
-	p.u = maxi(p.u, mini(cap(j.f), p.u + returning))
+	_return_squads(j.f, committed_units(j))
 	if j.kind == MOVE:
-		p.move += 1
+		s.f[j.f].move += 1
 	s.jobs.erase(j)
 	if j.kind in [SETTLE, MOVE] and s.who[j.b] < 0 and s.plots.erase(j.b):
 		apply_plots()
@@ -1189,8 +1197,8 @@ func finish(j):
 		_remember(f, report)
 		if old >= 0:
 			_remember(old, report)
-		p.u = maxi(p.u, mini(cap(f), p.u + maxi(j.units - 2, 0)))
 		if not outcome.wins:
+			_return_squads(f, maxi(j.units - 2, 0))
 			note("event.repelled", [i])
 			return
 		if i == BEACON:
@@ -1214,6 +1222,9 @@ func finish(j):
 			note("event.captured", [i, capital(f)])
 	s.who[i] = f
 	frontier.settled(self, j, old)
+	if j.kind == ATTACK:
+		# The newly linked town can house the returning survivors.
+		_return_squads(f, maxi(j.units - 2, 0))
 	# White Trail follows the crossing actually used. Releasing a custom
 	# plot can put the same site ID on a different shore in the atlas.
 	var trail_from: Vector2 = positions[j.a]

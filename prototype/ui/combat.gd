@@ -79,13 +79,18 @@ func preview_help(sea, site: int):
 				sea.track(sea.paths[edge], from, a.MINT, true)
 
 
-func _journey(j: Dictionary, now: int) -> String:
+# Use the nearest arrival on both fronts. A second countdown takes over
+# after the first wave joins, so the number never includes a late column.
+static func journey_label(j: Dictionary, now: int) -> String:
 	var eta := Game.Relief.in_transit(j, now)
-	if eta > 0:
-		return L.t("war.help_due") % eta
-	if j.has("counter") and j.counter.arrival > now:
-		return L.t("war.extra_due") % (j.counter.arrival - now)
-	return ""
+	var attack: int = j.counter.arrival - now if j.has("counter") else 0
+	if attack > 0 and (not eta or attack < eta):
+		return L.t("war.extra_due") % attack
+	return L.t("war.help_due") % eta if eta else ""
+
+
+static func change(current: int, expected: int) -> String:
+	return str(current) if current == expected else "%d→%d" % [current, expected]
 
 
 func _unavailable(g, f: int, j: Dictionary) -> String:
@@ -176,7 +181,7 @@ func _status(j: Dictionary, now: int, state: Dictionary, automatic: bool) -> Str
 	# The forecast already includes guards travelling to this battle.
 	if state.wins and not automatic and j.has("relief"):
 		return L.t("war.lacking") % state.gap
-	var journey := _journey(j, now)
+	var journey := journey_label(j, now)
 	return journey if journey else L.t("battle.auto" if automatic else "combat.at_risk" if state.wins else "battle.holding")
 
 
@@ -260,8 +265,10 @@ func marker(app, j: Dictionary, center: Vector2):
 	# Small HUD scales must not reduce the countdown or the force counts
 	# below readable type. Clamp the hit area together with its caption.
 	var scale := clampf(.76 / maxf(.35, app.get_viewport_transform().x.x), 1., 2.)
-	var first := 26. + 9. * maxi(0, str(state.power).length() - 2)
-	var last := 25. + 9. * maxi(0, str(state.defence).length() - 2)
+	var attack := change(j.power, state.power)
+	var defence := change(g.defence(j.b), state.defence)
+	var first := 26. + 11. * maxi(0, attack.length() - 2)
+	var last := 25. + 11. * maxi(0, defence.length() - 2)
 	var span := Vector2((121. + first + last) * scale, 31. * scale)
 	var pos: Vector2 = (center - span * .5).round()
 	pos.x = clampf(pos.x, 5., app.size.x - 5. - span.x)
@@ -272,9 +279,9 @@ func marker(app, j: Dictionary, center: Vector2):
 	app.draw_colored_polygon(PackedVector2Array([mast, mast + Vector2(13, 0) * scale,
 		mast + Vector2(9, 4) * scale, mast + Vector2(13, 9) * scale, mast + Vector2(0, 9) * scale]), app.C[j.f])
 	var base := pos.y + 21 * scale
-	app.center(pos.x + (24 + first * .5) * scale, base, str(state.power), 16 * scale, app.BONE, app.bold, first * scale)
+	app.center(pos.x + (24 + first * .5) * scale, base, attack, 16 * scale, app.BONE, app.bold, first * scale)
 	app.icon("guard", pos.x + (37 + first) * scale, pos.y + 15 * scale, 18 * scale)
-	app.center(pos.x + (49 + first + last * .5) * scale, base, str(state.defence), 16 * scale, app.BONE, app.bold, last * scale)
+	app.center(pos.x + (49 + first + last * .5) * scale, base, defence, 16 * scale, app.BONE, app.bold, last * scale)
 	var clash: bool = g.s.t >= j.clash
 	var clock := L.t("combat.left" if clash else "combat.in") % [(j.end if clash else j.clash) - g.s.t]
 	app.center(rect.end.x - 36 * scale, base, clock, 15 * scale, tint, app.bold, 64 * scale)
@@ -367,7 +374,7 @@ func _war_cost(a, d, preview: Dictionary, left: float, top: float):
 	if r.a < 0:
 		d.text_at(left, top + 108, preview.blocked, 19, a.GOLD, a.bold, 0, 254)
 		return
-	var score := L.t("battle.incoming") % [r.power, preview.state.defence]
+	var score := L.t("war.report") % [r.power, preview.state.defence]
 	d.text_at(left, top + 108, score, 19, a.BONE, a.bold, 0, 254)
 	var tx := left + 11.
 	for pair in [["guard", "u"], ["food", "g"], ["wood", "w"]]:
@@ -482,7 +489,7 @@ func attack(a, d, i: int, left: float, x: float, top: float):
 	if not blocked and support and not g.occupation(i, g.s.t) and (not state.wins or state.militia):
 		note = outlook[0]
 		tone = outlook[1]
-	d.text_at(x, top + 32, L.t("battle.incoming") % [r.power, state.defence], 20, a.BONE, a.bold, 0, 211)
+	d.text_at(x, top + 32, L.t("war.report") % [r.power, state.defence], 20, a.BONE, a.bold, 0, 211)
 	if support:
 		d.text_at(x + 448, top + 32, support, 17, a.GOLD, a.bold, 2, 228)
 	elif not blocked:
@@ -529,11 +536,14 @@ func ongoing(a, d, j: Dictionary, left: float, x: float, top: float):
 	_origin(a, d, j.a, left, top, clock, a.GOLD)
 	var support := _support(j)
 	var who: String = L.t("combat.your_army") if j.f == a.me else g.country(j.f)
-	d.text_at(x, top + 34, L.t("battle.incoming") % [state.power, state.defence], 21, a.BONE, a.bold, 0, 225)
-	d.text_at(x + 447, top + 34, d.fit_name(who, a.bold, 18, 205), 18, a.C[j.f], a.bold, 2, 205)
+	var defence: int = g.defence(i)
+	var score := L.t("war.report") % [change(j.power, state.power), change(defence, state.defence)]
+	var width := 280 if j.power != state.power or defence != state.defence else 225
+	d.text_at(x, top + 34, score, 21, a.BONE, a.bold, 0, width)
+	d.text_at(x + 447, top + 34, d.fit_name(who, a.bold, 18, 430 - width), 18, a.C[j.f], a.bold, 2, 430 - width)
 	var key := "dispatch" + str(i)
 	var plan := _help(a, j, key) if a.me == j.f or a.me == g.s.who[i] else {}
-	var journey := _journey(j, g.s.t)
+	var journey := journey_label(j, g.s.t)
 	if j.f == a.me and j.has("counter_recalled"):
 		journey = L.t("war.recalled")
 	if j.f == a.me and plan:
@@ -627,12 +637,8 @@ func reason(a, record: Dictionary) -> String:
 		"target":
 			return L.t("combat.lost_route" if record.get("blocked", false) else "battle.unavailable")
 	var initial: int = record.get("initial_defence", record.defence)
-	var attack := str(record.power)
-	var defence := str(initial)
-	if record.get("counter", 0):
-		attack = "%d→%d" % [record.power - record.counter, record.power]
-	if initial != record.defence:
-		defence += "→" + str(record.defence)
+	var attack := change(record.power - record.get("counter", 0), record.power)
+	var defence := change(initial, record.defence)
 	var line := L.t("war.report") % [attack, defence]
 	if record.get("relief", 0):
 		line += " · " + L.t("war.arrived") % record.relief

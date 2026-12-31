@@ -24,10 +24,12 @@ static func present(job: Dictionary, when: int) -> int:
 
 
 static func in_transit(job: Dictionary, now: int) -> int:
-	var last := 0
+	var eta := 0
 	for troop in job.get("relief", []):
-		last = maxi(last, troop.arrival - now)
-	return last
+		var remaining: int = troop.arrival - now
+		if remaining > 0 and (not eta or remaining < eta):
+			eta = remaining
+	return eta
 
 
 static func _roads(g, f: int, site: int, until: int, need: int) -> Array:
@@ -136,8 +138,7 @@ static func advance(g, job: Dictionary):
 		# The second wave must use the original departure town and road.
 		# A recall spends the one response but returns the uncommitted squads.
 		if not g.march_supplied(job):
-			var p: Dictionary = g.s.f[job.f]
-			p.u = maxi(p.u, mini(g.cap(job.f), p.u + job.counter.strength))
+			g._return_squads(job.f, job.counter.strength)
 			job.erase("counter")
 			job.counter_recalled = true
 		elif job.counter.arrival == g.s.t:

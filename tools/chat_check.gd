@@ -195,6 +195,19 @@ func run():
 	check(chat.marking and not chat._field.visible, "Tap to aim at the map")
 	await touch("chat_guard")
 	check(chat.marking and chat.mark_kind == "guard", "Choose defence without sending a map order")
+	var town: int = app.game.capital(0)
+	var on_warning := false
+	for entry in app.buttons:
+		if entry[1] != "alert" + str(town):
+			continue
+		app.pointer = entry[0].get_center()
+		on_warning = chat._signal_point(app, chat.mark_kind) == app.game.positions[town]
+		break
+	check(on_warning, "The warning points to the attacked town instead of the land below the HUD")
+	chat._send_after = Time.get_ticks_msec() + 1000
+	await touch("alert" + str(town))
+	check(chat.marking and not app.commands, "A signal on cooldown never triggers the battle control")
+	chat._send_after = 0
 	await touch("chat_attack")
 	check(chat.marking and chat.mark_kind == "attack", "Change the signal before sending")
 	app.tap("confirm", Vector2.ZERO)

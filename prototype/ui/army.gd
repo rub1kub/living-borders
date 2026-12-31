@@ -199,7 +199,12 @@ func _order_row(x: float, y: float, j: Dictionary):
 	if target(r, "alert" + str(j.b)):
 		app.draw_rect(box(r), Color("233d40"))
 	icon("guard" if incoming else "attack", x + 18, y + 28, 28)
-	_caption(Rect2(x + 42, y, INNER - 218, 56), title, 18, color, app.bold)
+	var eta: String = app.combat.journey_label(j, g.s.t)
+	if eta:
+		text_at(x + 42, y + 22, title, 18, color, app.bold, 0, INNER - 218)
+		text_at(x + 42, y + 45, eta, 16, app.LOW, app.body, 0, INNER - 218)
+	else:
+		_caption(Rect2(x + 42, y, INNER - 218, 56), title, 18, color, app.bold)
 	text_at(r.end.x - 6, y + 34, clock, 17, app.BONE, app.body, 2, 160)
 
 
@@ -234,13 +239,18 @@ func _reserve(x: float, y: float):
 		y += 54
 
 
+static func deployed(g, me: int, jobs: Array) -> int:
+	var total := 0
+	for j in jobs:
+		if j.f == me:
+			total += g.committed_units(j)
+	return total
+
+
 func _overview(jobs: Array, pages: int):
 	var g = app.game
 	var p = g.s.f[app.me]
-	var away := 0
-	for j in jobs:
-		if j.f == app.me:
-			away += j.units
+	var away := deployed(g, app.me, jobs)
 	var rows := clampi(jobs.size() - page * ROWS, 1, ROWS)
 	var extra := (162 if g.recruits(app.me) else 108) if details else 0
 	var origin := _header(66 + 80 + extra + rows * 56 + 74)

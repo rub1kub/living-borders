@@ -295,20 +295,37 @@ static func _parse_signal(g, text: String) -> Dictionary:
 	return {"pin": point, "kind": kind, "site": site}
 
 
+# Use the battle's destination even when the alert is above the map or the
+# combat marker is offset from the town. Other HUD elements are not targets.
+static func _signal_point(app, kind: String) -> Vector2:
+	var key: String = app.hit(app.pointer)
+	if key:
+		var suffix := key.trim_prefix("alert")
+		if suffix != key and suffix.is_valid_int():
+			var site := int(suffix)
+			if site >= 0 and site < app.game.positions.size():
+				var job: Dictionary = app.game.job_at(site)
+				if job.get("kind", -1) == app.Game.ATTACK and job.b == site:
+					return app.game.positions[site]
+		return Vector2.INF
+	var pos: Vector2 = app.sea.world(app.pointer)
+	if not Rect2(Vector2.ZERO, app.size).has_point(app.pointer) or not Rect2(Vector2.ZERO, app.sea.world_size).has_point(pos):
+		return Vector2.INF
+	if kind:
+		var site: int = app.site_at(app.pointer)
+		if site >= 0 and (app.game.s.who[site] >= 0 or (site == app.Game.BEACON and app.game.s.beacon)):
+			return app.game.positions[site]
+	return pos
+
+
 func _pin(app, kind: String):
 	if not has_team():
 		app.toast(L.t("voice.no_team"))
 		return
-	var pos: Vector2 = app.sea.world(app.pointer)
-	if app.hit(app.pointer) or not Rect2(Vector2.ZERO, app.size).has_point(app.pointer) or not Rect2(Vector2.ZERO, app.sea.world_size).has_point(pos):
+	var pos := _signal_point(app, kind)
+	if not pos.is_finite():
 		app.toast(L.t("chat.off_map"))
 		return
-	# Explicit attack/defence requests on a banner point to the town centre.
-	# A plain ping always preserves the exact place under the finger.
-	if kind:
-		var site: int = app.site_at(app.pointer)
-		if site >= 0 and (app.game.s.who[site] >= 0 or (site == app.Game.BEACON and app.game.s.beacon)):
-			pos = app.game.positions[site]
 	var text := "/pin %d %d" % [floori(pos.x), floori(pos.y)]
 	if _send(true, text + (" " + kind if kind else "")) and marking:
 		if _editors.values().any(func(field): return not field.text.is_empty()):
@@ -364,7 +381,7 @@ func handle(app, key: String) -> bool:
 			close()
 		elif key in SIGNALS:
 			mark_kind = SIGNALS[key]
-		elif key == "":
+		elif key == "" or key.begins_with("alert"):
 			_pin(app, mark_kind)
 		elif key != "block":
 			# A moving battle button under the finger must not issue an order.

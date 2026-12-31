@@ -314,6 +314,42 @@ func second_wave(reopen: bool):
 		"The original troops fight alone after the road reopens")
 
 
+func returning_wave():
+	for cancel_at in [81, 85, -1]:
+		var g = lane()
+		var s: Dictionary = g.s
+		var p: Dictionary = s.f[0]
+		s.t = 81
+		s.who[4] = 1
+		s.f[1].guard = false
+		p.u = 6
+		# Two copies give two free recruits beside the paid one at 01:30.
+		p.cards[6] = 2
+		p.choices = 2
+		if not check(g.act(0, Game.TREATY, 1, g.treaties.WAR) and g.act(0, Game.ATTACK, 4)
+				and g.act(1, Game.MILITIA, 4), "March with three squads against militia"):
+			return
+		var job: Dictionary = g.job_at(4)
+		var plan := Game.Relief.offer(g, 0, 4)
+		if not check(g.committed_units(job) == 3 and plan and g.act(0, Game.RELIEF, 4, 0, plan.terms),
+				"Defensive militia is not part of the attacking column"):
+			return
+		check(job.units == 3 and g.committed_units(job) == 5 and p.u == 1, "Count the second wave in transit")
+		if cancel_at != 81:
+			while s.t < job.counter.arrival:
+				g.tick([])
+			check(job.units == 5 and g.committed_units(job) == 5, "Count the joined wave only once")
+		if cancel_at >= 0:
+			check(g.act(0, Game.TREATY, 1, g.treaties.PEACE) and g.act(1, Game.TREATY, 0, g.treaties.ACCEPT)
+				and not g.job_at(4) and p.u == 6, "Truce returns both waves at %d" % cancel_at)
+			continue
+		while s.t < job.end - 1:
+			g.tick([])
+		check(p.u == 4 and g.cap(0) == 6, "Four at home before the town falls")
+		g.tick([])
+		check(s.who[4] == 0 and p.u == 7 and g.cap(0) == 7, "All three survivors fit after capture")
+
+
 func _init():
 	for capital in [true, false]:
 		for coastal in [true, false]:
@@ -322,6 +358,7 @@ func _init():
 	simultaneous_defence(true)
 	second_wave(true)
 	second_wave(false)
+	returning_wave()
 	civilian_area()
 	road()
 	port()

@@ -512,6 +512,12 @@ func rally_towns():
 	check(not g.act(0, Game.RELIEF, 1, 0, plan.terms), "Do not double spend the garrison")
 	await capture_frame("support_march")
 	var due: int = job.relief[0].arrival
+	var waves := {"relief": [{"arrival": 18}, {"arrival": 11}], "counter": {"arrival": 15}}
+	check(app.combat.journey_label(waves, 10) == app.L.t("war.help_due") % 1
+		and app.combat.journey_label(waves, 11) == app.L.t("war.extra_due") % 4
+		and app.combat.journey_label(waves, 15) == app.L.t("war.help_due") % 3
+		and not app.combat.journey_label(waves, 18), "Clock follows each next arrival in order")
+	check(app.army.deployed(g, 0, app.army._fronts(g, 0)) == 0, "Borrowed guards do not spend our marching squads")
 	await advance(g, due - 1)
 	check(g.defence(1) == local and not g.forecast(1, job.power, job.end).wins, "Committed guards arrive in the forecast only")
 	await advance(g, due)
@@ -582,7 +588,25 @@ func rescue_attack():
 	var job: Dictionary = g.job_at(site)
 	check(job.has("counter") and g.s.f[0].u == stock - 2 and not visible_button("relief3"),
 		"Answer the reversal directly from the alert, only once")
+	var total: int = job.units + 2
+	var due: int = job.counter.arrival
+	var army = app.army
+	await click(shield())
+	check(app.popup == "army" and army.deployed(g, 0, army._fronts(g, 0)) == total
+		and app.combat.journey_label(job, g.s.t) == app.L.t("war.extra_due") % 4,
+		"Count paid support from the moment it leaves the reserve")
+	await capture_frame("army_waves")
+	await button("close")
+	app.look_at_site(site)
+	await frame()
+	if app.selected == site:
+		await capture_frame("attack_pending")
+		await key(KEY_ESCAPE)
+	await advance(g, due)
+	check(army.deployed(g, 0, army._fronts(g, 0)) == total and job.units == total
+		and not app.combat.journey_label(job, g.s.t), "Joining does not count the same squads twice")
 	await advance(g, job.end)
+	check(army.deployed(g, 0, army._fronts(g, 0)) == 0, "Completed march leaves the deployed count")
 	check(g.s.who[site] == 0 and g.s.f[0].reports[0].counter == 2, "The second wave actually affected the outcome")
 
 

@@ -70,7 +70,6 @@
   "battle.fort_due": "Форт остановит атаку",
   "battle.fort_holds": "Форт достроится вовремя и защитит город",
   "battle.holding": "Защита устоит",
-  "battle.incoming": "Атака %d · Защита %d",
   "battle.lost": "%s · наше наступление отбито",
   "battle.lost_origin": "Потерян город отправления «%s»",
   "battle.militia_holds": "Ополчение дало +2. Город устоит.",

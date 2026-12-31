@@ -30,7 +30,7 @@
   "war.dispatch": "Rally +%d defence in %ds",
   "war.loan": "%s defence until the battle ends",
   "war.help_due": "Guards in %ds",
-  "war.extra_due": "Attacker support in %ds",
+  "war.extra_due": "Second wave in %ds",
   "war.counter": "Reinforce attack +%d",
   "war.counter_hint": "Spend %d from reserves. They join in %ds.",
   "war.arrived": "Relief +%d",

@@ -70,7 +70,6 @@
   "battle.fort_due": "Fort will stop the attack",
   "battle.fort_holds": "Fort will finish in time to hold the town",
   "battle.holding": "Holding firm",
-  "battle.incoming": "Attack %d · Defence %d",
   "battle.lost": "%s · our attack was repelled",
   "battle.lost_origin": "Lost the starting town of %s",
   "battle.militia_holds": "Militia added +2. The town will hold.",
