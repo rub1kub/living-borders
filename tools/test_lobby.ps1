@@ -36,7 +36,10 @@ function Start-LobbyPeer([string]$Role, [int]$Bots) {
         PassThru = $true
     }
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $start.WindowStyle = 'Hidden' }
-    [pscustomobject]@{ Process = Start-Process @start; Prefix = $prefix; Role = $Role }
+    $peerProcess = Start-Process @start
+    # Windows PowerShell 5.1 needs a live handle to retain ExitCode after WaitForExit.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { $null = $peerProcess.Handle }
+    [pscustomobject]@{ Process = $peerProcess; Prefix = $prefix; Role = $Role }
 }
 
 function Wait-LobbyPeer($Peer, [string]$Pattern, [int]$Seconds = 100) {

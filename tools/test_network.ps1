@@ -61,7 +61,10 @@ function Start-PrilivPeer([string]$Name, [string[]]$Arguments) {
     if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
         $start.WindowStyle = 'Hidden'
     }
-    [pscustomobject]@{ Process = Start-Process @start; Prefix = $prefix }
+    $peerProcess = Start-Process @start
+    # Windows PowerShell 5.1 needs a live handle to retain ExitCode after WaitForExit.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { $null = $peerProcess.Handle }
+    [pscustomobject]@{ Process = $peerProcess; Prefix = $prefix }
 }
 
 function Read-PrilivResult($Peer, [int]$Seconds) {
