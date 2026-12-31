@@ -11,6 +11,8 @@ var centres := {}
 var _blocks := {}
 var _wards_for := []
 const BLOCK := 72.
+const CAPITAL_RADIUS := 65.
+const TOWN_RADIUS := 50.
 var yields := PackedByteArray()
 # Economic units use the original terrain tiles. Claims and ownership use
 # individual cells so partially occupied tiles contribute without rounding.
@@ -59,7 +61,7 @@ func setup(g):
 
 
 func index_centres():
-	_wards_for.clear()
+	_blocks.clear()
 	centres.clear()
 	for i in sites.size():
 		if i != 20:
@@ -67,16 +69,17 @@ func index_centres():
 
 
 func _sync_wards(g):
-	if _wards_for == g.s.who:
+	# A new owner changes the active radius, never the layout of candidate
+	# sites. Moving a plot calls index_centres() and invalidates the layout.
+	_wards_for = g.s.who
+	if not _blocks.is_empty():
 		return
-	_wards_for = g.s.who.duplicate()
-	_blocks.clear()
 	for i in sites.size():
-		var owner: int = _wards_for[i]
-		if owner < 0 or i == g.BEACON:
+		if i == g.BEACON:
 			continue
 		var p: Vector2 = sites[i]
-		var r := 65. if i == g.capital(owner) else 50.
+		var home: int = g.map_data.capitals.find(i)
+		var r := CAPITAL_RADIUS if home >= 0 else TOWN_RADIUS
 		var lo := Vector2i((p - Vector2.ONE * r).max(Vector2.ZERO) / BLOCK)
 		var hi := Vector2i((p + Vector2.ONE * r) / BLOCK)
 		for x in range(lo.x, hi.x + 1):
@@ -84,7 +87,7 @@ func _sync_wards(g):
 				var block := Vector2i(x, y)
 				if not _blocks.has(block):
 					_blocks[block] = []
-				_blocks[block].append([i, r * r])
+				_blocks[block].append([i, home])
 
 
 func _garrison(cell: int, f: int, taken := -1, fallen_owner := -1) -> int:
@@ -93,7 +96,10 @@ func _garrison(cell: int, f: int, taken := -1, fallen_owner := -1) -> int:
 	if _blocks.has(key):
 		for ward in _blocks[key]:
 			var who: int = _wards_for[ward[0]]
-			if ward[0] != taken and who != fallen_owner and who != f and pos.distance_squared_to(sites[ward[0]]) <= ward[1]:
+			if who < 0 or who == fallen_owner or who == f or ward[0] == taken:
+				continue
+			var r := CAPITAL_RADIUS if who == ward[1] else TOWN_RADIUS
+			if pos.distance_squared_to(sites[ward[0]]) <= r * r:
 				return who
 	return -1
 

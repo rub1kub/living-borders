@@ -350,7 +350,30 @@ func returning_wave():
 		check(s.who[4] == 0 and p.u == 7 and g.cap(0) == 7, "All three survivors fit after capture")
 
 
+func ward_changes():
+	var g = lane()
+	var grid = g.frontier.grid
+	var f = g.frontier
+	var near: int = grid.index_of(g.positions[4])
+	var outer: int = grid.index_of(g.positions[0] + Vector2(57, 0))
+	check(not f.guarded(g, 2, near), "An empty site has no guard")
+	g.s.who[4] = 1
+	check(f.guarded(g, 2, near) and not f.guarded(g, 1, near), "The new town guards its own ground")
+	check(f.guarded(g, 2, outer), "A capital protects its outer ring")
+	g.s.who = g.s.who.duplicate()
+	g.s.who[0] = 1
+	check(not f.guarded(g, 2, outer), "A captured capital has the ordinary radius")
+	g.positions[4] += Vector2(0, 96)
+	f.index_centres()
+	check(not f.guarded(g, 2, near), "Moving a town frees the old ground")
+	var moved: int = grid.index_of(g.positions[4])
+	check(f.guarded(g, 2, moved), "The new centre is protected")
+	g.s.who[4] = -1
+	check(not f.guarded(g, 2, moved), "A vacated town releases its ground")
+
+
 func _init():
+	ward_changes()
 	for capital in [true, false]:
 		for coastal in [true, false]:
 			conquest_shape(capital, coastal)
